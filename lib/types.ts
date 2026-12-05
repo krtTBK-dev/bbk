@@ -93,15 +93,7 @@ export interface Article {
   videoUrl?: string;
   quote?: ArticleQuote;
   assignmentId?: string;
-  demo: boolean;
-  /**
-   * Label integriti kandungan untuk artikel berasaskan kajian sumber awam.
-   * Berasingan daripada `demo` supaya editor boleh membezakan:
-   *  - 'kajian-sumber-awam' : bahan demo yang dibina daripada sumber awam
-   *  - 'rencana-latar'      : rencana latar (bukan laporan kejadian)
-   *  - 'rekod-terdahulu'    : rekod berita yang telah diterbitkan sebelum ini
-   * Jika kosong, portal memaparkan label DEMO biasa sahaja.
-   */
+  /** Klasifikasi sumber/editorial yang boleh digunakan dalam pemilihan kandungan muka hadapan. */
   contentLabel?: ContentLabel;
   /** Tarikh asal rekod/kejadian bagi artikel 'rekod-terdahulu'. */
   recordDate?: string;
@@ -111,7 +103,6 @@ export interface Article {
    *  - 'aktiviti'  : REKOD AKTIVITI KRT
    *  - 'mesyuarat' : REKOD MESYUARAT KRT
    *  - 'arkib'     : ARKIB KOMUNITI
-   * Artikel `demo` tidak menggunakan medan ini.
    */
   recordKind?: RecordKind;
   /** Butiran ringkas laporan asal (tarikh, tempat, penganjur, kehadiran). */
@@ -224,11 +215,7 @@ export interface NewsroomMessage {
   subject: string;
   message: string;
   articleSlug?: string;
-  /**
-   * Metadata lampiran (nama, saiz, jenis). Fail TIDAK disimpan dalam
-   * localStorage — hanya butirannya dicatat supaya editor tahu lampiran
-   * pernah dipilih. Storan pelayar tidak sesuai untuk fail binari.
-   */
+  /** Metadata pilihan lampiran sahaja; fail tidak dihantar atau disimpan oleh laman ini. */
   attachments?: { name: string; size: number; type: string }[];
   createdAt: string;
   read: boolean;
@@ -241,7 +228,6 @@ export interface PublicationSettings {
   instagramUrl: string;
   whatsappUrl: string;
   contactEmail: string;
-  demoNotice: boolean;
 }
 
 export interface NewsroomState {

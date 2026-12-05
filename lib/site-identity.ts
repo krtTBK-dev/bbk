@@ -27,9 +27,6 @@
  * baharu (banner 100%) digunakan. Tiada artikel atau data editorial terjejas —
  * ini hanya konfigurasi header.
  */
-export const IDENTITY_KEY = 'bbk-site-identity-v2';
-export const IDENTITY_EVENT = 'bbk-site-identity-change';
-
 export interface IdentityLogo {
   /** Data URL imej rasmi (lalai: fail logo rasmi dalam projek). */
   src: string;
@@ -104,17 +101,6 @@ export interface IdentityConfig {
   slogan: IdentitySlogan;
 }
 
-export interface IdentitySnapshot {
-  config: IdentityConfig;
-  savedAt: string | null;
-  publishedAt: string | null;
-}
-
-export interface IdentityStore {
-  draft: IdentitySnapshot;
-  published: IdentitySnapshot;
-}
-
 /** Logo rasmi projek — TIDAK dilukis semula, TIDAK diwarnakan semula. */
 export const OFFICIAL_LOGO_SRC = '/brand/bbk-logo-full-transparent.png';
 export const OFFICIAL_BANNER_SRC = '/brand/bukit-kepayang-masthead.jpg';
@@ -166,134 +152,6 @@ export const DEFAULT_IDENTITY: IdentityConfig = {
     italic: true,
   },
 };
-
-/** Had selamat — menghalang editor memusnahkan susun atur secara tak sengaja. */
-export const IDENTITY_LIMITS = {
-  logoHeightDesktop: [40, 160] as [number, number],
-  logoHeightMobile: [28, 110] as [number, number],
-  logoGap: [0, 48] as [number, number],
-  bannerWidthDesktop: [20, 100] as [number, number],
-  bannerWidthMobile: [0, 100] as [number, number],
-  bannerHeightDesktop: [0, 220] as [number, number],
-  bannerHeightMobile: [0, 180] as [number, number],
-  bannerOpacity: [10, 100] as [number, number],
-  mastheadSizeDesktop: [1.2, 4.2] as [number, number],
-  mastheadSizeMobile: [0.7, 2.0] as [number, number],
-  mastheadLetterSpacing: [-0.05, 0.3] as [number, number],
-  sloganSizeDesktop: [0.5, 1.4] as [number, number],
-  sloganSizeMobile: [0.45, 1.1] as [number, number],
-};
-
-function clampNum(value: unknown, min: number, max: number, fallback: number): number {
-  const num = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-  return Math.min(max, Math.max(min, num));
-}
-
-function safeColor(value: unknown, fallback: string): string {
-  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
-}
-
-function safeSrc(value: unknown, fallback: string): string {
-  if (typeof value !== 'string' || value.length < 8) return fallback;
-  /* Hanya data URL imej atau laluan dalaman — tiada URL luar (XSS/jejak). */
-  if (value.startsWith('data:image/') || value.startsWith('/')) return value;
-  return fallback;
-}
-
-export function normalizeIdentity(raw: unknown): IdentityConfig {
-  const data = (raw ?? {}) as Partial<IdentityConfig>;
-  const d = DEFAULT_IDENTITY;
-  const logo = (data.logo ?? {}) as Partial<IdentityLogo>;
-  const banner = (data.banner ?? {}) as Partial<IdentityBanner>;
-  const masthead = (data.masthead ?? {}) as Partial<IdentityMasthead>;
-  const slogan = (data.slogan ?? {}) as Partial<IdentitySlogan>;
-
-  return {
-    logo: {
-      src: safeSrc(logo.src, d.logo.src),
-      fileName: typeof logo.fileName === 'string' ? logo.fileName.slice(0, 120) : d.logo.fileName,
-      heightDesktop: clampNum(logo.heightDesktop, ...IDENTITY_LIMITS.logoHeightDesktop, d.logo.heightDesktop),
-      heightMobile: clampNum(logo.heightMobile, ...IDENTITY_LIMITS.logoHeightMobile, d.logo.heightMobile),
-      gap: clampNum(logo.gap, ...IDENTITY_LIMITS.logoGap, d.logo.gap),
-      visible: logo.visible !== false,
-      plate: clampNum(logo.plate, 0, 100, d.logo.plate),
-    },
-    banner: {
-      src: safeSrc(banner.src, d.banner.src),
-      fileName: typeof banner.fileName === 'string' ? banner.fileName.slice(0, 120) : d.banner.fileName,
-      visible: banner.visible !== false,
-      focusX: clampNum(banner.focusX, 0, 100, d.banner.focusX),
-      focusY: clampNum(banner.focusY, 0, 100, d.banner.focusY),
-      widthDesktop: clampNum(banner.widthDesktop, ...IDENTITY_LIMITS.bannerWidthDesktop, d.banner.widthDesktop),
-      widthMobile: clampNum(banner.widthMobile, ...IDENTITY_LIMITS.bannerWidthMobile, d.banner.widthMobile),
-      heightDesktop: clampNum(banner.heightDesktop, ...IDENTITY_LIMITS.bannerHeightDesktop, d.banner.heightDesktop),
-      heightMobile: clampNum(banner.heightMobile, ...IDENTITY_LIMITS.bannerHeightMobile, d.banner.heightMobile),
-      opacity: clampNum(banner.opacity, ...IDENTITY_LIMITS.bannerOpacity, d.banner.opacity),
-    },
-    masthead: {
-      sizeDesktop: clampNum(masthead.sizeDesktop, ...IDENTITY_LIMITS.mastheadSizeDesktop, d.masthead.sizeDesktop),
-      sizeMobile: clampNum(masthead.sizeMobile, ...IDENTITY_LIMITS.mastheadSizeMobile, d.masthead.sizeMobile),
-      weight: ([400, 600, 700, 800, 900] as const).includes(masthead.weight as 400)
-        ? (masthead.weight as 400 | 600 | 700 | 800 | 900)
-        : d.masthead.weight,
-      letterSpacing: clampNum(masthead.letterSpacing, ...IDENTITY_LIMITS.mastheadLetterSpacing, d.masthead.letterSpacing),
-      color: safeColor(masthead.color, d.masthead.color),
-      align: masthead.align === 'center' ? 'center' : 'left',
-      plate: clampNum(masthead.plate, 0, 100, d.masthead.plate),
-      fontFamily: Object.prototype.hasOwnProperty.call(FONT_STACK, masthead.fontFamily as string)
-        ? (masthead.fontFamily as MastheadFontId)
-        : d.masthead.fontFamily,
-    },
-    slogan: {
-      sizeDesktop: clampNum(slogan.sizeDesktop, ...IDENTITY_LIMITS.sloganSizeDesktop, d.slogan.sizeDesktop),
-      sizeMobile: clampNum(slogan.sizeMobile, ...IDENTITY_LIMITS.sloganSizeMobile, d.slogan.sizeMobile),
-      color: safeColor(slogan.color, d.slogan.color),
-      visible: slogan.visible !== false,
-      italic: slogan.italic !== false,
-    },
-  };
-}
-
-function blankSnapshot(): IdentitySnapshot {
-  return { config: structuredCloneSafe(DEFAULT_IDENTITY), savedAt: null, publishedAt: null };
-}
-
-function structuredCloneSafe<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
-export function defaultIdentityStore(): IdentityStore {
-  return { draft: blankSnapshot(), published: blankSnapshot() };
-}
-
-export function readIdentityStore(): IdentityStore {
-  if (typeof window === 'undefined') return defaultIdentityStore();
-  try {
-    const raw = window.localStorage.getItem(IDENTITY_KEY);
-    if (!raw) return defaultIdentityStore();
-    const parsed = JSON.parse(raw) as Partial<IdentityStore>;
-    return {
-      draft: {
-        config: normalizeIdentity(parsed.draft?.config),
-        savedAt: typeof parsed.draft?.savedAt === 'string' ? parsed.draft.savedAt : null,
-        publishedAt: typeof parsed.draft?.publishedAt === 'string' ? parsed.draft.publishedAt : null,
-      },
-      published: {
-        config: normalizeIdentity(parsed.published?.config),
-        savedAt: typeof parsed.published?.savedAt === 'string' ? parsed.published.savedAt : null,
-        publishedAt: typeof parsed.published?.publishedAt === 'string' ? parsed.published.publishedAt : null,
-      },
-    };
-  } catch {
-    return defaultIdentityStore();
-  }
-}
-
-export function writeIdentityStore(store: IdentityStore) {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(IDENTITY_KEY, JSON.stringify(store));
-  window.dispatchEvent(new CustomEvent(IDENTITY_EVENT));
-}
 
 /** Nama fon sebenar untuk setiap pilihan (bukan muat naik fon baharu). */
 /**

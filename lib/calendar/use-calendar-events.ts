@@ -1,61 +1,34 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
-import { CALENDAR_EVENT, CALENDAR_KEY, type CalendarEvent } from './types';
-import { mergeEvents, readCalendarStore } from './events';
+import { useEffect, useState } from 'react';
+import type { Article } from '@/lib/types';
+import type { CalendarEvent } from './types';
+import { articleToEvent } from './events';
 
 /**
- * SUMBER REKOD UNTUK KOMPONEN AWAM (Pusingan 44)
- * =============================================
- * MASALAH YANG DIBETULKAN: membaca localStorage di dalam `useState` atau
- * `useEffect` menyebabkan ketidakpadanan hidrasi — pelayan menyiarkan
- * kalendar tanpa rekod editor, pelayar pula ada rekod. Akibatnya penanda
- * aktiviti dan kiraan rekod ketinggalan sehingga pengguna menekan sesuatu
- * (contohnya tukar bulan). Pembaca yang membuka halaman dan terus melihat
- * tarikh tersebut nampak "0 aktiviti" walaupun rekod wujud.
- *
- * `useSyncExternalStore` direka khas untuk kes ini: pelayan menggunakan
- * `getServerSnapshot` (senarai kosong), pelayar menggunakan `getSnapshot`
- * (data sebenar), dan React menjamin render semula selepas hidrasi.
- *
- * Cache identiti: `getSnapshot` mesti memulangkan rujukan yang SAMA selagi
- * data tidak berubah, jika tidak React menggelung render.
+ * Kalendar awam hanya mengambil artikel yang diterbitkan daripada API editorial.
+ * Jangan baca kunci kalendar/newsroom lama dari localStorage: ia bersifat
+ * peranti dan pernah mengandungi acara atau artikel prototaip.
  */
-
-const KOSONG: CalendarEvent[] = [];
-const KOSONG_STORE: CalendarEvent[] = [];
-
-/*
- * PEPIJAT YANG DIBETULKAN: `cacheRaw` dahulunya dimulakan dengan `null`,
- * iaitu nilai yang SAMA dengan "tiada kunci dalam localStorage". Pada
- * pelayar bersih, perbandingan `raw === cacheRaw` menjadi benar pada
- * panggilan pertama, jadi snapshot memulangkan senarai kosong dan rekod
- * artikel tidak pernah muncul. Sentinel `undefined` membezakan
- * "belum dibaca" daripada "tiada data".
- */
-let cacheRaw: string | null | undefined = undefined;
-let cacheEvents: CalendarEvent[] = KOSONG_STORE;
-
-function bacaSnapshot(): CalendarEvent[] {
-  if (typeof window === 'undefined') return KOSONG_STORE;
-  const raw = window.localStorage.getItem(CALENDAR_KEY);
-  if (raw === cacheRaw) return cacheEvents;
-  cacheRaw = raw;
-  cacheEvents = mergeEvents(readCalendarStore().events);
-  return cacheEvents;
-}
-
-function langgan(panggil: () => void): () => void {
-  if (typeof window === 'undefined') return () => {};
-  const handler = () => panggil();
-  window.addEventListener(CALENDAR_EVENT, handler);
-  window.addEventListener('storage', handler);
-  return () => {
-    window.removeEventListener(CALENDAR_EVENT, handler);
-    window.removeEventListener('storage', handler);
-  };
-}
-
 export function useCalendarEvents(): CalendarEvent[] {
-  return useSyncExternalStore(langgan, bacaSnapshot, () => KOSONG);
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await fetch('/api/editorial/articles', { cache: 'no-store' });
+        if (!response.ok) throw new Error('Kalendar editorial tidak tersedia.');
+        const { articles } = await response.json() as { articles: Article[] };
+        if (cancelled) return;
+        setEvents((articles ?? []).map(articleToEvent).filter((event): event is CalendarEvent => Boolean(event)));
+      } catch {
+        if (!cancelled) setEvents([]);
+      }
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, []);
+
+  return events;
 }

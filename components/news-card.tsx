@@ -4,37 +4,9 @@ import type { Article } from '@/lib/types';
 import { recordKindMeta } from '@/lib/types';
 import { cx, formatDate, formatShortDate, getCategoryName, readingTime } from '@/lib/utils';
 
-export function DemoTag() {
-  return <span className="demo-tag">DEMO</span>;
-}
-
-/** Teks label induk — satu sumber kebenaran untuk semua paparan. */
-export const PARENT_DEMO_LABEL = 'KANDUNGAN DEMO — BUKAN LIPUTAN RASMI BBK';
-
-/**
- * LABEL INDUK untuk artikel demonstrasi.
- *
- * Dipaparkan pada kad muka hadapan, halaman artikel, hasil carian, arkib dan
- * teks perkongsian. Ia BERASINGAN daripada label khusus (`ContentLabelTag`)
- * supaya pembaca sentiasa tahu taraf kandungan sebelum membaca label terperinci.
- *
- * `variant`:
- *  - 'badge'  : lencana berwarna (kad, halaman artikel)
- *  - 'inline' : baris teks ringkas (senarai, perkongsian)
- */
-export function ParentDemoLabel({ variant = 'badge', compact = false }: { variant?: 'badge' | 'inline'; compact?: boolean }) {
-  return (
-    <span className={cx('parent-demo-label', `parent-demo-${variant}`, compact && 'parent-demo-compact')}>
-      <span className="parent-demo-mark" aria-hidden="true">!</span>
-      {PARENT_DEMO_LABEL}
-    </span>
-  );
-}
-
 /**
  * Label jenis rekod rasmi KRT: REKOD AKTIVITI KRT / REKOD MESYUARAT KRT /
- * ARKIB KOMUNITI. Berasingan daripada label DEMO kerana artikel ini bukan
- * bahan demonstrasi — ia diolah daripada dokumen rasmi.
+ * ARKIB KOMUNITI. Metadata ini menandakan jenis rekod komuniti yang disahkan daripada dokumen rasmi.
  */
 export function RecordKindTag({ kind }: { kind?: string }) {
   if (!kind || !(kind in recordKindMeta)) return null;
@@ -57,21 +29,13 @@ export function RecordDateLine({ article, compact = false }: { article: Article;
   );
 }
 
-/** Gabungan label untuk kad berita: demo (induk + khusus) atau rekod rasmi. */
-export function DemoLabelRow({ article }: { article: Article }) {
-  if (!article.demo) {
-    if (!article.recordKind) return null;
-    return (
-      <div className="demo-label-row record-label-row">
-        <RecordKindTag kind={article.recordKind} />
-        <RecordDateLine article={article} compact />
-      </div>
-    );
-  }
+/** Paparkan metadata tarikh bagi laporan rasmi KRT. */
+export function RecordMetadataRow({ article }: { article: Article }) {
+  if (!article.recordKind) return null;
   return (
-    <div className="demo-label-row">
-      <ParentDemoLabel compact />
-      {article.contentLabel && <ContentLabelTag label={article.contentLabel} />}
+    <div className="record-label-row record-label-row">
+      <RecordKindTag kind={article.recordKind} />
+      <RecordDateLine article={article} compact />
     </div>
   );
 }
@@ -81,18 +45,8 @@ export function DemoLabelRow({ article }: { article: Article }) {
  * Membezakan bahan kajian daripada laporan wartawan sendiri.
  * Nilai label datang daripada `article.contentLabel` (lihat lib/types.ts).
  */
-export function ContentLabelTag({ label }: { label?: string }) {
-  if (!label) return null;
-  const text =
-    label === 'kajian-sumber-awam'
-      ? 'BAHAN DEMO — KAJIAN SUMBER AWAM'
-      : label === 'rencana-latar'
-        ? 'RENCANA LATAR TEMPATAN'
-        : label === 'rekod-terdahulu'
-          ? 'REKOD BERITA TERDAHULU'
-          : '';
-  if (!text) return null;
-  return <span className={`content-label-tag content-label-${label}`}>{text}</span>;
+export function ContentLabelTag(_props: { label?: string }) {
+  return null;
 }
 
 export function CategoryLabel({ slug, inverse = false }: { slug: string; inverse?: boolean }) {
@@ -117,7 +71,7 @@ export function LeadStory({ article }: { article: Article }) {
         <span className="image-corner-label">LAPORAN UTAMA</span>
       </Link>
       <div className="lead-content">
-        <div className="label-row"><CategoryLabel slug={article.category} /></div><DemoLabelRow article={article} />
+        <div className="label-row"><CategoryLabel slug={article.category} /></div><RecordMetadataRow article={article} />
         <h1><Link href={`/berita/${article.slug}`}>{article.title}</Link></h1>
         <p>{article.summary}</p>
         <ArticleByline article={article} />
@@ -132,7 +86,7 @@ export function SecondaryStory({ article, showImage = true }: { article: Article
     <article className="secondary-story">
       {showImage && <Link href={`/berita/${article.slug}`} className="secondary-image-link"><img src={article.heroImage} alt="" /></Link>}
       <div>
-        <div className="label-row"><CategoryLabel slug={article.category} /></div><DemoLabelRow article={article} />
+        <div className="label-row"><CategoryLabel slug={article.category} /></div><RecordMetadataRow article={article} />
         <h3><Link href={`/berita/${article.slug}`}>{article.title}</Link></h3>
         <p>{article.summary}</p>
         <ArticleByline article={article} time={false} />
@@ -147,7 +101,7 @@ export function NewsListItem({ article, index }: { article: Article; index?: num
       {typeof index === 'number' && <span className="news-index">{String(index + 1).padStart(2, '0')}</span>}
       <Link href={`/berita/${article.slug}`} className="news-list-image"><img src={article.heroImage} alt="" />{article.photoStory && <span><Images size={14} /></span>}</Link>
       <div className="news-list-content">
-        <div className="label-row"><CategoryLabel slug={article.category} /></div><DemoLabelRow article={article} />
+        <div className="label-row"><CategoryLabel slug={article.category} /></div><RecordMetadataRow article={article} />
         <h3><Link href={`/berita/${article.slug}`}>{article.title}</Link></h3>
         <p>{article.summary}</p>
         <div className="list-meta"><span>{article.reporterName}</span><span>{formatDate(article.publishedAt, true)}</span></div>
@@ -162,8 +116,7 @@ export function CompactHeadline({ article, number, showDate = true }: { article:
       {number !== undefined && <span className="compact-number">{String(number + 1).padStart(2, '0')}</span>}
       <div>
         <CategoryLabel slug={article.category} />
-        {article.demo && <ParentDemoLabel variant="inline" compact />}
-        {!article.demo && article.recordKind && <RecordKindTag kind={article.recordKind} />}
+        {article.recordKind && <RecordKindTag kind={article.recordKind} />}
         <h4>
           <Link href={`/berita/${article.slug}`}>{article.title}</Link>
           {article.lead && <span className="latest-badge">TERKINI</span>}
@@ -186,7 +139,7 @@ export function StandardStory({ article, feature = false }: { article: Article; 
     <article className={cx('standard-story', feature && 'featured')}>
       <Link href={`/berita/${article.slug}`} className="standard-image"><img src={article.heroImage} alt="" />{article.photoStory && <span className="photo-count"><Images size={15} /> Cerita foto</span>}</Link>
       <div className="standard-content">
-        <div className="label-row"><CategoryLabel slug={article.category} /></div><DemoLabelRow article={article} />
+        <div className="label-row"><CategoryLabel slug={article.category} /></div><RecordMetadataRow article={article} />
         <h3><Link href={`/berita/${article.slug}`}>{article.title}</Link></h3>
         <p>{article.summary}</p>
         <div className="standard-meta"><span>{formatShortDate(article.publishedAt)}</span><span><Clock size={13} /> {readingTime(article.body)} minit</span></div>

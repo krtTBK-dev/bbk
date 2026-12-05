@@ -1,5 +1,7 @@
 # BBK — Peringkat 3: Cadangan Remediation Keselamatan Supabase
 
+> **Laporan ini ialah snapshot sejarah Pusingan audit terdahulu dan telah digantikan untuk status semasa oleh `supabase/README.md`.** Penemuan legacy 0001/0002 dan kenyataan bahawa Auth signup dibuka atau state newsroom dibaca dari localStorage tidak menggambarkan kod/projek yang disahkan pada 2026-12-05. Audit semasa: signup disabled; migrations `[]`; tiada relasi `public`, pengguna Auth atau Storage bucket; app tidak membaca/menulis `localStorage` newsroom. Jangan laksanakan arahan lama dalam dokumen ini.
+
 - **Status:** calon untuk semakan CTO sahaja — bukan migration yang diluluskan atau dijalankan
 - **Audit baseline:** `main` @ `a1086a8a1edc18bbf5426851fd1d6c1975365ab0`
 - **Branch kerja Arena:** `arena/645367b9-bbk` (bercabang daripada `main` @ `1b4c23a280246e397dd06ac72d6d28d13d0a2402`)
@@ -19,7 +21,7 @@ Pemeriksaan read-only terdahulu mengesahkan:
 - Polisi asal membaca terus dari jadual asas. `bureaus_public_read` membenarkan `USING (true)`; combined dengan grant SELECT kepada `authenticated`, ia mendedahkan medan seperti `verified_by`/`verified_at`. Polisi artikel dan perniagaan pula menapis baris tetapi tidak menyembunyikan kolum dalaman/peribadi.
 - `profiles.active` dan `reporters.active` tidak digunakan oleh fungsi role asal. Polisi kemas kini reporter tidak mengehadkan kolum yang berubah.
 - Pengurusan `user_roles` memerlukan admin sedia ada; database semasa tiada pengguna Auth. Tiada prosedur bootstrap pertama yang terhad dan boleh diaudit.
-- Aplikasi BBK belum menggunakan Supabase SDK; state/auth prototaip masih disimpan dalam `localStorage`.
+- Snapshot sejarah ketika laporan ini ditulis: aplikasi belum menggunakan Supabase SDK dan menyimpan state prototaip dalam `localStorage`. Ini bukan status semasa.
 
 ## 2. Skop perubahan calon SQL
 

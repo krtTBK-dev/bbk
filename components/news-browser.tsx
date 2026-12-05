@@ -17,10 +17,9 @@ export function NewsBrowser({ mode = 'archive' }: { mode?: 'archive' | 'search' 
   const [year, setYear] = useState('all');
   const [month, setMonth] = useState('all');
   const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
-  const [visible, setVisible] = useState(8);
-
-  useEffect(() => { setQuery(initialQuery); }, [initialQuery]);
-  useEffect(() => { setVisible(8); }, [query, category, year, month, sort]);
+  const [pagination, setPagination] = useState({ key: '', visible: 8 });
+  const filterKey = JSON.stringify([query, category, year, month, sort]);
+  const visible = pagination.key === filterKey ? pagination.visible : 8;
 
   const years = useMemo(() => Array.from(new Set(publishedArticles.map((article) => new Date(article.publishedAt!).getFullYear()))).sort((a, b) => b - a), [publishedArticles]);
   const filtered = useMemo(() => {
@@ -57,7 +56,7 @@ export function NewsBrowser({ mode = 'archive' }: { mode?: 'archive' | 'search' 
           </div>
         </section>
         <div className="results-summary"><span><strong>{filtered.length}</strong> laporan ditemui</span>{(query || category !== 'all' || year !== 'all' || month !== 'all') && <button onClick={() => { setQuery(''); setCategory('all'); setYear('all'); setMonth('all'); }}>Set semula penapis</button>}</div>
-        {filtered.length > 0 ? <><div className="latest-news-list browser-results">{filtered.slice(0, visible).map((article) => <NewsListItem key={article.id} article={article} />)}</div>{visible < filtered.length && <button className="load-more-button" onClick={() => setVisible((count) => count + 8)}>Papar {Math.min(8, filtered.length - visible)} laporan seterusnya</button>}</> : <div className="empty-search-results"><FileSearch size={42} /><h2>Tiada laporan sepadan.</h2><p>Cuba kata kunci yang lebih ringkas atau kosongkan penapis tarikh dan kategori.</p><button className="button button-primary" onClick={() => { setQuery(''); setCategory('all'); setYear('all'); setMonth('all'); }}>Papar semua berita</button></div>}
+        {filtered.length > 0 ? <><div className="latest-news-list browser-results">{filtered.slice(0, visible).map((article) => <NewsListItem key={article.id} article={article} />)}</div>{visible < filtered.length && <button className="load-more-button" onClick={() => setPagination({ key: filterKey, visible: visible + 8 })}>Papar {Math.min(8, filtered.length - visible)} laporan seterusnya</button>}</> : <div className="empty-search-results"><FileSearch size={42} /><h2>Tiada laporan sepadan.</h2><p>Cuba kata kunci yang lebih ringkas atau kosongkan penapis tarikh dan kategori.</p><button className="button button-primary" onClick={() => { setQuery(''); setCategory('all'); setYear('all'); setMonth('all'); }}>Papar semua berita</button></div>}
       </div>
     </main>
   );

@@ -15,10 +15,8 @@ export async function GET() {
       : supabase.from('public_editorial_articles').select(publicColumns).order('published_at', { ascending: false });
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: 'Tidak dapat memuat kandungan editorial.' }, { status: 503 });
-    const deletedResult = editor ? await supabase.from('editorial_articles').select('id').not('deleted_at', 'is', null) : null;
-    if (deletedResult?.error) return NextResponse.json({ error: 'Tidak dapat memuat rekod arkib editorial.' }, { status: 503 });
     const articles = (data ?? []).map((row: any) => ({ ...row.payload, id: row.id, slug: row.slug, status: row.status ?? 'published', publishedAt: row.published_at }));
-    return NextResponse.json({ articles, deletedIds: deletedResult?.data?.map((row) => row.id) ?? [], source: editor ? 'supabase-editorial' : 'supabase-public' }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ articles, source: editor ? 'supabase-editorial' : 'supabase-public' }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'Supabase belum dikonfigurasi.' }, { status: 503 });
   }
@@ -36,8 +34,8 @@ export async function PUT(request: Request) {
   const status = article.status;
   if (!['draft','in_coverage','submitted','pending_review','revision','approved','scheduled','published','archived','retracted'].includes(status)) return NextResponse.json({ error: 'Status artikel tidak sah.' }, { status: 400 });
   const publishedAt = status === 'published' ? (article.publishedAt || new Date().toISOString()) : article.publishedAt ?? null;
-  const saved = { ...article, publishedAt, updatedAt: new Date().toISOString(), demo: false };
-  const { error } = await editor.supabase.from('editorial_articles').upsert({ id: saved.id, slug: saved.slug, status, published_at: publishedAt, payload: saved, deleted_at: null }, { onConflict: 'id' });
+  const saved = { ...article, publishedAt, updatedAt: new Date().toISOString() };
+  const { error } = await editor.supabase.from('editorial_articles').upsert({ id: saved.id, slug: saved.slug, status, published_at: publishedAt, payload: saved, deleted_at: null, updated_at: saved.updatedAt }, { onConflict: 'id' });
   if (error) return NextResponse.json({ error: 'Artikel tidak dapat disimpan. Semak status, slug dan migration.' }, { status: 400 });
   return NextResponse.json({ article: saved });
 }
@@ -47,9 +45,10 @@ export async function DELETE(request: Request) {
   if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
   const { id } = await request.json().catch(() => ({ id: '' }));
   if (typeof id !== 'string' || !id) return NextResponse.json({ error: 'ID artikel diperlukan.' }, { status: 400 });
-  const timestamp = new Date().toISOString();
-  const { data: existing } = await editor.supabase.from('editorial_articles').select('id').eq('id', id).maybeSingle();
-  const { error } = await editor.supabase.from('editorial_articles').upsert({ id, slug: `deleted-${id}`, status: 'archived', payload: { id, deleted: true }, deleted_at: timestamp, updated_at: timestamp }, { onConflict: 'id' });
-  if (error) return NextResponse.json({ error: 'Artikel tidak dapat dipadam.' }, { status: 400 });
-  return NextResponse.json({ ok: true, alreadyExisted: Boolean(existing) });
+  const { data: existing, error: readError } = await editor.supabase.from('editorial_articles').select('id').eq('id', id).maybeSingle();
+  if (readError) return NextResponse.json({ error: 'Rekod artikel tidak dapat disahkan.' }, { status: 503 });
+  if (!existing) return NextResponse.json({ error: 'Artikel tidak ditemui.' }, { status: 404 });
+  const { error } = await editor.supabase.from('editorial_articles').update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id);
+  if (error) return NextResponse.json({ error: 'Artikel tidak dapat diarkibkan.' }, { status: 400 });
+  return NextResponse.json({ ok: true });
 }

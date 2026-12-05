@@ -317,9 +317,8 @@ export function CalendarView({ initialIso }: { initialIso?: string }) {
         )}
 
         <p className="cal-source cal-source-foot">
-          Kalendar menyatukan {semua.length} rekod: aktiviti editor, laporan BBK bertarikh dan mesyuarat KRT.
-          Rekod editor disimpan pada pelayar ini sahaja (localStorage) — ia bukan arkib global dan tidak
-          kelihatan pada peranti lain.
+          Kalendar awam memaparkan acara yang mempunyai tarikh sah daripada artikel BBK yang diterbitkan.
+          Pengurusan acara manual belum disambungkan kepada pangkalan data.
         </p>
       </div>
     </div>

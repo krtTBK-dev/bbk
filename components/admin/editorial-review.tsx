@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AlertCircle, ArrowRight, Check, CheckCircle2, ChevronRight, Clock, FilePenLine, History, Image, MessageSquareWarning, RotateCcw, Save, Send, ShieldCheck, XCircle } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
 import { categories } from '@/lib/data';
@@ -19,12 +19,11 @@ function ReviewEditor({ article, onNavigate }: { article: Article; onNavigate: (
   const articleHistory = reviews.filter((review) => review.articleId === article.id);
 
   function update(key: string, value: string | boolean) { setForm((current) => ({ ...current, [key]: value })); setFeedback(''); setError(''); }
-  function patch() { return { ...form, additionalImages: form.additionalImages.split('\n').map((item) => item.trim()).filter(Boolean), demo: false }; }
-  function save() { updateArticle(article.id, patch(), 'Penyuntingan tajuk, kandungan atau metadata disimpan oleh editor.'); setFeedback('Suntingan disimpan dan direkodkan dalam sejarah editorial.'); }
-  function decide(action: 'revision_requested' | 'approved' | 'rejected') {
+  function patch() { return { ...form, additionalImages: form.additionalImages.split('\n').map((item) => item.trim()).filter(Boolean) }; }
+  async function save() { if (await updateArticle(article.id, patch(), 'Penyuntingan tajuk, kandungan atau metadata disimpan oleh editor.')) setFeedback('Suntingan disimpan dan direkodkan dalam sejarah editorial.'); else setError('Suntingan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); }
+  async function decide(action: 'revision_requested' | 'approved' | 'rejected') {
     if (action !== 'approved' && !note.trim()) { setError('Nyatakan arahan pembetulan atau alasan penolakan.'); return; }
-    updateArticle(article.id, patch(), 'Kandungan disemak bersama keputusan editor.');
-    reviewArticle(article.id, action, note.trim() || 'Laporan diluluskan untuk pengurusan penerbitan.');
+    if (!await reviewArticle(article.id, action, note.trim() || 'Laporan diluluskan untuk pengurusan penerbitan.', patch())) { setError('Keputusan atau kandungan semakan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); return; }
     setNote(''); setError('');
     setFeedback(action === 'approved' ? 'Laporan diluluskan. Ia kini boleh diurus dalam Publication Manager.' : action === 'rejected' ? 'Laporan ditolak dan dipulangkan dengan alasan.' : 'Permintaan pembetulan dihantar kepada wartawan.');
   }
@@ -61,18 +60,16 @@ export function EditorialReview({ focusArticleId, onNavigate }: { focusArticleId
   const { articles } = useNewsroom();
   const [filter, setFilter] = useState<'pending_review' | 'revision' | 'approved' | 'all'>('pending_review');
   const [selectedId, setSelectedId] = useState<string>();
-  const queue = useMemo(() => articles.filter((article) => filter === 'all' ? true : article.status === filter), [articles, filter]);
+  const effectiveFilter = focusArticleId ? 'all' : filter;
+  const queue = useMemo(() => articles.filter((article) => effectiveFilter === 'all' ? true : article.status === effectiveFilter), [articles, effectiveFilter]);
   const selected = articles.find((article) => article.id === (focusArticleId ?? selectedId)) ?? queue[0];
-
-  useEffect(() => { if (focusArticleId) { setSelectedId(focusArticleId); setFilter('all'); } }, [focusArticleId]);
-  useEffect(() => { if (!selectedId && queue[0]) setSelectedId(queue[0].id); }, [queue, selectedId]);
 
   return (
     <div className="editorial-review-page">
       <div className="review-workspace-grid">
         <aside className="review-queue admin-panel">
           <div className="review-queue-head"><span className="eyebrow">BARISAN SEMAKAN</span><h2>Laporan wartawan</h2></div>
-          <div className="review-queue-filters">{(['pending_review', 'revision', 'approved', 'all'] as const).map((status) => <button key={status} className={cx(filter === status && 'active')} onClick={() => { setFilter(status); setSelectedId(undefined); }}>{status === 'all' ? 'Semua' : status === 'pending_review' ? 'Menunggu' : articleStatusLabels[status]}<span>{status === 'all' ? articles.length : articles.filter((article) => article.status === status).length}</span></button>)}</div>
+          <div className="review-queue-filters">{(['pending_review', 'revision', 'approved', 'all'] as const).map((status) => <button key={status} className={cx(effectiveFilter === status && 'active')} onClick={() => { setFilter(status); setSelectedId(undefined); }}>{status === 'all' ? 'Semua' : status === 'pending_review' ? 'Menunggu' : articleStatusLabels[status]}<span>{status === 'all' ? articles.length : articles.filter((article) => article.status === status).length}</span></button>)}</div>
           <div className="review-queue-list">{queue.map((article) => <button key={article.id} className={cx(selected?.id === article.id && 'active')} onClick={() => setSelectedId(article.id)}><img src={article.heroImage} alt="" /><div><span>{getCategoryName(article.category)}</span><strong>{article.title}</strong><small>{article.reporterName} · {formatDate(article.updatedAt)}</small></div><ChevronRight size={16} /></button>)}{!queue.length && <div className="admin-empty-small"><CheckCircle2 size={27} /><p>Tiada laporan dalam status ini.</p></div>}</div>
         </aside>
         <div className="review-document admin-panel">{selected ? <ReviewEditor key={selected.id} article={selected} onNavigate={onNavigate} /> : <div className="admin-empty-state"><FilePenLine size={40} /><h3>Tiada laporan untuk disemak.</h3><p>Laporan yang dihantar wartawan akan muncul di sini.</p></div>}</div>

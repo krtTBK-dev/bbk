@@ -24,7 +24,7 @@ export function LoginPage({ error, recovery }: { error?: string; recovery?: stri
         <label className="auth-field"><span className="auth-label">Kata laluan</span><span className="auth-input-wrap"><Lock size={16} /><input type="password" name="password" autoComplete="current-password" required /></span></label>
         <button type="submit" className="auth-submit">Log Masuk <ArrowRight size={16} /></button>
       </form>
-      <details className="auth-demo"><summary>Lupa kata laluan?</summary><p>Hantar pautan pemulihan selamat ke e-mel rasmi. Tiada pautan akan dihantar untuk alamat lain.</p><form action={requestPasswordRecovery}><input type="hidden" name="email" value="krtbukitkepayang@gmail.com" /><button className="button admin-secondary-button" type="submit">Hantar pautan pemulihan</button></form></details>
+      <details className="auth-recovery-note"><summary>Lupa kata laluan?</summary><p>Hantar pautan pemulihan selamat ke e-mel rasmi. Tiada pautan akan dihantar untuk alamat lain.</p><form action={requestPasswordRecovery}><input type="hidden" name="email" value="krtbukitkepayang@gmail.com" /><button className="button admin-secondary-button" type="submit">Hantar pautan pemulihan</button></form></details>
       <div className="auth-limit"><ShieldCheck size={15} /><div><strong>Tiada pendaftaran awam.</strong><p>Peranan ditentukan di PostgreSQL, bukan daripada borang atau pelayar.</p></div></div>
       <p className="auth-help">Masalah akses? Hubungi <a href="mailto:krtbukitkepayang@gmail.com">krtbukitkepayang@gmail.com</a>.</p>
     </div></main>

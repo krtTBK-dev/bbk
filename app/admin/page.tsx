@@ -13,6 +13,6 @@ export default async function AdminPage() {
   if (!user) redirect('/login');
   if (user.email?.trim().toLowerCase() !== 'krtbukitkepayang@gmail.com') redirect('/login?error=unauthorized');
   const { data: role } = await supabase.from('editorial_roles').select('role').eq('user_id', user.id).maybeSingle();
-  if (!role || !['super_admin', 'chief_editor'].includes(role.role)) redirect('/login?error=no-role');
+  if (role?.role !== 'chief_editor') redirect('/login?error=no-role');
   return <AdminShell />;
 }

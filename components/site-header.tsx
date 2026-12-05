@@ -48,31 +48,11 @@ export function SiteHeader() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [announcementIndex, setAnnouncementIndex] = useState(0);
-  /**
-   * PENTING — elak ralat hidrasi.
-   * `announcements` datang daripada konteks newsroom yang membaca localStorage
-   * di dalam useEffect. Semasa render pertama (pelayan), senarai masih kosong;
-   * selepas hidrasi, senarai berisi. Jika HTML pelayan mengandungi <span> tetapi
-   * klien menjana <Link> (kerana item ada articleSlug), React membuang seluruh
-   * pokok DOM dan menjana semula — pada ketika itu teks separa lama boleh
-   * terpapar sekejap sebelum diganti.
-   *
-   * Penyelesaian: jangan render bar pengumuman sehingga hidrasi selesai.
-   * Bar muncul ~1 bingkai kemudian, tanpa ketidakpadanan HTML.
-   */
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => { setHydrated(true); }, []);
-  const activeAnnouncements = hydrated ? announcements.filter((item) => item.active) : [];
-  // `settings` juga datang daripada localStorage — nilainya berbeza antara
-  // HTML pelayan (kosong) dan klien (ada pautan), jadi ia mesti dikawal sama.
-  const safeSettings = hydrated ? settings : null;
+  // Pengumuman dan tetapan awam hanya dipaparkan daripada state yang tersedia.
+  const activeAnnouncements = announcements.filter((item) => item.active);
+  const safeSettings = settings;
   const currentAnnouncement = activeAnnouncements[announcementIndex % Math.max(activeAnnouncements.length, 1)];
   const results = query.trim().length > 1 ? publishedArticles.filter((article) => `${article.title} ${article.summary}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5) : [];
-
-  useEffect(() => {
-    setMenuOpen(false);
-    setSearchOpen(false);
-  }, [pathname]);
 
   useEffect(() => {
     document.body.style.overflow = menuOpen || searchOpen ? 'hidden' : '';
@@ -88,15 +68,6 @@ export function SiteHeader() {
 
   return (
     <>
-      {safeSettings?.demoNotice && (
-        <div className="demo-notice" role="note">
-          <div className="container demo-notice-inner">
-            <span className="demo-label">PRATONTON</span>
-            <p>Kandungan berita awal ialah demonstrasi reka bentuk dan aliran editorial—bukan laporan kejadian yang telah disahkan.</p>
-            <Link href="/tentang-kami">Status projek</Link>
-          </div>
-        </div>
-      )}
       <div className="utility-bar">
         <div className="container utility-inner">
           {/* Nilai bergantung pada jam sebenar — React dibenarkan memaafkan perbezaan teks di sini sahaja. */}
@@ -280,7 +251,7 @@ export function SiteHeader() {
             {results.length > 0 && <div className="search-suggestions">{results.map((article) => <Link key={article.id} href={`/berita/${article.slug}`}><span>{article.title}</span><small>{formatDate(article.publishedAt)}</small></Link>)}</div>}
             {query.trim().length > 1 && results.length === 0 && <div className="empty-search"><p>Tiada padanan pantas. Cuba carian arkib penuh.</p><button onClick={submitSearch} className="text-link">Buka hasil carian</button></div>}
             {!query && <div className="popular-searches"><span>Terokai:</span>{['Komuniti', 'Pendidikan', 'Keselamatan', 'Ekonomi'].map((term) => <button key={term} onClick={() => setQuery(term)}>{term}</button>)}</div>}
-            <p className="search-note">Carian merangkumi artikel yang diterbitkan pada peranti ini sahaja.</p>
+            <p className="search-note">Carian merangkumi artikel yang dimuatkan daripada arkib berita BBK.</p>
           </div>
         </div>
       )}
