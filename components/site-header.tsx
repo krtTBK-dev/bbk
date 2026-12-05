@@ -5,7 +5,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
 import { CategoryTicker, type TickerItem } from '@/components/category-ticker';
-import { categories } from '@/lib/data';
 import { cx, formatDate, todayLongDate, truncate } from '@/lib/utils';
 
 /**
@@ -25,12 +24,6 @@ export const OFFICIAL_FACEBOOK = 'https://www.facebook.com/krttbk';
 /** E-mel rasmi KRT Taman Bukit Kepayang. */
 export const OFFICIAL_EMAIL = 'krtbukitkepayang@gmail.com';
 
-const navItems: TickerItem[] = [
-  ...categories.map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
-  { href: '/laporan-khas', label: 'Laporan Khas' },
-  { href: '/arkib', label: 'Arkib' },
-];
-
 export function SiteHeader() {
   const pathname = usePathname();
   /**
@@ -40,7 +33,12 @@ export function SiteHeader() {
    */
   const isHomePage = pathname === '/' || pathname === '';
   const router = useRouter();
-  const { announcements, publishedArticles, settings, backendAvailability, publicContentSource } = useNewsroom();
+  const { announcements, publishedArticles, settings, categories, backendAvailability, publicContentSource } = useNewsroom();
+  const navItems: TickerItem[] = [
+    ...categories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
+    { href: '/laporan-khas', label: 'Laporan Khas' },
+    { href: '/arkib', label: 'Arkib' },
+  ];
   /* Identiti header (logo, banner, masthead, slogan) — baca TERBITAN sahaja. */
   const identity = useSiteIdentity();
   const idCfg = identity.config;
@@ -53,10 +51,10 @@ export function SiteHeader() {
   const safeSettings = settings;
   const currentAnnouncement = activeAnnouncements[announcementIndex % Math.max(activeAnnouncements.length, 1)];
   const publicStatusMessage = backendAvailability === 'ready' ? null
-    : backendAvailability === 'loading' ? 'Menyemak sumber kandungan. Salinan awam kekal kelihatan sementara itu.'
-      : backendAvailability === 'disabled' ? 'Backend belum diaktifkan. Berita, carian, galeri dan kalendar menggunakan snapshot awam baca sahaja; penerbitan dan muat naik tidak tersedia.'
-        : publicContentSource === 'snapshot' ? 'Backend tidak tersedia. Portal memaparkan snapshot awam baca sahaja; penerbitan dan muat naik tidak tersedia.'
-          : 'Backend tidak tersedia. Portal mengekalkan kandungan awam terakhir yang berjaya dimuatkan; kemas kini mungkin tertangguh.';
+    : backendAvailability === 'loading' ? 'Menyemak kandungan Supabase. Tiada artikel contoh dipaparkan.'
+      : backendAvailability === 'disabled' ? 'Backend Supabase belum dikonfigurasi. Tiada kandungan editorial dipaparkan; artikel, penerbitan dan muat naik memerlukan backend.'
+        : publicContentSource === 'supabase' ? 'Backend tidak tersedia. Kandungan Supabase terakhir yang berjaya dimuatkan dikekalkan; perubahan mungkin tertangguh.'
+          : 'Backend Supabase tidak tersedia. Kandungan editorial tidak dapat dimuatkan dan tiada artikel contoh akan dipaparkan.';
   const results = query.trim().length > 1 ? publishedArticles.filter((article) => `${article.title} ${article.summary}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5) : [];
 
   useEffect(() => {
@@ -231,7 +229,7 @@ export function SiteHeader() {
             <button className="drawer-search" onClick={() => { setMenuOpen(false); setSearchOpen(true); }}><Search size={18} /> Cari berita</button>
             <nav className="drawer-nav">
               <Link href="/">Utama</Link>
-              {categories.map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
+              {categories.filter((category) => category.active !== false).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
               <Link href="/galeri">Galeri Foto & Video</Link>
               <Link href="/laporan-khas">Laporan Khas</Link>
               <Link href="/dunia-perniagaan-digital">Dunia Perniagaan &amp; Digital</Link>

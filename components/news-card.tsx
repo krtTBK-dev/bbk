@@ -1,8 +1,11 @@
+'use client';
+
 import Link from 'next/link';
 import { ArrowRight, Clock, Images } from 'lucide-react';
 import type { Article } from '@/lib/types';
 import { recordKindMeta } from '@/lib/types';
-import { cx, formatDate, formatShortDate, getCategoryName, readingTime } from '@/lib/utils';
+import { useNewsroom } from '@/context/newsroom';
+import { cx, formatDate, formatShortDate, readingTime } from '@/lib/utils';
 
 /**
  * Label jenis rekod rasmi KRT: REKOD AKTIVITI KRT / REKOD MESYUARAT KRT /
@@ -31,12 +34,12 @@ export function RecordDateLine({ article, compact = false }: { article: Article;
 
 /** Paparkan metadata tarikh bagi laporan rasmi KRT. */
 export function RecordMetadataRow({ article }: { article: Article }) {
-  if (!article.recordKind && !article.recordDate && !article.contentLabel && !article.demo) return null;
+  if (!article.recordKind && !article.recordDate && !article.contentLabel) return null;
   return (
     <div className="record-label-row record-label-row">
       <RecordKindTag kind={article.recordKind} />
       <RecordDateLine article={article} compact />
-      <ContentLabelTag label={article.contentLabel} demo={article.demo} />
+      <ContentLabelTag label={article.contentLabel} />
     </div>
   );
 }
@@ -46,8 +49,7 @@ export function RecordMetadataRow({ article }: { article: Article }) {
  * Membezakan bahan kajian daripada laporan wartawan sendiri.
  * Nilai label datang daripada `article.contentLabel` (lihat lib/types.ts).
  */
-export function ContentLabelTag({ label, demo = false }: { label?: string; demo?: boolean }) {
-  if (demo) return <span className="content-label-tag demo-content-label">CONTOH KANDUNGAN · BUKAN LAPORAN SEBENAR</span>;
+export function ContentLabelTag({ label }: { label?: string }) {
   if (!label) return null;
   const labels: Record<string, string> = {
     'kajian-sumber-awam': 'KAJIAN SUMBER AWAM',
@@ -59,7 +61,9 @@ export function ContentLabelTag({ label, demo = false }: { label?: string; demo?
 }
 
 export function CategoryLabel({ slug, inverse = false }: { slug: string; inverse?: boolean }) {
-  return <span className={cx('category-label', inverse && 'inverse')}>{getCategoryName(slug)}</span>;
+  const { categories } = useNewsroom();
+  const name = categories.find((category) => category.slug === slug)?.name ?? slug;
+  return <span className={cx('category-label', inverse && 'inverse')}>{name}</span>;
 }
 
 export function ArticleByline({ article, inverse = false, time = true }: { article: Article; inverse?: boolean; time?: boolean }) {
@@ -126,7 +130,7 @@ export function CompactHeadline({ article, number, showDate = true }: { article:
       <div>
         <CategoryLabel slug={article.category} />
         {article.recordKind && <RecordKindTag kind={article.recordKind} />}
-        <ContentLabelTag label={article.contentLabel} demo={article.demo} />
+        <ContentLabelTag label={article.contentLabel} />
         <h4>
           <Link href={`/berita/${article.slug}`}>{article.title}</Link>
           {article.lead && <span className="latest-badge">TERKINI</span>}

@@ -22,6 +22,7 @@ export const seedArticles: import('./types').Article[] = [];
 export const initialBureaus: Bureau[] = [];
 
 export const initialNewsroomState: NewsroomState = {
+  categories,
   articles: [],
   assignments: [],
   reviews: [],

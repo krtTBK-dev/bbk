@@ -233,6 +233,9 @@ try {
   // default-deny until the exact email AND role both match.
   const acl = await db.query(`
     SELECT pg_catalog.has_table_privilege('anon','public.editorial_articles','SELECT') AS anon_article_select,
+           pg_catalog.has_table_privilege('anon','public.editorial_categories','SELECT') AS anon_categories_select,
+           pg_catalog.has_table_privilege('authenticated','public.editorial_categories','INSERT') AS auth_categories_insert,
+           pg_catalog.has_table_privilege('anon','public.public_editorial_categories','SELECT') AS anon_categories_view_select,
            pg_catalog.has_table_privilege('authenticated','public.editorial_articles','SELECT') AS auth_article_select,
            pg_catalog.has_table_privilege('authenticated','public.editorial_articles','INSERT') AS auth_article_insert,
            pg_catalog.has_table_privilege('authenticated','public.editorial_articles','UPDATE') AS auth_article_update,
@@ -240,7 +243,8 @@ try {
            pg_catalog.has_table_privilege('anon','public.public_editorial_articles','SELECT') AS anon_view_select
   `);
   assert.deepEqual(acl.rows[0], {
-    anon_article_select: false, auth_article_select: true, auth_article_insert: false,
+    anon_article_select: false, anon_categories_select: false, auth_categories_insert: false,
+    anon_categories_view_select: true, auth_article_select: true, auth_article_insert: false,
     auth_article_update: false, auth_review_insert: false, anon_view_select: true,
   });
   const schemaAcl = await db.query(`
@@ -256,17 +260,22 @@ try {
 
   await asRole('anon', null, async () => {
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.public_editorial_articles')).rows[0].n, 0);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.public_editorial_categories WHERE active IS TRUE')).rows[0].n, 11);
     await assert.rejects(db.query('SELECT * FROM public.editorial_articles'), /permission denied/);
+    await assert.rejects(db.query('SELECT * FROM public.editorial_categories'), /permission denied/);
+    await assert.rejects(db.query("SELECT public.save_editorial_category('{}'::jsonb)"), /permission denied/);
     await assert.rejects(db.query('SELECT * FROM public.editorial_site_content'), /permission denied/);
     await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /permission denied/);
   });
 
   await asRole('authenticated', strangerClaims, async () => {
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_roles')).rows[0].n, 0);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_categories')).rows[0].n, 0);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_articles')).rows[0].n, 0);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 0);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_site_content')).rows[0].n, 0);
     await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /Ketua Editor diperlukan/);
+    await assert.rejects(db.query("SELECT public.save_editorial_category('{}'::jsonb)"), /Ketua Editor diperlukan/);
   });
 
   // Correct UUID but wrong signed email or unconfirmed email is not a Chief Editor.
@@ -280,6 +289,20 @@ try {
     await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /Ketua Editor diperlukan/);
   });
   await db.query(`UPDATE auth.users SET email_confirmed_at = pg_catalog.now() WHERE id = '${officialId}'`);
+
+  await asRole('authenticated', officialClaims, async () => {
+    const category = { id: 'custom-category', name: 'Liputan Khas Ujian', slug: 'liputan-khas-ujian', description: 'Kategori ujian persistensi.', active: true, sortOrder: 900 };
+    const created = await db.query('SELECT public.save_editorial_category($1::jsonb) AS category', [category]);
+    assert.equal(created.rows[0].category.slug, category.slug);
+    const updated = await db.query('SELECT public.save_editorial_category($1::jsonb) AS category', [{ ...category, name: 'Liputan Ujian Dikemas Kini' }]);
+    assert.equal(updated.rows[0].category.name, 'Liputan Ujian Dikemas Kini');
+    const deactivated = await db.query('SELECT public.deactivate_editorial_category($1) AS category', [category.id]);
+    assert.equal(deactivated.rows[0].category.active, false);
+  });
+  const categoryRows = await db.query("SELECT name, active FROM public.public_editorial_categories WHERE slug = 'liputan-khas-ujian'");
+  assert.equal(categoryRows.rows[0].name, 'Liputan Ujian Dikemas Kini');
+  assert.equal(categoryRows.rows[0].active, false);
+  console.log('PASS: category create/update/deactivate persists through Chief Editor RPC and public projection');
 
   const first = article({ id: 'article-atomic-1', slug: 'atomic-1' });
   const firstReview = review('review-atomic-1', first.id);
@@ -310,7 +333,7 @@ try {
     // view must return only approved top-level and nested metadata fields.
     const publicArticle = article({
       id: 'article-public-1', slug: 'public-1', status: 'published',
-      extra: { publishedAt: new Date().toISOString(), title: 'Approved public title', demo: true, contentLabel: 'kajian-sumber-awam' },
+      extra: { publishedAt: new Date().toISOString(), title: 'Approved public title', contentLabel: 'kajian-sumber-awam' },
     });
     await rpcSave(publicArticle, review('review-public-1', publicArticle.id, 'published'));
     const unpublished = { ...publicArticle, status: 'draft', publishedAt: undefined };
@@ -385,7 +408,6 @@ try {
     const p = publicRow.rows[0].payload;
     for (const key of ['sources','imageSourceUrl','reporterId','assignmentId','editorFlags','reviewNote','scheduledAt']) assert.equal(Object.hasOwn(p, key), false, `private field leaked: ${key}`);
     assert.equal(p.publicSources, 'Dokumen awam KRT');
-    assert.equal(p.demo, true);
     assert.equal(p.contentLabel, 'kajian-sumber-awam');
     assert.deepEqual(Object.keys(p.recordMeta).sort(), ['jenis','masa','penganjur','tarikh','tempat']);
     for (const key of ['pengerusi','pencatat','hadir','dokumen','extraInternal']) assert.equal(Object.hasOwn(p.recordMeta, key), false, `private recordMeta leaked: ${key}`);
@@ -408,7 +430,7 @@ try {
   await assert.rejects(db.exec(rollback), /Editorial data exists; destructive rollback refused/);
   await db.exec('ROLLBACK');
   assert.notEqual((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NOT NULL AS present")).rows[0].present, false);
-  await db.exec('DELETE FROM public.editorial_reviews; DELETE FROM public.editorial_media; DELETE FROM public.editorial_articles; DELETE FROM storage.objects;');
+  await db.exec('DELETE FROM public.editorial_reviews; DELETE FROM public.editorial_media; DELETE FROM public.editorial_articles; DELETE FROM public.editorial_categories WHERE id = \'custom-category\'; DELETE FROM storage.objects;');
   await db.query(`UPDATE public.editorial_site_content SET payload = $1::jsonb`, [JSON.stringify({
     settings: { editorName: 'Ketua Editor', organizationVerified: false, facebookUrl: 'https://www.facebook.com/krttbk', instagramUrl: '', whatsappUrl: '', contactEmail: 'krtbukitkepayang@gmail.com' },
     announcements: [],

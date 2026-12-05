@@ -2,16 +2,12 @@ import type { Metadata } from 'next';
 import { ArticleView } from '@/components/article-view';
 import type { Article } from '@/lib/types';
 import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
-import { publicFallbackArticles } from '@/lib/public-fallback';
 
 interface PageProps { params: Promise<{ slug: string }> }
 export const dynamic = 'force-dynamic';
 
 async function getPublicArticle(slug: string): Promise<Article | null> {
-  const fallback = () => publicFallbackArticles.find((article) => article.slug === slug
-    && article.status === 'published' && Boolean(article.publishedAt)
-    && new Date(article.publishedAt!).getTime() <= Date.now()) ?? null;
-  if (!supabaseConfigured()) return fallback();
+  if (!supabaseConfigured()) return null;
   try {
     const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase
@@ -19,9 +15,7 @@ async function getPublicArticle(slug: string): Promise<Article | null> {
       .select('id,slug,published_at,payload')
       .eq('slug', slug)
       .maybeSingle();
-    // During a backend outage or before the migration is ready, preserve the
-    // last released public snapshot. A successful empty query remains authoritative.
-    if (error) return fallback();
+    if (error) return null;
     if (!data) return null;
     return {
       ...(data.payload as Article),
@@ -31,7 +25,7 @@ async function getPublicArticle(slug: string): Promise<Article | null> {
       publishedAt: data.published_at,
     };
   } catch {
-    return fallback();
+    return null;
   }
 }
 

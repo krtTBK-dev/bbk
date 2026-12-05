@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef } from 'react';
 import { ArrowLeft, ArrowRight, CalendarDays, Camera, CheckCircle2, Clock, FileText, ShieldCheck } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
-import { formatDate, getCategoryName, isPublicArticle, readingTime } from '@/lib/utils';
+import { formatDate, isPublicArticle, readingTime } from '@/lib/utils';
 import { recordKindMeta } from '@/lib/types';
 import { ArticleByline, CategoryLabel, CompactHeadline, ContentLabelTag, RecordDateLine } from './news-card';
 import { ShareButtons } from './share-buttons';
@@ -26,7 +26,7 @@ function RichText({ text }: { text: string }) {
 }
 
 export function ArticleView({ slug }: { slug: string }) {
-  const { articles, publishedArticles, trackEvent, hydrated } = useNewsroom();
+  const { articles, publishedArticles, categories, trackEvent, hydrated } = useNewsroom();
   const trackedArticle = useRef('');
   const article = articles.find((item) => item.slug === slug);
 
@@ -64,11 +64,11 @@ export function ArticleView({ slug }: { slug: string }) {
   return (
     <main className="article-page">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <div className="container article-breadcrumb"><Link href="/">Utama</Link><span>/</span><Link href={`/kategori/${article.category}`}>{getCategoryName(article.category)}</Link><span>/</span><span>Laporan</span></div>
+      <div className="container article-breadcrumb"><Link href="/">Utama</Link><span>/</span><Link href={`/kategori/${article.category}`}>{(categories.find((category) => category.slug === article.category)?.name ?? article.category)}</Link><span>/</span><span>Laporan</span></div>
       <article>
         <header className="container article-header">
           <div className="article-header-inner">
-            <div className="label-row article-labels"><CategoryLabel slug={article.category} /><ContentLabelTag label={article.contentLabel} demo={article.demo} />{article.specialReport && <span className="special-tag">LAPORAN KHAS</span>}{article.photoStory && <span className="special-tag">CERITA FOTO</span>}{article.sponsored && <span className="sponsored-tag">KANDUNGAN TAJAAN</span>}</div>
+            <div className="label-row article-labels"><CategoryLabel slug={article.category} /><ContentLabelTag label={article.contentLabel} />{article.specialReport && <span className="special-tag">LAPORAN KHAS</span>}{article.photoStory && <span className="special-tag">CERITA FOTO</span>}{article.sponsored && <span className="sponsored-tag">KANDUNGAN TAJAAN</span>}</div>
             {article.recordKind && (
               <div className="article-record-banner">
                 <span className="article-record-kind">{recordKindMeta[article.recordKind].label}</span>
@@ -150,7 +150,7 @@ export function ArticleView({ slug }: { slug: string }) {
             <div className="article-feedback"><p>Terdapat fakta yang perlu dibetulkan?</p><Link href={`/pembetulan-berita?artikel=${article.slug}`}>Minta pembetulan berita <ArrowRight size={15} /></Link></div>
           </div>
           <aside className="article-aside">
-            <div className="article-aside-box"><span className="eyebrow">DALAM BAHAGIAN INI</span><h3>{getCategoryName(article.category)}</h3>{related.map((item) => <CompactHeadline key={item.id} article={item} />)}<Link className="text-link" href={`/kategori/${article.category}`}>Lihat semua berita <ArrowRight size={14} /></Link></div>
+            <div className="article-aside-box"><span className="eyebrow">DALAM BAHAGIAN INI</span><h3>{(categories.find((category) => category.slug === article.category)?.name ?? article.category)}</h3>{related.map((item) => <CompactHeadline key={item.id} article={item} />)}<Link className="text-link" href={`/kategori/${article.category}`}>Lihat semua berita <ArrowRight size={14} /></Link></div>
           </aside>
         </div>
       </article>

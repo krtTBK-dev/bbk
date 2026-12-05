@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
+import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import type { Announcement, PublicationSettings } from '@/lib/types';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 
@@ -22,8 +23,9 @@ export async function GET() {
 
 export async function PUT(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+  const auth = await requireEditorialApiEditor('kandungan laman');
+  if (auth.response) return auth.response;
+  const editor = auth.editor;
 
   let payload: SiteContent;
   try { payload = await request.json() as SiteContent; }

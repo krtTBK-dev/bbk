@@ -3,18 +3,16 @@
 import Link from 'next/link';
 import { ArrowRight, CheckCircle2, FileText, Users } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
-import { categories } from '@/lib/data';
-import { getCategory } from '@/lib/utils';
 import { CompactHeadline, NewsListItem, StandardStory } from './news-card';
 
 export function CategoryView({ slug }: { slug: string }) {
-  const { publishedArticles, bureaus, hydrated } = useNewsroom();
-  const category = getCategory(slug);
+  const { publishedArticles, bureaus, categories, hydrated } = useNewsroom();
+  const category = categories.find((item) => item.slug === slug);
   if (!category) return <main className="container empty-publication"><h1>Kategori tidak ditemui</h1><Link href="/">Kembali ke utama</Link></main>;
   const articles = publishedArticles.filter((article) => article.category === slug);
   const lead = articles[0];
   const bureau = bureaus.find((item) => item.id === category.bureauId);
-  const otherCategories = categories.filter((item) => item.slug !== slug);
+  const otherCategories = categories.filter((item) => item.slug !== slug && item.active !== false);
 
   return (
     <main className="category-page">

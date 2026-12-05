@@ -28,6 +28,8 @@ export interface NewsCategory {
   slug: string;
   bureauId?: string;
   description: string;
+  active?: boolean;
+  sortOrder?: number;
 }
 
 export interface Bureau {
@@ -98,8 +100,6 @@ export interface Article {
   assignmentId?: string;
   /** Klasifikasi sumber/editorial yang boleh digunakan dalam pemilihan kandungan muka hadapan. */
   contentLabel?: ContentLabel;
-  /** Tandakan bahan contoh/snapshot bukan data pengeluaran yang disahkan. */
-  demo?: boolean;
   /** Tarikh asal rekod/kejadian bagi artikel 'rekod-terdahulu'. */
   recordDate?: string;
   /**
@@ -239,6 +239,7 @@ export interface PublicationSettings {
 }
 
 export interface NewsroomState {
+  categories: NewsCategory[];
   articles: Article[];
   assignments: Assignment[];
   reviews: EditorialReview[];

@@ -10,13 +10,16 @@ import {
 } from '@/lib/calendar/grid';
 import { HOLIDAY_SOURCE, hasHolidayData, holidaysForYear } from '@/lib/calendar/holidays-my';
 import { useCalendarEvents } from '@/lib/calendar/use-calendar-events';
-import { categories, initialBureaus } from '@/lib/data';
+import { initialBureaus } from '@/lib/data';
+import { useNewsroom } from '@/context/newsroom';
 import { MonthGrid } from './month-grid';
 import { DayPanel, namaBiro, namaKategori } from './day-panel';
 
 type Paparan = 'bulanan' | 'agenda';
 
 export function CalendarView({ initialIso }: { initialIso?: string }) {
+  const { categories: allCategories } = useNewsroom();
+  const categories = allCategories.filter((category) => category.active !== false);
   const hariIni = todayIso();
   const mula = initialIso ?? hariIni;
   const [tahun, setTahun] = useState(Number(mula.slice(0, 4)));
@@ -270,7 +273,7 @@ export function CalendarView({ initialIso }: { initialIso?: string }) {
                   </div>
                   <div className="cal-agenda-body">
                     <div className="cal-agenda-tags">
-                      <span className="cal-event-cat">{namaKategori(e.category)}</span>
+                      <span className="cal-event-cat">{namaKategori(e.category, categories)}</span>
                       {e.bureauId && <span className="cal-biro-tag">{namaBiro(e.bureauId)}</span>}
                       <span className={`cal-status cal-status-${e.status}`}>
                         {e.status === 'akan-datang' ? 'Akan Datang'

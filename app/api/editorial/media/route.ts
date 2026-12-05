@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
-import { categories } from '@/lib/data';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 import type { MediaAsset } from '@/lib/types';
 
@@ -38,9 +37,12 @@ export async function POST(request: Request) {
   const credit = String(form?.get('credit') ?? '').trim();
   const category = String(form?.get('category') ?? '').trim();
   const type = String(form?.get('type') ?? 'image');
-  if (!(file instanceof File) || !name || !credit || !categories.some((item) => item.slug === category) || !['image', 'poster'].includes(type)) {
+  if (!(file instanceof File) || !name || !credit || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(category) || !['image', 'poster'].includes(type)) {
     return NextResponse.json({ error: 'Fail imej, nama, kredit dan kategori diperlukan.' }, { status: 400 });
   }
+  const { data: categoryRow, error: categoryError } = await editor.supabase
+    .from('editorial_categories').select('id').eq('slug', category).eq('active', true).maybeSingle();
+  if (categoryError || !categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
   if (!uploadTypes[file.type] || file.size < 1 || file.size > 10 * 1024 * 1024) {
     return NextResponse.json({ error: 'Format mesti JPEG, PNG, WebP atau GIF dan saiz maksimum 10 MB.' }, { status: 400 });
   }
@@ -87,12 +89,15 @@ export async function PUT(request: Request) {
   try { asset = await request.json() as MediaAsset; } catch { return NextResponse.json({ error: 'JSON tidak sah.' }, { status: 400 }); }
   if (!asset?.id || !asset.name || !asset.url || !asset.credit
       || !['image', 'poster', 'video'].includes(asset.type)
-      || !categories.some((item) => item.slug === asset.category)
+      || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(asset.category)
       || JSON.stringify(asset).length > 1_000_000) {
     return NextResponse.json({ error: 'Data media tidak lengkap, kategori/jenis tidak sah, atau melebihi 1 MB.' }, { status: 400 });
   }
   if (/^data:/i.test(asset.url)) return NextResponse.json({ error: 'Data URI tidak dibenarkan; gunakan upload Storage atau URL HTTPS.' }, { status: 400 });
   if (!(asset.url.startsWith('/') && !asset.url.startsWith('//')) && !/^https:\/\//i.test(asset.url)) return NextResponse.json({ error: 'URL media mesti laluan relatif laman atau HTTPS.' }, { status: 400 });
+  const { data: categoryRow, error: categoryError } = await editor.supabase
+    .from('editorial_categories').select('id').eq('slug', asset.category).eq('active', true).maybeSingle();
+  if (categoryError || !categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
   const saved = { ...asset, localOnly: false, createdAt: asset.createdAt || new Date().toISOString() };
   const { error } = await editor.supabase.from('editorial_media').upsert({ id: saved.id, payload: saved, deleted_at: null }, { onConflict: 'id' });
   if (error) return NextResponse.json({ error: 'Media tidak dapat disimpan.' }, { status: 400 });

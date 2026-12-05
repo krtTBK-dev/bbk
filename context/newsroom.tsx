@@ -1,10 +1,9 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { initialNewsroomState } from '@/lib/data';
-import { publicFallbackAnnouncements, publicFallbackArticles } from '@/lib/public-fallback';
 import { isPublicArticle, slugify, uid } from '@/lib/utils';
-import type { AnalyticsEvent, Announcement, Article, ArticleInput, ArticleStatus, Assignment, AssignmentStatus, EditorialReview, MediaAsset, NewsroomMessage, NewsroomState, PublicationSettings, Reporter } from '@/lib/types';
+import type { AnalyticsEvent, Announcement, Article, ArticleInput, ArticleStatus, Assignment, AssignmentStatus, EditorialReview, MediaAsset, NewsCategory, NewsroomMessage, NewsroomState, PublicationSettings, Reporter } from '@/lib/types';
 
 const backendEnabled = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 
@@ -41,10 +40,38 @@ async function persistSiteContent(settings: PublicationSettings, announcements: 
   }
 }
 
+async function persistCategory(category: NewsCategory, setError: (message: string) => void): Promise<NewsCategory | null> {
+  try {
+    const response = await fetch('/api/editorial/categories', {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ category }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.category) throw new Error(result.error || 'Kategori gagal disimpan.');
+    return result.category as NewsCategory;
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Kategori gagal disimpan.');
+    return null;
+  }
+}
+
+async function deactivateCategoryRequest(id: string, setError: (message: string) => void): Promise<NewsCategory | null> {
+  try {
+    const response = await fetch('/api/editorial/categories', {
+      method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.category) throw new Error(result.error || 'Kategori gagal dinyahaktifkan.');
+    return result.category as NewsCategory;
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Kategori gagal dinyahaktifkan.');
+    return null;
+  }
+}
+
 type PublishAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract';
 
 export type BackendAvailability = 'disabled' | 'loading' | 'ready' | 'unavailable';
-export type PublicContentSource = 'snapshot' | 'supabase';
+export type PublicContentSource = 'none' | 'supabase';
 
 interface NewsroomContextValue extends NewsroomState {
   hydrated: boolean;
@@ -53,6 +80,8 @@ interface NewsroomContextValue extends NewsroomState {
   storageError: string;
   storageConfigured: boolean | null;
   publishedArticles: Article[];
+  saveCategory: (category: NewsCategory) => Promise<boolean>;
+  deactivateCategory: (id: string) => Promise<boolean>;
   activeRole: 'editor' | 'reporter';
   activeReporterId: string;
   setActiveRole: (role: 'editor' | 'reporter') => void;
@@ -93,36 +122,65 @@ function now() {
 }
 
 export function NewsroomProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<NewsroomState>(() => ({
-    ...initialNewsroomState,
-    articles: publicFallbackArticles,
-    announcements: publicFallbackAnnouncements,
-  }));
+  const [state, setState] = useState<NewsroomState>(() => backendEnabled
+    ? { ...initialNewsroomState, articles: [], categories: [], announcements: [], media: [], reviews: [] }
+    : initialNewsroomState);
   const [hydrated, setHydrated] = useState(!backendEnabled);
   const [backendAvailability, setBackendAvailability] = useState<BackendAvailability>(backendEnabled ? 'loading' : 'disabled');
-  const [publicContentSource, setPublicContentSource] = useState<PublicContentSource>('snapshot');
-  const [storageError, setStorageError] = useState(backendEnabled ? '' : 'Backend belum aktif; portal menggunakan snapshot awam baca sahaja.');
+  const [publicContentSource, setPublicContentSource] = useState<PublicContentSource>('none');
+  const [storageError, setStorageError] = useState(backendEnabled ? '' : 'Backend Supabase belum dikonfigurasi; kandungan editorial tidak dipaparkan.');
   const [storageConfigured, setStorageConfigured] = useState<boolean | null>(backendEnabled ? null : false);
   const [activeRole, setActiveRoleState] = useState<'editor' | 'reporter'>('editor');
   const [activeReporterId, setActiveReporterIdState] = useState('reporter-1');
+  const articlesRef = useRef(state.articles);
+  const announcementsRef = useRef(state.announcements);
+  const mediaRef = useRef(state.media);
+  const reviewsRef = useRef(state.reviews);
+
+  useEffect(() => { articlesRef.current = state.articles; }, [state.articles]);
+  useEffect(() => { announcementsRef.current = state.announcements; }, [state.announcements]);
+  useEffect(() => { mediaRef.current = state.media; }, [state.media]);
+  useEffect(() => { reviewsRef.current = state.reviews; }, [state.reviews]);
 
   useEffect(() => {
     if (!backendEnabled) return;
     let cancelled = false;
     const syncFromBackend = async () => {
       try {
-        const response = await fetch('/api/editorial/articles', { cache: 'no-store' });
-        if (!response.ok) throw new Error('Kandungan editorial Supabase tidak dapat dimuat.');
-        const { articles }: { articles: Article[] } = await response.json();
-        if (cancelled) return;
-        const contentResponse = await fetch('/api/editorial/site-content', { cache: 'no-store' });
+        const [articleResponse, contentResponse, categoryResponse] = await Promise.all([
+          fetch('/api/editorial/articles', { cache: 'no-store' }),
+          fetch('/api/editorial/site-content', { cache: 'no-store' }),
+          fetch('/api/editorial/categories', { cache: 'no-store' }),
+        ]);
+        if (!articleResponse.ok) throw new Error('Kandungan editorial Supabase tidak dapat dimuat.');
         if (!contentResponse.ok) throw new Error('Tetapan/pengumuman Supabase tidak dapat dimuat.');
-        const content = await contentResponse.json() as { settings: PublicationSettings; announcements: Announcement[] };
+        if (!categoryResponse.ok) throw new Error('Kategori editorial Supabase tidak dapat dimuat.');
+        const articlePayload = await articleResponse.json() as { articles?: Article[] };
+        const content = await contentResponse.json() as { settings?: PublicationSettings; announcements?: Announcement[] };
+        const categoryPayload = await categoryResponse.json() as { categories?: NewsCategory[] };
+        if (!Array.isArray(articlePayload.articles) || !content.settings || !Array.isArray(content.announcements)
+            || !Array.isArray(categoryPayload.categories) || categoryPayload.categories.length === 0) {
+          throw new Error('Backend memulangkan struktur kandungan/kategori yang kosong atau tidak sah; data terakhir dikekalkan.');
+        }
         if (cancelled) return;
-        setState((current) => ({ ...current, articles, settings: content.settings, announcements: content.announcements }));
+        const articles = articlePayload.articles;
+        const preserveLastArticles = articles.length === 0 && articlesRef.current.length > 0;
+        const preserveLastAnnouncements = content.announcements.length === 0 && announcementsRef.current.length > 0;
+        setState((current) => ({
+          ...current,
+          articles: preserveLastArticles ? current.articles : articles,
+          categories: categoryPayload.categories!,
+          settings: content.settings!,
+          announcements: preserveLastAnnouncements ? current.announcements : content.announcements!,
+        }));
         setPublicContentSource('supabase');
-        setBackendAvailability('ready');
-        setStorageError('');
+        const preservedEmptyResponse = preserveLastArticles || preserveLastAnnouncements;
+        setBackendAvailability(preservedEmptyResponse ? 'unavailable' : 'ready');
+        setStorageError(preserveLastArticles
+          ? 'Backend memulangkan senarai artikel kosong sedangkan kandungan telah dimuatkan. Paparan terakhir dikekalkan untuk mengelakkan kehilangan senyap.'
+          : preserveLastAnnouncements
+            ? 'Backend memulangkan senarai pengumuman kosong sedangkan pengumuman telah dimuatkan. Paparan terakhir dikekalkan untuk mengelakkan kehilangan senyap.'
+            : '');
         if (window.location.pathname.startsWith('/admin')) {
           try {
             const [mediaResponse, reviewResponse] = await Promise.all([
@@ -130,18 +188,24 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
               fetch('/api/editorial/reviews', { cache: 'no-store' }),
             ]);
             if (mediaResponse.ok) {
-              const { media, storageConfigured: configured } = await mediaResponse.json();
+              const payload = await mediaResponse.json() as { media?: MediaAsset[]; storageConfigured?: boolean };
+              if (!Array.isArray(payload.media)) throw new Error('Backend memulangkan struktur pustaka media yang tidak sah.');
+              const preserveLastMedia = payload.media.length === 0 && mediaRef.current.length > 0;
               if (!cancelled) {
-                setState((current) => ({ ...current, media }));
-                setStorageConfigured(configured === true);
+                if (!preserveLastMedia) setState((current) => ({ ...current, media: payload.media! }));
+                setStorageConfigured(payload.storageConfigured === true);
+                if (preserveLastMedia) setStorageError('Backend memulangkan pustaka media kosong sedangkan media telah dimuatkan. Paparan terakhir dikekalkan.');
               }
             } else if (!cancelled) {
               setStorageConfigured(false);
               setStorageError('Perpustakaan media tidak tersedia; kandungan awam masih dimuatkan.');
             }
             if (reviewResponse.ok) {
-              const { reviews } = await reviewResponse.json();
-              if (!cancelled) setState((current) => ({ ...current, reviews }));
+              const payload = await reviewResponse.json() as { reviews?: EditorialReview[] };
+              if (!Array.isArray(payload.reviews)) throw new Error('Backend memulangkan struktur sejarah editorial yang tidak sah.');
+              const preserveLastReviews = payload.reviews.length === 0 && reviewsRef.current.length > 0;
+              if (!cancelled && !preserveLastReviews) setState((current) => ({ ...current, reviews: payload.reviews! }));
+              if (!cancelled && preserveLastReviews) setStorageError('Backend memulangkan sejarah editorial kosong sedangkan rekod telah dimuatkan. Paparan terakhir dikekalkan.');
             } else if (!cancelled) {
               setStorageError('Sejarah editorial tidak tersedia buat sementara.');
             }
@@ -154,8 +218,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         }
       } catch (error) {
         if (!cancelled) {
-          // Preserve the last good source: the public snapshot on first failure,
-          // or the last successful Supabase response after a later outage.
+          // Keep the last successful in-memory state on any failed sync.
           setBackendAvailability('unavailable');
           if (window.location.pathname.startsWith('/admin')) setStorageConfigured(false);
           setStorageError(error instanceof Error ? error.message : 'Supabase tidak dapat dicapai.');
@@ -324,6 +387,20 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     setState((current) => ({ ...current, announcements }));
     return true;
   }, [state.announcements, state.settings]);
+  const saveCategory: NewsroomContextValue['saveCategory'] = useCallback(async (category) => {
+    const saved = await persistCategory(category, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({ ...current, categories: [...current.categories.filter((item) => item.id !== saved.id), saved].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)) }));
+    setStorageError('');
+    return true;
+  }, []);
+  const deactivateCategory: NewsroomContextValue['deactivateCategory'] = useCallback(async (id) => {
+    const saved = await deactivateCategoryRequest(id, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({ ...current, categories: current.categories.map((item) => item.id === id ? saved : item) }));
+    setStorageError('');
+    return true;
+  }, []);
   const addMedia: NewsroomContextValue['addMedia'] = useCallback(async (asset) => {
     if (!backendEnabled) { setStorageError('Media tidak disimpan kerana backend editorial belum dikonfigurasi.'); return false; }
     const mediaAsset: MediaAsset = { ...asset, id: uid('media'), createdAt: now(), localOnly: false };
@@ -410,7 +487,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const value: NewsroomContextValue = {
     ...state, hydrated, backendAvailability, publicContentSource, storageError, storageConfigured, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
     createAssignment, updateAssignmentStatus, saveReport, updateArticle, reviewArticle, publishArticle, deleteArticle,
-    addAnnouncement, toggleAnnouncement, deleteAnnouncement, addMedia, uploadMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
+    addAnnouncement, toggleAnnouncement, deleteAnnouncement, saveCategory, deactivateCategory, addMedia, uploadMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
     updateSettings, updateReporter, addReporter, removeReporter, verifyBureauInformation,
   };
 

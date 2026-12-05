@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
+import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import type { Article, EditorialReview } from '@/lib/types';
-import { categories } from '@/lib/data';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 
 const publicColumns = 'id,slug,published_at,payload';
@@ -29,8 +29,9 @@ export async function GET() {
 /** Article and immutable review row are committed by one PostgreSQL RPC statement. */
 export async function PUT(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+  const auth = await requireEditorialApiEditor('artikel');
+  if (auth.response) return auth.response;
+  const editor = auth.editor;
 
   let input: { article: Article; review: EditorialReview };
   try { input = await request.json() as typeof input; }
@@ -40,7 +41,7 @@ export async function PUT(request: Request) {
   if (!article || typeof article.id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(article.id)
       || typeof article.title !== 'string' || !article.title.trim() || article.title.length > 180
       || typeof article.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article.slug)
-      || typeof article.category !== 'string' || !categories.some((category) => category.slug === article.category)) {
+      || typeof article.category !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(article.category)) {
     return NextResponse.json({ error: 'ID, tajuk dan slug artikel diperlukan.' }, { status: 400 });
   }
   if (!review || typeof review.id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(review.id)
@@ -64,8 +65,9 @@ export async function PUT(request: Request) {
 /** Soft-delete hides the article but preserves its row and immutable audit event. */
 export async function DELETE(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+  const auth = await requireEditorialApiEditor('artikel');
+  if (auth.response) return auth.response;
+  const editor = auth.editor;
   let input: { id?: unknown; note?: unknown };
   try { input = await request.json(); }
   catch { return NextResponse.json({ error: 'JSON tidak sah.' }, { status: 400 }); }

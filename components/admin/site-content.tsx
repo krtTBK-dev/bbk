@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Check, Megaphone, Save, Trash2 } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
 import { formatDate } from '@/lib/utils';
+import { CategoryManager } from './category-manager';
 
 export function SiteContentManager() {
   const { announcements, settings, articles, addAnnouncement, toggleAnnouncement, deleteAnnouncement, updateSettings } = useNewsroom();
@@ -46,6 +47,8 @@ export function SiteContentManager() {
       </form>
     </section>
 
+    <CategoryManager />
+
     <section className="admin-panel">
       <div className="admin-panel-head"><div><h2>Pengumuman portal</h2><p>Pengumuman aktif dipaparkan kepada pembaca; statusnya disegerakkan daripada PostgreSQL.</p></div><Megaphone size={20} /></div>
       <form className="settings-page" onSubmit={createAnnouncement}>
@@ -57,7 +60,6 @@ export function SiteContentManager() {
       <div className="admin-panel-list">{announcements.map((item) => <article key={item.id} className="admin-announcement-row"><div><strong>{item.text}</strong><p>{item.priority === 'urgent' ? 'Segera' : 'Penting'} · {formatDate(item.createdAt, true)} · {item.active ? 'Aktif' : 'Disembunyikan'}</p></div><button className="button admin-secondary-button" disabled={busy} onClick={async () => { setBusy(true); const ok = await toggleAnnouncement(item.id); setBusy(false); setError(ok ? '' : 'Status pengumuman gagal disimpan.'); }} type="button">{item.active ? 'Sembunyikan' : 'Aktifkan'}</button><button className="button review-reject-button" disabled={busy} onClick={async () => { setBusy(true); const ok = await deleteAnnouncement(item.id); setBusy(false); setError(ok ? '' : 'Pengumuman gagal dipadam.'); }} type="button" aria-label="Padam pengumuman"><Trash2 size={15} /></button></article>)}{!announcements.length && <p className="admin-empty-small">Tiada pengumuman tersimpan.</p>}</div>
       {feedback && <div className="form-inline-success"><Check size={16} />{feedback}</div>}
       {error && <div className="form-inline-error" role="alert">{error}</div>}
-      <p className="settings-footnote">Kategori artikel menggunakan taksonomi yang disemak dalam `lib/data.ts`; slug kategori setiap artikel disimpan bersama artikel. Pengurusan kategori dinamik bukan sebahagian migrasi ini.</p>
     </section>
   </div>;
 }

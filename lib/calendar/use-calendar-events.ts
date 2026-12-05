@@ -7,10 +7,9 @@ import { seedCalendarEvents } from './seed-events';
 import type { CalendarEvent } from './types';
 
 /**
- * The public calendar follows the same source decision as the newsroom:
- * the verified Supabase feed when it is available, otherwise the read-only
- * public snapshot and preserves explicitly curated public calendar entries.
- * It never reads old device-local calendar data.
+ * Calendar articles follow the verified Supabase newsroom feed, while
+ * explicitly curated public calendar entries remain available. It never reads
+ * old device-local calendar data.
  */
 export function useCalendarEvents(): CalendarEvent[] {
   const { publishedArticles } = useNewsroom();

@@ -4,12 +4,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ArrowDownWideNarrow, FileSearch, Search, SlidersHorizontal } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
-import { categories } from '@/lib/data';
 import { NewsListItem } from './news-card';
 
 export function NewsBrowser({ mode = 'archive' }: { mode?: 'archive' | 'search' | 'special' }) {
   const searchParams = useSearchParams();
-  const { publishedArticles } = useNewsroom();
+  const { publishedArticles, categories } = useNewsroom();
+  const activeCategories = categories.filter((item) => item.active !== false);
   const initialQuery = searchParams.get('q') ?? '';
   const editorOnly = searchParams.get('pilihan') === 'editor';
   const [query, setQuery] = useState(initialQuery);
@@ -49,7 +49,7 @@ export function NewsBrowser({ mode = 'archive' }: { mode?: 'archive' | 'search' 
           <div className="browser-search"><Search size={20} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cari tajuk, kandungan atau wartawan…" aria-label="Cari arkib" />{query && <button onClick={() => setQuery('')}>Kosongkan</button>}</div>
           <div className="filter-row">
             <span className="filter-label"><SlidersHorizontal size={16} /> Tapis</span>
-            <label><span className="sr-only">Kategori</span><select value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">Semua kategori</option>{categories.map((item) => <option key={item.id} value={item.slug}>{item.name}</option>)}</select></label>
+            <label><span className="sr-only">Kategori</span><select value={category} onChange={(event) => setCategory(event.target.value)}><option value="all">Semua kategori</option>{activeCategories.map((item) => <option key={item.id} value={item.slug}>{item.name}</option>)}</select></label>
             <label><span className="sr-only">Tahun</span><select value={year} onChange={(event) => setYear(event.target.value)}><option value="all">Semua tahun</option>{years.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
             <label><span className="sr-only">Bulan</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Semua bulan</option>{['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'].map((item, index) => <option key={item} value={index}>{item}</option>)}</select></label>
             <label className="sort-select"><ArrowDownWideNarrow size={15} /><select value={sort} onChange={(event) => setSort(event.target.value as 'newest' | 'oldest')} aria-label="Susunan"><option value="newest">Terkini dahulu</option><option value="oldest">Terlama dahulu</option></select></label>

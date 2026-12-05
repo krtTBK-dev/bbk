@@ -4,10 +4,9 @@ import { Fragment, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowRight, BarChart3, Camera, ChevronRight, MapPin, MessageSquareText, Store } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
-import { categories } from '@/lib/data';
 import { useHomepageLayout } from '@/lib/use-homepage-layout';
 import { META_BY_ID, type HomepageSectionId } from '@/lib/homepage-layout';
-import { formatDate, getCategoryName } from '@/lib/utils';
+import { formatDate } from '@/lib/utils';
 import { ArticleByline, CategoryLabel, CompactHeadline, LeadStory, NewsListItem, RecordKindTag, SecondaryStory, StandardStory } from './news-card';
 import { MonthWidget } from './calendar/month-widget';
 
@@ -22,7 +21,8 @@ function SectionHeading({ eyebrow, title, link, inverse = false }: { eyebrow?: s
 
 /** Muka hadapan hanya menggunakan artikel yang diterbitkan daripada backend editorial. */
 export function HomePage() {
-  const { publishedArticles, analytics, hydrated } = useNewsroom();
+  const { publishedArticles, categories: allCategories, analytics, hydrated } = useNewsroom();
+  const categories = allCategories.filter((category) => category.active !== false);
   /* Susun atur yang DITERBITKAN oleh Homepage Visual Manager (draff tidak dibaca di sini). */
   const layout = useHomepageLayout();
   const lead = publishedArticles.find((article) => article.lead) ?? publishedArticles[0];
@@ -323,7 +323,7 @@ export function HomePage() {
               const blokLimit = layout.limitOf(id, 2);
               return (
                 <section className="category-block" key={id}>
-                  <div className="category-block-head"><h3>{layout.titleOf(id, getCategoryName(slug))}</h3><Link href={`/kategori/${slug}`} aria-label={`Lihat ${getCategoryName(slug)}`}><ChevronRight size={18} /></Link></div>
+                  <div className="category-block-head"><h3>{layout.titleOf(id, (categories.find((category) => category.slug === slug)?.name ?? slug))}</h3><Link href={`/kategori/${slug}`} aria-label={`Lihat ${(categories.find((category) => category.slug === slug)?.name ?? slug)}`}><ChevronRight size={18} /></Link></div>
                   <Link href={`/berita/${first.slug}`} className="category-block-image"><img src={first.heroImage} alt="" /></Link>
                   <div className="label-row"><CategoryLabel slug={first.category} /></div>
                   {first.recordKind && <div className="record-label-row"><RecordKindTag kind={first.recordKind} /></div>}

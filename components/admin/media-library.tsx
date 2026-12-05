@@ -3,16 +3,16 @@
 import { useMemo, useState } from 'react';
 import { AlertCircle, Check, CheckCircle2, Copy, FileImage, Film, FolderOpen, ImagePlus, Library, Link2, Search, Trash2, Video, X } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
-import { categories } from '@/lib/data';
 import { cx, formatDate } from '@/lib/utils';
 
 export function MediaLibrary() {
-  const { articles, media, activeRole, activeReporterId, addMedia, uploadMedia, deleteMedia, storageConfigured } = useNewsroom();
+  const { articles, media, categories: allCategories, activeRole, activeReporterId, addMedia, uploadMedia, deleteMedia, storageConfigured } = useNewsroom();
+  const categories = allCategories.filter((item) => item.active !== false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [type, setType] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', type: 'image' as 'image' | 'video' | 'poster', url: '', credit: '', category: 'berita-komuniti' });
+  const [form, setForm] = useState({ name: '', type: 'image' as 'image' | 'video' | 'poster', url: '', credit: '', category: categories[0]?.slug ?? '' });
   const [error, setError] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [copied, setCopied] = useState('');

@@ -30,6 +30,30 @@ CREATE TABLE public.editorial_roles (
 CREATE UNIQUE INDEX editorial_roles_single_chief_editor
   ON public.editorial_roles (role);
 
+CREATE TABLE public.editorial_categories (
+  id text PRIMARY KEY,
+  name text NOT NULL CHECK (pg_catalog.length(pg_catalog.btrim(name)) BETWEEN 1 AND 100),
+  slug text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+  bureau_id text,
+  description text NOT NULL DEFAULT '' CHECK (pg_catalog.length(description) <= 300),
+  active boolean NOT NULL DEFAULT true,
+  sort_order integer NOT NULL DEFAULT 0 CHECK (sort_order BETWEEN 0 AND 10000),
+  created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
+  updated_at timestamptz NOT NULL DEFAULT pg_catalog.now()
+);
+INSERT INTO public.editorial_categories (id, name, slug, bureau_id, description, sort_order) VALUES
+  ('community','Berita Komuniti','berita-komuniti',NULL,'Berita, rekod dan isu setempat Taman Bukit Kepayang.',10),
+  ('economy','Ekonomi','ekonomi','economy','Usahawan, peluang perniagaan dan ekonomi tempatan.',20),
+  ('health','Kesihatan & Alam Sekitar','kesihatan-alam-sekitar','health','Kesihatan masyarakat dan alam sekitar.',30),
+  ('culture','Kebudayaan & Sosial','kebudayaan-sosial','culture','Perayaan, seni, warisan dan hubungan masyarakat.',40),
+  ('education','Pendidikan','pendidikan','education','Pendidikan, program ilmu dan pembangunan belia.',50),
+  ('welfare','Kebajikan','kebajikan','welfare','Bantuan dan program kesejahteraan masyarakat.',60),
+  ('security','Keselamatan','keselamatan','security','Keselamatan kejiranan dan maklumat awam.',70),
+  ('sports','Sukan & Rekreasi','sukan-rekreasi','sports','Sukan dan rekreasi penduduk.',80),
+  ('religion','Agama','agama','religion','Aktiviti surau, masjid dan program keagamaan.',90),
+  ('development','Pembangunan','pembangunan',NULL,'Projek, infrastruktur dan kemudahan awam.',100),
+  ('voices','Suara Penduduk','suara-penduduk',NULL,'Pandangan dan isu kepentingan bersama.',110);
+
 CREATE TABLE public.editorial_articles (
   id text PRIMARY KEY,
   slug text NOT NULL UNIQUE,
@@ -71,8 +95,7 @@ CREATE INDEX editorial_reviews_article_idx
   ON public.editorial_reviews (article_id, created_at DESC);
 
 -- One document holds the small, global publication settings and announcements.
--- Category taxonomy remains the versioned static list in lib/data.ts; article
--- category slugs themselves are persisted as part of each article payload.
+-- Category taxonomy is independently persisted and can be managed by the editor.
 CREATE TABLE public.editorial_site_content (
   id text PRIMARY KEY CHECK (id = 'global'),
   payload jsonb NOT NULL CHECK (pg_catalog.jsonb_typeof(payload) = 'object'),
@@ -101,6 +124,7 @@ CREATE TABLE public.editorial_install_manifest (
 );
 
 ALTER TABLE public.editorial_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.editorial_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_articles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_media ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_reviews ENABLE ROW LEVEL SECURITY;
@@ -110,7 +134,7 @@ ALTER TABLE public.editorial_install_manifest ENABLE ROW LEVEL SECURITY;
 -- The live project's observed default ACLs grant API roles broad rights on
 -- postgres-created objects. Revoke on every object before applying least grants.
 REVOKE ALL PRIVILEGES ON TABLE
-  public.editorial_roles, public.editorial_articles,
+  public.editorial_roles, public.editorial_categories, public.editorial_articles,
   public.editorial_media, public.editorial_reviews, public.editorial_site_content,
   public.editorial_install_manifest
   FROM PUBLIC, anon, authenticated, service_role;
@@ -137,6 +161,110 @@ ALTER FUNCTION public.is_bbk_chief_editor() OWNER TO postgres;
 REVOKE ALL PRIVILEGES ON FUNCTION public.is_bbk_chief_editor()
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.is_bbk_chief_editor() TO authenticated;
+
+CREATE FUNCTION public.save_editorial_category(p_category jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_id text;
+  v_name text;
+  v_slug text;
+  v_bureau_id text;
+  v_description text;
+  v_active boolean := true;
+  v_sort_order integer := 0;
+  v_old_slug text;
+  v_saved public.editorial_categories%ROWTYPE;
+BEGIN
+  IF NOT public.is_bbk_chief_editor() THEN
+    RAISE EXCEPTION 'Ketua Editor diperlukan' USING ERRCODE = '42501';
+  END IF;
+  IF pg_catalog.jsonb_typeof(p_category) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'Kategori mesti objek JSON' USING ERRCODE = '22023';
+  END IF;
+  v_id := NULLIF(pg_catalog.btrim(p_category->>'id'), '');
+  v_name := NULLIF(pg_catalog.btrim(p_category->>'name'), '');
+  v_slug := NULLIF(pg_catalog.btrim(p_category->>'slug'), '');
+  v_bureau_id := NULLIF(pg_catalog.btrim(p_category->>'bureauId'), '');
+  v_description := COALESCE(p_category->>'description', '');
+  IF v_id IS NULL OR v_id !~ '^[A-Za-z0-9_-]{1,120}$'
+     OR v_name IS NULL OR pg_catalog.length(v_name) > 100
+     OR v_slug IS NULL OR pg_catalog.length(v_slug) > 80 OR v_slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$'
+     OR pg_catalog.length(v_description) > 300
+     OR (p_category ? 'active' AND pg_catalog.jsonb_typeof(p_category->'active') <> 'boolean')
+     OR (p_category ? 'sortOrder' AND pg_catalog.jsonb_typeof(p_category->'sortOrder') <> 'number') THEN
+    RAISE EXCEPTION 'Maklumat kategori tidak sah' USING ERRCODE = '22023';
+  END IF;
+  IF p_category ? 'active' THEN v_active := (p_category->>'active')::boolean; END IF;
+  IF p_category ? 'sortOrder' THEN v_sort_order := (p_category->>'sortOrder')::integer; END IF;
+  IF v_sort_order < 0 OR v_sort_order > 10000 THEN
+    RAISE EXCEPTION 'Susunan kategori di luar julat' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT c.slug INTO v_old_slug FROM public.editorial_categories AS c WHERE c.id = v_id;
+  IF FOUND AND v_old_slug <> v_slug AND EXISTS (
+    SELECT 1 FROM public.editorial_articles AS a
+    WHERE a.payload->>'category' = v_old_slug AND a.deleted_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Slug kategori tidak boleh diubah selagi artikel menggunakannya' USING ERRCODE = '55000';
+  END IF;
+  IF NOT v_active
+     AND EXISTS (SELECT 1 FROM public.editorial_categories WHERE id = v_id AND active IS TRUE)
+     AND (SELECT pg_catalog.count(*) FROM public.editorial_categories WHERE active IS TRUE) <= 1 THEN
+    RAISE EXCEPTION 'Sekurang-kurangnya satu kategori mesti kekal aktif' USING ERRCODE = '55000';
+  END IF;
+
+  INSERT INTO public.editorial_categories (id, name, slug, bureau_id, description, active, sort_order)
+  VALUES (v_id, v_name, v_slug, v_bureau_id, v_description, v_active, v_sort_order)
+  ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name, slug = EXCLUDED.slug, bureau_id = EXCLUDED.bureau_id,
+    description = EXCLUDED.description, active = EXCLUDED.active,
+    sort_order = EXCLUDED.sort_order, updated_at = pg_catalog.now()
+  RETURNING * INTO v_saved;
+  RETURN pg_catalog.to_jsonb(v_saved);
+END;
+$function$;
+ALTER FUNCTION public.save_editorial_category(jsonb) OWNER TO postgres;
+REVOKE ALL PRIVILEGES ON FUNCTION public.save_editorial_category(jsonb)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.save_editorial_category(jsonb) TO authenticated;
+
+CREATE FUNCTION public.deactivate_editorial_category(p_category_id text)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_saved public.editorial_categories%ROWTYPE;
+BEGIN
+  IF NOT public.is_bbk_chief_editor() THEN
+    RAISE EXCEPTION 'Ketua Editor diperlukan' USING ERRCODE = '42501';
+  END IF;
+  IF NULLIF(pg_catalog.btrim(p_category_id), '') IS NULL OR pg_catalog.length(p_category_id) > 120 THEN
+    RAISE EXCEPTION 'ID kategori tidak sah' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT pg_catalog.count(*) FROM public.editorial_categories WHERE active IS TRUE) <= 1
+     AND EXISTS (SELECT 1 FROM public.editorial_categories WHERE id = p_category_id AND active IS TRUE) THEN
+    RAISE EXCEPTION 'Sekurang-kurangnya satu kategori mesti kekal aktif' USING ERRCODE = '55000';
+  END IF;
+  UPDATE public.editorial_categories
+     SET active = false, updated_at = pg_catalog.now()
+   WHERE id = p_category_id
+   RETURNING * INTO v_saved;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  RETURN pg_catalog.to_jsonb(v_saved);
+END;
+$function$;
+ALTER FUNCTION public.deactivate_editorial_category(text) OWNER TO postgres;
+REVOKE ALL PRIVILEGES ON FUNCTION public.deactivate_editorial_category(text)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.deactivate_editorial_category(text) TO authenticated;
 
 -- Atomic article + audit write. SECURITY DEFINER is intentionally necessary:
 -- authenticated has no direct article/review INSERT or UPDATE grant. This
@@ -186,6 +314,17 @@ BEGIN
     'scheduled','published','archived','retracted'
   ) THEN
     RAISE EXCEPTION 'Status artikel tidak sah' USING ERRCODE = '22023';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.editorial_categories AS c
+    WHERE c.slug = p_article->>'category'
+      AND (c.active IS TRUE OR EXISTS (
+        SELECT 1 FROM public.editorial_articles AS existing
+        WHERE existing.id = v_id AND existing.payload->>'category' = c.slug
+          AND existing.deleted_at IS NULL
+      ))
+  ) THEN
+    RAISE EXCEPTION 'Kategori artikel tidak aktif atau tidak wujud' USING ERRCODE = '22023';
   END IF;
   IF p_review->>'articleId' IS DISTINCT FROM v_id
      OR NULLIF(pg_catalog.btrim(p_review->>'id'), '') IS NULL
@@ -376,6 +515,19 @@ REVOKE ALL PRIVILEGES ON FUNCTION public.save_editorial_site_content(jsonb)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.save_editorial_site_content(jsonb) TO authenticated;
 
+GRANT SELECT ON public.editorial_categories TO authenticated;
+CREATE POLICY editorial_categories_chief_editor_read
+  ON public.editorial_categories FOR SELECT TO authenticated
+  USING (public.is_bbk_chief_editor());
+
+CREATE VIEW public.public_editorial_categories WITH (security_barrier = true) AS
+SELECT id, name, slug, bureau_id, description, active, sort_order
+FROM public.editorial_categories;
+ALTER VIEW public.public_editorial_categories OWNER TO postgres;
+REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_categories
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.public_editorial_categories TO anon, authenticated;
+
 GRANT SELECT ON public.editorial_site_content TO authenticated;
 CREATE POLICY editorial_site_content_chief_editor_read
   ON public.editorial_site_content FOR SELECT TO authenticated
@@ -442,7 +594,7 @@ SELECT a.id, a.slug, a.published_at,
            'title','summary','body','category','bureauId','reporterName',
            'heroImage','imageCredit','additionalImages','coverageDate',
            'createdAt','updatedAt','publicSources','correctionNote','correctedAt',
-           'demo','contentLabel',
+           'contentLabel',
            'editorPick','lead','specialReport','photoStory','sponsored',
            'videoUrl','quote','recordDate','recordKind','imageCaptions'
          ])

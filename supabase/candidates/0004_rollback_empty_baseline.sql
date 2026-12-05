@@ -13,6 +13,8 @@ BEGIN
      OR pg_catalog.to_regclass('public.editorial_reviews') IS NULL
      OR pg_catalog.to_regclass('public.editorial_media') IS NULL
      OR pg_catalog.to_regclass('public.editorial_roles') IS NULL
+     OR pg_catalog.to_regclass('public.editorial_categories') IS NULL
+     OR pg_catalog.to_regclass('public.public_editorial_categories') IS NULL
      OR pg_catalog.to_regclass('public.public_editorial_articles') IS NULL
      OR pg_catalog.to_regclass('public.editorial_site_content') IS NULL
      OR pg_catalog.to_regclass('public.editorial_install_manifest') IS NULL
@@ -102,7 +104,30 @@ BEGIN
     RAISE EXCEPTION 'Storage bucket ownership or policy definition changed; rollback refused';
   END IF;
 
-  IF EXISTS (SELECT 1 FROM public.editorial_articles)
+  IF EXISTS (
+       WITH expected(id, name, slug, bureau_id, description, sort_order) AS (
+         VALUES
+           ('community','Berita Komuniti','berita-komuniti',NULL::text,'Berita, rekod dan isu setempat Taman Bukit Kepayang.',10),
+           ('economy','Ekonomi','ekonomi','economy','Usahawan, peluang perniagaan dan ekonomi tempatan.',20),
+           ('health','Kesihatan & Alam Sekitar','kesihatan-alam-sekitar','health','Kesihatan masyarakat dan alam sekitar.',30),
+           ('culture','Kebudayaan & Sosial','kebudayaan-sosial','culture','Perayaan, seni, warisan dan hubungan masyarakat.',40),
+           ('education','Pendidikan','pendidikan','education','Pendidikan, program ilmu dan pembangunan belia.',50),
+           ('welfare','Kebajikan','kebajikan','welfare','Bantuan dan program kesejahteraan masyarakat.',60),
+           ('security','Keselamatan','keselamatan','security','Keselamatan kejiranan dan maklumat awam.',70),
+           ('sports','Sukan & Rekreasi','sukan-rekreasi','sports','Sukan dan rekreasi penduduk.',80),
+           ('religion','Agama','agama','religion','Aktiviti surau, masjid dan program keagamaan.',90),
+           ('development','Pembangunan','pembangunan',NULL::text,'Projek, infrastruktur dan kemudahan awam.',100),
+           ('voices','Suara Penduduk','suara-penduduk',NULL::text,'Pandangan dan isu kepentingan bersama.',110)
+       ), actual AS (
+         SELECT id, name, slug, bureau_id, description, active, sort_order FROM public.editorial_categories
+       )
+       SELECT 1 FROM expected AS e FULL OUTER JOIN actual AS a USING (id)
+       WHERE e.id IS NULL OR a.id IS NULL OR e.name IS DISTINCT FROM a.name
+          OR e.slug IS DISTINCT FROM a.slug OR e.bureau_id IS DISTINCT FROM a.bureau_id
+          OR e.description IS DISTINCT FROM a.description OR e.sort_order IS DISTINCT FROM a.sort_order
+          OR a.active IS DISTINCT FROM true
+     )
+     OR EXISTS (SELECT 1 FROM public.editorial_articles)
      OR EXISTS (SELECT 1 FROM public.editorial_reviews)
      OR EXISTS (SELECT 1 FROM public.editorial_media)
      OR EXISTS (SELECT 1 FROM public.editorial_site_content WHERE payload <> pg_catalog.jsonb_build_object(
@@ -126,13 +151,17 @@ DROP POLICY newsroom_media_chief_editor_update ON storage.objects;
 DROP POLICY newsroom_media_chief_editor_delete ON storage.objects;
 DELETE FROM storage.buckets WHERE id = 'newsroom-media';
 DROP VIEW public.public_editorial_articles;
+DROP VIEW public.public_editorial_categories;
 DROP VIEW public.public_site_content;
 DROP FUNCTION public.save_editorial_change(jsonb, jsonb);
+DROP FUNCTION public.save_editorial_category(jsonb);
+DROP FUNCTION public.deactivate_editorial_category(text);
 DROP FUNCTION public.delete_editorial_article(text, text);
 DROP FUNCTION public.save_editorial_site_content(jsonb);
 DROP TABLE public.editorial_site_content;
 DROP TABLE public.editorial_install_manifest;
 DROP TABLE public.editorial_reviews;
+DROP TABLE public.editorial_categories;
 DROP TABLE public.editorial_media;
 DROP TABLE public.editorial_articles;
 DROP TABLE public.editorial_roles;

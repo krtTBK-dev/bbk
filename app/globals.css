@@ -2225,7 +2225,6 @@ input, select, textarea { font: inherit; color: inherit; }
 
 .record-label-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 2px 0 6px; }
 .content-label-tag { display: inline-flex; align-items: center; width: fit-content; font: 800 .5625rem/1.4 var(--font-sans); letter-spacing: .06em; padding: 3px 7px; border: 1px solid #A9B8C7; background: #F2F5F8; color: #36485A; }
-.demo-content-label { border-color: #B77B24; background: #FFF2D8; color: #70440A; }
 
 /* Label jenis rekod — hijau dokumen, bukan merah amaran. */
 .record-kind-tag {

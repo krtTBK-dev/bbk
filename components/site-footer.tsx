@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { ArrowUpRight, Mail } from 'lucide-react';
-import { categories } from '@/lib/data';
 import { useNewsroom } from '@/context/newsroom';
 
 export function SiteFooter() {
-  const { settings, bureaus } = useNewsroom();
+  const { settings, bureaus, categories } = useNewsroom();
+  const activeCategories = categories.filter((category) => category.active !== false);
   return (
     <footer className="site-footer">
       <div className="container footer-top">
@@ -40,12 +40,12 @@ export function SiteFooter() {
         </div>
         <div className="footer-column">
           <h3>Bahagian Berita</h3>
-          {categories.slice(0, 6).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
+          {activeCategories.slice(0, 6).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
           <Link href="/arkib">Arkib berita</Link>
         </div>
         <div className="footer-column">
           <h3>Komuniti</h3>
-          {categories.slice(6).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
+          {activeCategories.slice(6).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
           <Link href="/galeri">Galeri foto & video</Link>
           <Link href="/dunia-perniagaan-digital">Dunia Perniagaan &amp; Digital</Link>
         </div>
