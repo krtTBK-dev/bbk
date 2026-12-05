@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { initialNewsroomState } from '@/lib/data';
+import { publicFallbackAnnouncements, publicFallbackArticles } from '@/lib/public-fallback';
 import { isPublicArticle, slugify, uid } from '@/lib/utils';
 import type { AnalyticsEvent, Announcement, Article, ArticleInput, ArticleStatus, Assignment, AssignmentStatus, EditorialReview, MediaAsset, NewsroomMessage, NewsroomState, PublicationSettings, Reporter } from '@/lib/types';
 
@@ -42,8 +43,13 @@ async function persistSiteContent(settings: PublicationSettings, announcements: 
 
 type PublishAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract';
 
+export type BackendAvailability = 'disabled' | 'loading' | 'ready' | 'unavailable';
+export type PublicContentSource = 'snapshot' | 'supabase';
+
 interface NewsroomContextValue extends NewsroomState {
   hydrated: boolean;
+  backendAvailability: BackendAvailability;
+  publicContentSource: PublicContentSource;
   storageError: string;
   storageConfigured: boolean | null;
   publishedArticles: Article[];
@@ -87,9 +93,15 @@ function now() {
 }
 
 export function NewsroomProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<NewsroomState>(initialNewsroomState);
+  const [state, setState] = useState<NewsroomState>(() => ({
+    ...initialNewsroomState,
+    articles: publicFallbackArticles,
+    announcements: publicFallbackAnnouncements,
+  }));
   const [hydrated, setHydrated] = useState(!backendEnabled);
-  const [storageError, setStorageError] = useState(backendEnabled ? '' : 'Pangkalan data editorial belum dikonfigurasi. Perubahan newsroom tidak akan disimpan.');
+  const [backendAvailability, setBackendAvailability] = useState<BackendAvailability>(backendEnabled ? 'loading' : 'disabled');
+  const [publicContentSource, setPublicContentSource] = useState<PublicContentSource>('snapshot');
+  const [storageError, setStorageError] = useState(backendEnabled ? '' : 'Backend belum aktif; portal menggunakan snapshot awam baca sahaja.');
   const [storageConfigured, setStorageConfigured] = useState<boolean | null>(backendEnabled ? null : false);
   const [activeRole, setActiveRoleState] = useState<'editor' | 'reporter'>('editor');
   const [activeReporterId, setActiveReporterIdState] = useState('reporter-1');
@@ -108,29 +120,43 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         const content = await contentResponse.json() as { settings: PublicationSettings; announcements: Announcement[] };
         if (cancelled) return;
         setState((current) => ({ ...current, articles, settings: content.settings, announcements: content.announcements }));
+        setPublicContentSource('supabase');
+        setBackendAvailability('ready');
+        setStorageError('');
         if (window.location.pathname.startsWith('/admin')) {
-          const [mediaResponse, reviewResponse] = await Promise.all([
-            fetch('/api/editorial/media', { cache: 'no-store' }),
-            fetch('/api/editorial/reviews', { cache: 'no-store' }),
-          ]);
-          if (mediaResponse.ok) {
-            const { media, storageConfigured: configured } = await mediaResponse.json();
-            if (!cancelled) {
-              setState((current) => ({ ...current, media }));
-              setStorageConfigured(configured === true);
+          try {
+            const [mediaResponse, reviewResponse] = await Promise.all([
+              fetch('/api/editorial/media', { cache: 'no-store' }),
+              fetch('/api/editorial/reviews', { cache: 'no-store' }),
+            ]);
+            if (mediaResponse.ok) {
+              const { media, storageConfigured: configured } = await mediaResponse.json();
+              if (!cancelled) {
+                setState((current) => ({ ...current, media }));
+                setStorageConfigured(configured === true);
+              }
+            } else if (!cancelled) {
+              setStorageConfigured(false);
+              setStorageError('Perpustakaan media tidak tersedia; kandungan awam masih dimuatkan.');
             }
-          } else if (!cancelled) {
-            setStorageConfigured(false);
-          }
-          if (reviewResponse.ok) {
-            const { reviews } = await reviewResponse.json();
-            if (!cancelled) setState((current) => ({ ...current, reviews }));
+            if (reviewResponse.ok) {
+              const { reviews } = await reviewResponse.json();
+              if (!cancelled) setState((current) => ({ ...current, reviews }));
+            } else if (!cancelled) {
+              setStorageError('Sejarah editorial tidak tersedia buat sementara.');
+            }
+          } catch {
+            if (!cancelled) {
+              setStorageConfigured(false);
+              setStorageError('Perkhidmatan media/sejarah editor tidak tersedia; kandungan awam masih dimuatkan.');
+            }
           }
         }
-        setStorageError('');
       } catch (error) {
         if (!cancelled) {
-          setState((current) => ({ ...current, articles: [] }));
+          // Preserve the last good source: the public snapshot on first failure,
+          // or the last successful Supabase response after a later outage.
+          setBackendAvailability('unavailable');
           if (window.location.pathname.startsWith('/admin')) setStorageConfigured(false);
           setStorageError(error instanceof Error ? error.message : 'Supabase tidak dapat dicapai.');
         }
@@ -382,7 +408,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const publishedArticles = useMemo(() => state.articles.filter((article) => isPublicArticle(article)).sort((a, b) => new Date(b.publishedAt!).getTime() - new Date(a.publishedAt!).getTime()), [state.articles]);
 
   const value: NewsroomContextValue = {
-    ...state, hydrated, storageError, storageConfigured, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
+    ...state, hydrated, backendAvailability, publicContentSource, storageError, storageConfigured, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
     createAssignment, updateAssignmentStatus, saveReport, updateArticle, reviewArticle, publishArticle, deleteArticle,
     addAnnouncement, toggleAnnouncement, deleteAnnouncement, addMedia, uploadMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
     updateSettings, updateReporter, addReporter, removeReporter, verifyBureauInformation,

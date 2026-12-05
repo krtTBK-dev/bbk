@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getVerifiedEditor } from '@/lib/supabase/editor';
+import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { categories } from '@/lib/data';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 import type { MediaAsset } from '@/lib/types';
@@ -10,8 +10,9 @@ const uploadTypes: Record<string, string> = {
 };
 
 export async function GET() {
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+  const auth = await requireEditorialApiEditor('perpustakaan media');
+  if (auth.response) return auth.response;
+  const editor = auth.editor;
   const [{ data, error }, storageProbe] = await Promise.all([
     editor.supabase.from('editorial_media').select('payload').is('deleted_at', null).order('created_at', { ascending: false }),
     editor.supabase.storage.from(mediaBucket).list('editorial', { limit: 1 }),
@@ -28,8 +29,9 @@ export async function POST(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   const contentLength = Number(request.headers.get('content-length') ?? 0);
   if (contentLength > 11 * 1024 * 1024) return NextResponse.json({ error: 'Permintaan melebihi had muat naik.' }, { status: 413 });
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+  const auth = await requireEditorialApiEditor('perpustakaan media');
+  if (auth.response) return auth.response;
+  const editor = auth.editor;
   const form = await request.formData().catch(() => null);
   const file = form?.get('file');
   const name = String(form?.get('name') ?? '').trim();
@@ -78,8 +80,9 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+  const auth = await requireEditorialApiEditor('perpustakaan media');
+  if (auth.response) return auth.response;
+  const editor = auth.editor;
   let asset: MediaAsset;
   try { asset = await request.json() as MediaAsset; } catch { return NextResponse.json({ error: 'JSON tidak sah.' }, { status: 400 }); }
   if (!asset?.id || !asset.name || !asset.url || !asset.credit
@@ -98,8 +101,9 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+  const auth = await requireEditorialApiEditor('perpustakaan media');
+  if (auth.response) return auth.response;
+  const editor = auth.editor;
   const { id } = await request.json().catch(() => ({ id: '' }));
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) return NextResponse.json({ error: 'ID media tidak sah.' }, { status: 400 });
   const { error } = await editor.supabase.from('editorial_media').update({ deleted_at: new Date().toISOString() }).eq('id', id);

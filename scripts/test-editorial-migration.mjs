@@ -310,7 +310,7 @@ try {
     // view must return only approved top-level and nested metadata fields.
     const publicArticle = article({
       id: 'article-public-1', slug: 'public-1', status: 'published',
-      extra: { publishedAt: new Date().toISOString(), title: 'Approved public title' },
+      extra: { publishedAt: new Date().toISOString(), title: 'Approved public title', demo: true, contentLabel: 'kajian-sumber-awam' },
     });
     await rpcSave(publicArticle, review('review-public-1', publicArticle.id, 'published'));
     const unpublished = { ...publicArticle, status: 'draft', publishedAt: undefined };
@@ -385,6 +385,8 @@ try {
     const p = publicRow.rows[0].payload;
     for (const key of ['sources','imageSourceUrl','reporterId','assignmentId','editorFlags','reviewNote','scheduledAt']) assert.equal(Object.hasOwn(p, key), false, `private field leaked: ${key}`);
     assert.equal(p.publicSources, 'Dokumen awam KRT');
+    assert.equal(p.demo, true);
+    assert.equal(p.contentLabel, 'kajian-sumber-awam');
     assert.deepEqual(Object.keys(p.recordMeta).sort(), ['jenis','masa','penganjur','tarikh','tempat']);
     for (const key of ['pengerusi','pencatat','hadir','dokumen','extraInternal']) assert.equal(Object.hasOwn(p.recordMeta, key), false, `private recordMeta leaked: ${key}`);
     await assert.rejects(db.query("UPDATE public.editorial_articles SET payload='{}'::jsonb WHERE id='article-public-1'"), /permission denied/);

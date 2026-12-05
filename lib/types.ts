@@ -98,6 +98,8 @@ export interface Article {
   assignmentId?: string;
   /** Klasifikasi sumber/editorial yang boleh digunakan dalam pemilihan kandungan muka hadapan. */
   contentLabel?: ContentLabel;
+  /** Tandakan bahan contoh/snapshot bukan data pengeluaran yang disahkan. */
+  demo?: boolean;
   /** Tarikh asal rekod/kejadian bagi artikel 'rekod-terdahulu'. */
   recordDate?: string;
   /**
@@ -152,7 +154,8 @@ export interface RecordMeta {
   pengerusi?: string;
   pencatat?: string;
   hadir?: string;
-  dokumen: string;
+  /** Rujukan dokumen dalaman; sengaja tidak diwajibkan atau didedahkan pada paparan awam. */
+  dokumen?: string;
 }
 
 export interface Assignment {

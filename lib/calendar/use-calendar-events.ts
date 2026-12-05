@@ -1,34 +1,25 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import type { Article } from '@/lib/types';
-import type { CalendarEvent } from './types';
+import { useMemo } from 'react';
+import { useNewsroom } from '@/context/newsroom';
 import { articleToEvent } from './events';
+import { seedCalendarEvents } from './seed-events';
+import type { CalendarEvent } from './types';
 
 /**
- * Kalendar awam hanya mengambil artikel yang diterbitkan daripada API editorial.
- * Jangan baca kunci kalendar/newsroom lama dari localStorage: ia bersifat
- * peranti dan pernah mengandungi acara atau artikel prototaip.
+ * The public calendar follows the same source decision as the newsroom:
+ * the verified Supabase feed when it is available, otherwise the read-only
+ * public snapshot and preserves explicitly curated public calendar entries.
+ * It never reads old device-local calendar data.
  */
 export function useCalendarEvents(): CalendarEvent[] {
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const response = await fetch('/api/editorial/articles', { cache: 'no-store' });
-        if (!response.ok) throw new Error('Kalendar editorial tidak tersedia.');
-        const { articles } = await response.json() as { articles: Article[] };
-        if (cancelled) return;
-        setEvents((articles ?? []).map(articleToEvent).filter((event): event is CalendarEvent => Boolean(event)));
-      } catch {
-        if (!cancelled) setEvents([]);
-      }
-    };
-    void load();
-    return () => { cancelled = true; };
-  }, []);
-
-  return events;
+  const { publishedArticles } = useNewsroom();
+  return useMemo(() => {
+    const articleEvents = publishedArticles
+      .map(articleToEvent)
+      .filter((event): event is CalendarEvent => Boolean(event));
+    const articleEventIds = new Set(articleEvents.map((event) => event.articleId).filter(Boolean));
+    const retainedSeeds = seedCalendarEvents.filter((event) => !event.articleId || !articleEventIds.has(event.articleId));
+    return [...retainedSeeds, ...articleEvents];
+  }, [publishedArticles]);
 }

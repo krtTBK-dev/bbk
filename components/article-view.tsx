@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowRight, CalendarDays, Camera, CheckCircle2, Clock, FileT
 import { useNewsroom } from '@/context/newsroom';
 import { formatDate, getCategoryName, isPublicArticle, readingTime } from '@/lib/utils';
 import { recordKindMeta } from '@/lib/types';
-import { ArticleByline, CategoryLabel, CompactHeadline, RecordDateLine } from './news-card';
+import { ArticleByline, CategoryLabel, CompactHeadline, ContentLabelTag, RecordDateLine } from './news-card';
 import { ShareButtons } from './share-buttons';
 
 /**
@@ -68,7 +68,7 @@ export function ArticleView({ slug }: { slug: string }) {
       <article>
         <header className="container article-header">
           <div className="article-header-inner">
-            <div className="label-row article-labels"><CategoryLabel slug={article.category} />{article.specialReport && <span className="special-tag">LAPORAN KHAS</span>}{article.photoStory && <span className="special-tag">CERITA FOTO</span>}{article.sponsored && <span className="sponsored-tag">KANDUNGAN TAJAAN</span>}</div>
+            <div className="label-row article-labels"><CategoryLabel slug={article.category} /><ContentLabelTag label={article.contentLabel} demo={article.demo} />{article.specialReport && <span className="special-tag">LAPORAN KHAS</span>}{article.photoStory && <span className="special-tag">CERITA FOTO</span>}{article.sponsored && <span className="sponsored-tag">KANDUNGAN TAJAAN</span>}</div>
             {article.recordKind && (
               <div className="article-record-banner">
                 <span className="article-record-kind">{recordKindMeta[article.recordKind].label}</span>

@@ -31,11 +31,12 @@ export function RecordDateLine({ article, compact = false }: { article: Article;
 
 /** Paparkan metadata tarikh bagi laporan rasmi KRT. */
 export function RecordMetadataRow({ article }: { article: Article }) {
-  if (!article.recordKind) return null;
+  if (!article.recordKind && !article.recordDate && !article.contentLabel && !article.demo) return null;
   return (
     <div className="record-label-row record-label-row">
       <RecordKindTag kind={article.recordKind} />
       <RecordDateLine article={article} compact />
+      <ContentLabelTag label={article.contentLabel} demo={article.demo} />
     </div>
   );
 }
@@ -45,8 +46,16 @@ export function RecordMetadataRow({ article }: { article: Article }) {
  * Membezakan bahan kajian daripada laporan wartawan sendiri.
  * Nilai label datang daripada `article.contentLabel` (lihat lib/types.ts).
  */
-export function ContentLabelTag(_props: { label?: string }) {
-  return null;
+export function ContentLabelTag({ label, demo = false }: { label?: string; demo?: boolean }) {
+  if (demo) return <span className="content-label-tag demo-content-label">CONTOH KANDUNGAN · BUKAN LAPORAN SEBENAR</span>;
+  if (!label) return null;
+  const labels: Record<string, string> = {
+    'kajian-sumber-awam': 'KAJIAN SUMBER AWAM',
+    'rencana-latar': 'RENCANA LATAR',
+    'rekod-terdahulu': 'ARKIB KOMUNITI',
+  };
+  const text = labels[label];
+  return text ? <span className="content-label-tag">{text}</span> : null;
 }
 
 export function CategoryLabel({ slug, inverse = false }: { slug: string; inverse?: boolean }) {
@@ -117,6 +126,7 @@ export function CompactHeadline({ article, number, showDate = true }: { article:
       <div>
         <CategoryLabel slug={article.category} />
         {article.recordKind && <RecordKindTag kind={article.recordKind} />}
+        <ContentLabelTag label={article.contentLabel} demo={article.demo} />
         <h4>
           <Link href={`/berita/${article.slug}`}>{article.title}</Link>
           {article.lead && <span className="latest-badge">TERKINI</span>}

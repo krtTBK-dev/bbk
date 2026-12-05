@@ -120,6 +120,8 @@ input, select, textarea { font: inherit; color: inherit; }
 /* ==========================================================================
    MASTHEAD / HEADER
    ========================================================================== */
+.public-source-status { display: flex; align-items: flex-start; gap: 9px; padding: 9px max(18px, calc((100vw - 1180px) / 2)); background: #FFF4D6; border-bottom: 1px solid #D9B85D; color: #4F3E13; font: 600 .75rem/1.5 var(--font-sans); }
+.public-source-status svg { flex: 0 0 auto; margin-top: 1px; }
 .utility-bar { background: var(--forest-deep); color: #CFE0D6; font-size: .75rem; }
 .utility-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 18px; flex-wrap: wrap; }
 .utility-edition { display: none; letter-spacing: .06em; text-transform: uppercase; font-size: .6875rem; color: #A9C4B6; }
@@ -2222,6 +2224,8 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 
 .record-label-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 2px 0 6px; }
+.content-label-tag { display: inline-flex; align-items: center; width: fit-content; font: 800 .5625rem/1.4 var(--font-sans); letter-spacing: .06em; padding: 3px 7px; border: 1px solid #A9B8C7; background: #F2F5F8; color: #36485A; }
+.demo-content-label { border-color: #B77B24; background: #FFF2D8; color: #70440A; }
 
 /* Label jenis rekod — hijau dokumen, bukan merah amaran. */
 .record-kind-tag {

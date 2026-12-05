@@ -442,6 +442,7 @@ SELECT a.id, a.slug, a.published_at,
            'title','summary','body','category','bureauId','reporterName',
            'heroImage','imageCredit','additionalImages','coverageDate',
            'createdAt','updatedAt','publicSources','correctionNote','correctedAt',
+           'demo','contentLabel',
            'editorPick','lead','specialReport','photoStory','sponsored',
            'videoUrl','quote','recordDate','recordKind','imageCaptions'
          ])

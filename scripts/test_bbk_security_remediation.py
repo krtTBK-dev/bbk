@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CANDIDATE = ROOT / "supabase/candidates/0002_security_remediation_candidate.sql"
-SOURCE_MIGRATION = ROOT / "supabase/migrations/0001_initial_schema.sql"
+SOURCE_MIGRATION = ROOT / "supabase/candidates/0001_legacy_initial_schema_not_for_live.sql"
 
 EXPECTED_TABLES = {
     "profiles", "user_roles", "bureaus", "news_categories", "reporters",
