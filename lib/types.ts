@@ -175,7 +175,7 @@ export interface EditorialReview {
   id: string;
   articleId: string;
   editorName: string;
-  action: 'submitted' | 'edited' | 'revision_requested' | 'approved' | 'rejected' | 'published' | 'scheduled' | 'archived' | 'retracted' | 'corrected';
+  action: 'submitted' | 'edited' | 'revision_requested' | 'approved' | 'rejected' | 'published' | 'scheduled' | 'archived' | 'retracted' | 'corrected' | 'deleted';
   note: string;
   createdAt: string;
 }
@@ -194,6 +194,8 @@ export interface MediaAsset {
   name: string;
   type: 'image' | 'video' | 'poster';
   url: string;
+  /** Storage object path when the asset was uploaded to newsroom-media. */
+  storagePath?: string;
   credit: string;
   category: string;
   createdAt: string;

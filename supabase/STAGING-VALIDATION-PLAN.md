@@ -10,10 +10,18 @@ Tiada projek baharu/branch dicipta, tiada SQL dijalankan, tiada akaun atau tetap
 
 Hash SHA-256 fail pada workspace semasa:
 
-- Migration `candidates/0004_editorial_baseline_hardened.sql`: `1fcd6317ca2ecdf54b9b6c27215e6a60fb0d2daec1b0f1865b08bf2c859a2f78`
-- Rollback `candidates/0004_rollback_empty_baseline.sql`: `97aa74a0a0bfc70524789ceb00e96cd1a1ef388182b1e5da069627aea34313e9`
+- Migration `candidates/0004_editorial_baseline_hardened.sql`: `e33f05baa23da19e90e4c0b41740355370b59cf68da80146a9e4e3f575472e56`
+- Rollback `candidates/0004_rollback_empty_baseline.sql`: `1cb7e306a147a148581d640ba362890ff1e64d674e2583940a04fdb80d9ab774`
 
-Hash perlu dikira semula dan direkod daripada byte tepat yang diluluskan sebaik sebelum migration staging. Sebarang perubahan selepas hash ini membatalkan bukti terdahulu.
+Hash dihitung daripada byte calon semasa pada 2026-12-05. Kira semula sebelum sebarang staging/produksi; perubahan selepas hash ini membatalkan bukti terdahulu.
+
+## Pilihan terkawal jika staging khusus belum tersedia
+
+Tiada satu pun pilihan di bawah dijalankan; semuanya memerlukan keputusan/kelulusan CTO sebelum sebarang perubahan DB produksi.
+
+1. **Utamakan Supabase database branch daripada projek sedia ada** hanya jika branching sudah tersedia pada pelan semasa tanpa kos/upgrade dan CTO meluluskan penciptaan branch. Branch itu mesti mempunyai database/API/Auth berasingan yang disahkan (jangan andaikan Auth terasing); target ref bukan `mplzoqudbzrevhehghbc`; tidak pernah push/merge branch ke parent. Jika fungsi memerlukan entitlement/plan berbayar, berhenti dan minta kelulusan kos — jangan cuba bypass.
+2. **Pilihan terhad: schema scratch dalam DB produksi** hanya dengan kelulusan CTO bertulis yang menyatakan SQL tepat, tempoh, operator, backup dan prosedur cleanup. Ia perlu menggunakan schema/identiti test berasingan, tanpa `auth.users`, tanpa Storage bucket, tanpa mengubah Auth/REST schema exposure. Kandidat 0004 mensasarkan `public`/`storage` dan JWT Auth sebenar; memindah/menamakan semula objek akan menguji salinan yang diubah, bukan migration final. Oleh itu ini hanya boleh jadi pemeriksaan PostgreSQL/RLS terhad dan **tidak** membuktikan PostgREST, login, media Storage, redirects, browser persistence atau kelayakan produksi.
+3. Jika tiada branch terasing tanpa kos, kekalkan ujian PGlite/regression dan tunggu approval/persediaan staging; jangan jadikan production `public` sebagai sandbox secara automatik. PGlite menunjukkan kemajuan kod tetapi tidak menutup release gate.
 
 ## Keperluan untuk membuka gate
 
@@ -43,9 +51,9 @@ Hash perlu dikira semula dan direkod daripada byte tepat yang diluluskan sebaik 
 
 Kumpul hasil query read-only dan bandingkan dengan SQL calon:
 
-- Objek: empat jadual editorial, view `public_editorial_articles`, dua fungsi dan indeks yang dijangka.
-- Constraints/FK/check: role hanya `chief_editor`, satu role maksimum, identiti payload artikel/review, status, published timestamp, FK `auth.users`, article-review FK.
-- RLS enabled setiap jadual; senaraikan policies/perintah/grantee/qual; tiada policy tersirat atau grant tidak dijangka.
+- Objek: lima jadual `editorial_*`, dua public views, empat fungsi definer, bucket `newsroom-media`, Storage policies dan semua indeks yang dijangka.
+- Constraints/FK/check: role hanya `chief_editor`, satu role maksimum, identiti payload artikel/review, status, published timestamp, FK `auth.users`, article-review FK dan singleton site-content row.
+- RLS enabled setiap jadual; senaraikan policies/perintah/grantee/qual termasuk storage.objects; tiada policy tersirat atau grant tidak dijangka.
 - `pg_proc`: owner `postgres`, `prosecdef=true`, `proconfig` menetapkan `search_path=pg_catalog`; semak body, `EXECUTE` ACL dan schema privileges.
 - View owner/grants/definition: anon hanya SELECT view; projection dan filter artikel published/due/non-deleted tepat. Semak PostgREST schema cache dan akses endpoint sebenar.
 - Indeks termasuk unique/partial indexes; tiada grant direct INSERT/UPDATE/DELETE pada artikel/review; service role tidak diberi grant eksplisit oleh candidate.
@@ -57,13 +65,14 @@ Gunakan Supabase URL/anon key staging dan akaun ujian sahaja. Untuk setiap kes s
 1. **Anon:** GET public view/API memulangkan hanya published, due, non-deleted artikel dan allow-list; query jadual private, RPC dan direct writes ditolak.
 2. **Authenticated bukan editor:** sign-in sebenar; RLS private reads empty/denied; RPC ditolak; direct writes ditolak; JWT email salah walaupun role row dipasang dalam DB test tetap ditolak.
 3. **Ketua Editor staging:** login, refresh/token persistence, buka `/admin`, panggil GET artikel/review, simpan artikel melalui UI (API route → RPC), periksa hasil persist dan satu review row.
-4. **Dua sesi/peranti:** Sesi A simpan/edit artikel, sesi B (browser profile/peranti lain) refresh dan lihat perubahan daripada DB staging; tiada local-only state. Uji editor sesi lain mengakses endpoint yang dibenarkan.
+4. **Dua sesi/peranti:** Sesi A simpan/edit artikel, sesi B (browser profile/peranti lain) refresh dan lihat perubahan daripada DB staging; tiada local-only state. Uji editor sesi lain mengakses endpoint yang dibenarkan. Uji settings dan announcements selepas reload.
 5. **Artikel:** cipta draf, baca balik, edit, publish, semak public GET; unpublish ke status bukan-published dan pastikan hilang daripada view awam. Pastikan save failure tidak mengemas kini UI seolah-olah berjaya.
-6. **Atomic failure:** guna input valid artikel tetapi review dengan ID duplikat/constraint gagal melalui RPC/API app; respons error, baca semula dan pastikan artikel/review kekal nilai asal tanpa rekod separa. Uji rollback SQL candidate hanya pada DB staging disposable yang data ujiannya sudah dieksport/dipadam dan setelah operator menyemak preflight. Jangan rollback staging berisi tanpa backup/kelulusan.
+6. **Atomic failure/delete:** guna input valid artikel tetapi review dengan ID duplikat/constraint gagal melalui RPC/API app; respons error, baca semula dan pastikan artikel/review kekal nilai asal tanpa rekod separa. Uji delete menghasilkan soft-delete dan rekod review bersama. Uji rollback SQL candidate hanya pada DB staging disposable yang kandungan, settings dan objek Storage dikosongkan/dipulihkan kepada nilai awal, selepas operator menyemak preflight. Jangan rollback staging berisi tanpa backup/kelulusan.
 7. **Pendedahan data:** masukkan nilai sentinel sensitif unik ke `sources`, `imageSourceUrl`, `recordMeta.pengerusi/pencatat/hadir/dokumen` dan kunci tambahan; request REST public dan paparan UI mestilah tidak mengandungi sentinel itu. Uji `publicSources` dan subset allow-list kekal dipaparkan.
-8. **Auth:** login, logout, reload/refresh persistence, invalid credentials, reset email dan set semula password. Jangan simpan link token/password dalam bukti.
-9. **Akses tanpa izin:** pengguna lain cuba update artikel sedia ada melalui aplikasi dan endpoint terus; verify status error/tiada perubahan DB serta tiada review row.
-10. **Keselamatan URL:** set `NEXT_PUBLIC_SITE_URL` dan Auth staging hanya kepada hostname staging bukan produksi untuk kitaran ujian penuh. Semak callback/code exchange, open-redirect rejection dan reset path. Uji hostname Cloudflare produksi hanya selepas ada pengesahan domain itu memetakan app staging tanpa menyentuh deploy/konfigurasi produksi; jika tidak, tandakan ujian exact production hostname BLOCKED. Jangan arahkan token ujian ke app produksi.
+8. **Media/site content:** upload imej yang dibenarkan, reject MIME palsu/oversize, baca semula metadata selepas refresh, public URL boleh dicapai, anon tidak boleh upload, authenticated bukan editor ditolak; simpan settings/announcement, toggle dan delete, pastikan public view menapis announcement inactive.
+9. **Auth:** login, logout, reload/refresh persistence, invalid credentials, reset email dan set semula password. Jangan simpan link token/password dalam bukti.
+10. **Akses tanpa izin:** pengguna lain cuba update artikel sedia ada melalui aplikasi dan endpoint terus; verify status error/tiada perubahan DB serta tiada review row.
+11. **Keselamatan URL:** set `NEXT_PUBLIC_SITE_URL` dan Auth staging hanya kepada hostname staging bukan produksi untuk kitaran ujian penuh. Semak callback/code exchange, open-redirect rejection dan reset path. Uji hostname Cloudflare produksi hanya selepas ada pengesahan domain itu memetakan app staging tanpa menyentuh deploy/konfigurasi produksi; jika tidak, tandakan ujian exact production hostname BLOCKED. Jangan arahkan token ujian ke app produksi.
 
 ### E. Semakan bebas dan keputusan
 
@@ -87,6 +96,6 @@ Reviewer bebas mesti menyemak hash SQL final sebelum/selepas staging. Tutup seti
 
 ## Keputusan akhir
 
-**Tidak layak dipertimbangkan untuk produksi pada masa ini.** Tiada validasi Supabase sebenar atau semakan bebas berlaku. Tiada dakwaan PASS dibuat bagi kes yang disekat.
+**Tidak layak dipertimbangkan untuk produksi pada masa ini.** Tiada validasi Supabase sebenar atau semakan bebas berlaku. PGlite sekarang turut menguji RPC site-content/delete dan Storage policy shim, tetapi itu tetap ujian local sahaja. Tiada dakwaan PASS dibuat bagi kes yang disekat.
 
 Langkah seterusnya ialah pemilik menyediakan/menetapkan projek Supabase staging bukan produksi serta hostname Worker staging dan identiti ujian; jika memerlukan kos/plan berbayar, dapatkan kelulusan kos secara eksplisit dahulu. Selepas itu jalankan seksyen A–E, tanpa menggunakan ref produksi dan tanpa deployment produksi.

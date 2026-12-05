@@ -24,6 +24,22 @@ async function persistArticle(article: Article, review: EditorialReview, setErro
   }
 }
 
+async function persistSiteContent(settings: PublicationSettings, announcements: Announcement[], setError: (message: string) => void): Promise<boolean> {
+  if (!backendEnabled) { setError('Backend penerbitan belum dikonfigurasi.'); return false; }
+  try {
+    const response = await fetch('/api/editorial/site-content', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ settings, announcements }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Kandungan laman gagal disimpan.');
+    return true;
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Kandungan laman gagal disimpan.');
+    return false;
+  }
+}
+
 type PublishAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract';
 
 interface NewsroomContextValue extends NewsroomState {
@@ -40,15 +56,17 @@ interface NewsroomContextValue extends NewsroomState {
   updateArticle: (id: string, patch: Partial<Article>, note?: string) => Promise<boolean>;
   reviewArticle: (id: string, action: 'revision_requested' | 'approved' | 'rejected', note: string, patch?: Partial<Article>) => Promise<boolean>;
   publishArticle: (id: string, action: PublishAction, options?: { date?: string; reason?: string }) => Promise<boolean>;
-  addAnnouncement: (input: Pick<Announcement, 'text' | 'articleSlug' | 'priority'>) => void;
-  toggleAnnouncement: (id: string) => void;
-  deleteAnnouncement: (id: string) => void;
-  addMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly'>) => void;
-  deleteMedia: (id: string) => void;
+  deleteArticle: (id: string, note: string) => Promise<boolean>;
+  addAnnouncement: (input: Pick<Announcement, 'text' | 'articleSlug' | 'priority'>) => Promise<boolean>;
+  toggleAnnouncement: (id: string) => Promise<boolean>;
+  deleteAnnouncement: (id: string) => Promise<boolean>;
+  addMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly'>) => Promise<boolean>;
+  uploadMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly' | 'url'>, file: File) => Promise<boolean>;
+  deleteMedia: (id: string) => Promise<boolean>;
   trackEvent: (event: Pick<AnalyticsEvent, 'type' | 'articleId' | 'platform'>) => void;
   addMessage: (message: Pick<NewsroomMessage, 'type' | 'name' | 'contact' | 'subject' | 'message' | 'articleSlug' | 'attachments'>) => void;
   markMessageRead: (id: string) => void;
-  updateSettings: (settings: Partial<PublicationSettings>) => void;
+  updateSettings: (settings: Partial<PublicationSettings>) => Promise<boolean>;
   updateReporter: (id: string, patch: Partial<Reporter>) => void;
   /** Cipta rekod wartawan baharu (tanpa memadam apa-apa data editorial). */
   addReporter: (reporter: Omit<Reporter, 'role'>) => void;
@@ -83,7 +101,11 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         if (!response.ok) throw new Error('Kandungan editorial Supabase tidak dapat dimuat.');
         const { articles }: { articles: Article[] } = await response.json();
         if (cancelled) return;
-        setState((current) => ({ ...current, articles }));
+        const contentResponse = await fetch('/api/editorial/site-content', { cache: 'no-store' });
+        if (!contentResponse.ok) throw new Error('Tetapan/pengumuman Supabase tidak dapat dimuat.');
+        const content = await contentResponse.json() as { settings: PublicationSettings; announcements: Announcement[] };
+        if (cancelled) return;
+        setState((current) => ({ ...current, articles, settings: content.settings, announcements: content.announcements }));
         if (window.location.pathname.startsWith('/admin')) {
           const [mediaResponse, reviewResponse] = await Promise.all([
             fetch('/api/editorial/media', { cache: 'no-store' }),
@@ -219,7 +241,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     const article = state.articles.find((item) => item.id === id);
     if (!article) { setStorageError('Artikel tidak ditemui; status tidak berubah.'); return false; }
     const clearingLead = action === 'archive' || action === 'retract' || action === 'draft';
-    const updated: Article = { ...article, status, publishedAt: action === 'now' ? timestamp : article.publishedAt, scheduledAt: action === 'schedule' ? options?.date : article.scheduledAt, lead: clearingLead ? false : article.lead, editorPick: clearingLead ? false : article.editorPick, reviewNote: options?.reason ?? article.reviewNote, updatedAt: timestamp };
+    const updated: Article = { ...article, status, publishedAt: action === 'now' ? timestamp : action === 'draft' ? undefined : article.publishedAt, scheduledAt: action === 'schedule' ? options?.date : article.scheduledAt, lead: clearingLead ? false : article.lead, editorPick: clearingLead ? false : article.editorPick, reviewNote: options?.reason ?? article.reviewNote, updatedAt: timestamp };
     const review: EditorialReview = { id: uid('review'), articleId: id, editorName: 'Ketua Editor', action: reviewAction, note, createdAt: timestamp };
     const saved = await persistArticle(updated, review, setStorageError);
     if (!saved) return false;
@@ -233,36 +255,87 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     return true;
   }, [state]);
 
-  const addAnnouncement: NewsroomContextValue['addAnnouncement'] = useCallback((input) => {
-    setState((current) => ({ ...current, announcements: [{ ...input, id: uid('announcement'), active: true, createdAt: now() }, ...current.announcements] }));
-  }, []);
-  const toggleAnnouncement = useCallback((id: string) => setState((current) => ({ ...current, announcements: current.announcements.map((item) => item.id === id ? { ...item, active: !item.active } : item) })), []);
-  const deleteAnnouncement = useCallback((id: string) => setState((current) => ({ ...current, announcements: current.announcements.filter((item) => item.id !== id) })), []);
-  const addMedia: NewsroomContextValue['addMedia'] = useCallback((asset) => {
-    if (!backendEnabled) {
-      setStorageError('Media tidak disimpan kerana backend editorial belum dikonfigurasi.');
-      return;
+  const deleteArticle: NewsroomContextValue['deleteArticle'] = useCallback(async (id, note) => {
+    try {
+      const response = await fetch('/api/editorial/articles', {
+        method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, note }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Artikel tidak dapat dipadam.');
+      setState((current) => ({ ...current, articles: current.articles.filter((article) => article.id !== id) }));
+      setStorageError('');
+      return true;
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : 'Artikel tidak dapat dipadam.');
+      return false;
     }
-    const mediaAsset = { ...asset, id: uid('media'), createdAt: now(), localOnly: false };
-    void fetch('/api/editorial/media', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mediaAsset) })
-      .then(async (response) => {
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || 'Media gagal disimpan.');
-        setState((current) => ({ ...current, media: [result.asset as MediaAsset, ...current.media] }));
-        setStorageError('');
-      })
-      .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : 'Media gagal disimpan.'));
   }, []);
 
-  const deleteMedia = useCallback((id: string) => {
-    if (!backendEnabled) {
-      setStorageError('Media tidak dipadam kerana backend editorial belum dikonfigurasi.');
-      return;
+  const addAnnouncement: NewsroomContextValue['addAnnouncement'] = useCallback(async (input) => {
+    const announcement: Announcement = { ...input, id: uid('announcement'), active: true, createdAt: now() };
+    const announcements = [announcement, ...state.announcements];
+    if (!await persistSiteContent(state.settings, announcements, setStorageError)) return false;
+    setState((current) => ({ ...current, announcements }));
+    return true;
+  }, [state.announcements, state.settings]);
+  const toggleAnnouncement: NewsroomContextValue['toggleAnnouncement'] = useCallback(async (id) => {
+    const announcements = state.announcements.map((item) => item.id === id ? { ...item, active: !item.active } : item);
+    if (!await persistSiteContent(state.settings, announcements, setStorageError)) return false;
+    setState((current) => ({ ...current, announcements }));
+    return true;
+  }, [state.announcements, state.settings]);
+  const deleteAnnouncement: NewsroomContextValue['deleteAnnouncement'] = useCallback(async (id) => {
+    const announcements = state.announcements.filter((item) => item.id !== id);
+    if (!await persistSiteContent(state.settings, announcements, setStorageError)) return false;
+    setState((current) => ({ ...current, announcements }));
+    return true;
+  }, [state.announcements, state.settings]);
+  const addMedia: NewsroomContextValue['addMedia'] = useCallback(async (asset) => {
+    if (!backendEnabled) { setStorageError('Media tidak disimpan kerana backend editorial belum dikonfigurasi.'); return false; }
+    const mediaAsset: MediaAsset = { ...asset, id: uid('media'), createdAt: now(), localOnly: false };
+    try {
+      const response = await fetch('/api/editorial/media', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mediaAsset) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Media gagal disimpan.');
+      setState((current) => ({ ...current, media: [result.asset as MediaAsset, ...current.media] }));
+      setStorageError('');
+      return true;
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : 'Media gagal disimpan.');
+      return false;
     }
-    void fetch('/api/editorial/media', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
-      .then((response) => { if (!response.ok) throw new Error('Media gagal dipadam di Supabase.'); })
-      .then(() => setState((current) => ({ ...current, media: current.media.filter((asset) => asset.id !== id) })))
-      .catch((error: unknown) => setStorageError(error instanceof Error ? error.message : 'Media gagal dipadam.'));
+  }, []);
+
+  const uploadMedia: NewsroomContextValue['uploadMedia'] = useCallback(async (asset, file) => {
+    if (!backendEnabled) { setStorageError('Muat naik media memerlukan backend editorial.'); return false; }
+    const form = new FormData();
+    form.set('file', file);
+    Object.entries(asset).forEach(([key, value]) => form.set(key, String(value)));
+    try {
+      const response = await fetch('/api/editorial/media', { method: 'POST', body: form });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Muat naik media gagal.');
+      setState((current) => ({ ...current, media: [result.asset as MediaAsset, ...current.media] }));
+      setStorageError('');
+      return true;
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : 'Muat naik media gagal.');
+      return false;
+    }
+  }, []);
+
+  const deleteMedia = useCallback(async (id: string) => {
+    try {
+      const response = await fetch('/api/editorial/media', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Media gagal dipadam di Supabase.');
+      setState((current) => ({ ...current, media: current.media.filter((asset) => asset.id !== id) }));
+      setStorageError('');
+      return true;
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : 'Media gagal dipadam.');
+      return false;
+    }
   }, []);
 
   const trackEvent: NewsroomContextValue['trackEvent'] = useCallback(() => {
@@ -273,7 +346,12 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     setState((current) => ({ ...current, messages: [{ ...message, id: uid('message'), createdAt: now(), read: false }, ...current.messages] }));
   }, []);
   const markMessageRead = useCallback((id: string) => setState((current) => ({ ...current, messages: current.messages.map((message) => message.id === id ? { ...message, read: true } : message) })), []);
-  const updateSettings = useCallback((settings: Partial<PublicationSettings>) => setState((current) => ({ ...current, settings: { ...current.settings, ...settings } })), []);
+  const updateSettings: NewsroomContextValue['updateSettings'] = useCallback(async (patch) => {
+    const settings = { ...state.settings, ...patch };
+    if (!await persistSiteContent(settings, state.announcements, setStorageError)) return false;
+    setState((current) => ({ ...current, settings }));
+    return true;
+  }, [state.settings, state.announcements]);
   const updateReporter = useCallback((id: string, patch: Partial<Reporter>) => {
     setState((current) => ({
       ...current,
@@ -297,8 +375,8 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
 
   const value: NewsroomContextValue = {
     ...state, hydrated, storageError, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
-    createAssignment, updateAssignmentStatus, saveReport, updateArticle, reviewArticle, publishArticle,
-    addAnnouncement, toggleAnnouncement, deleteAnnouncement, addMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
+    createAssignment, updateAssignmentStatus, saveReport, updateArticle, reviewArticle, publishArticle, deleteArticle,
+    addAnnouncement, toggleAnnouncement, deleteAnnouncement, addMedia, uploadMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
     updateSettings, updateReporter, addReporter, removeReporter, verifyBureauInformation,
   };
 

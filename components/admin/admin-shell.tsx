@@ -7,24 +7,27 @@ import { useNewsroom } from '@/context/newsroom';
 import { cx } from '@/lib/utils';
 import { signOutAction } from '@/app/auth/actions';
 import { NewsroomOverview } from './overview';
+import { SiteContentManager } from './site-content';
 import { EditorialReview } from './editorial-review';
 import { PublicationManager } from './publications';
 import { MediaLibrary } from './media-library';
 
-export type AdminModule = 'overview' | 'review' | 'publications' | 'media';
+export type AdminModule = 'overview' | 'review' | 'publications' | 'media' | 'site-content';
 
 const nav: Array<{ id: AdminModule; label: string; icon: React.ElementType }> = [
   { id: 'overview', label: 'Newsroom', icon: LayoutDashboard },
   { id: 'review', label: 'Semakan editorial', icon: ClipboardCheck },
   { id: 'publications', label: 'Artikel', icon: Files },
   { id: 'media', label: 'Media', icon: Library },
+  { id: 'site-content', label: 'Portal', icon: BellRing },
 ];
 
 const titles: Record<AdminModule, { title: string; subtitle: string }> = {
   overview: { title: 'Newsroom', subtitle: 'Rekod editorial daripada backend.' },
   review: { title: 'Semakan editorial', subtitle: 'Semak fakta dan keputusan Ketua Editor.' },
   publications: { title: 'Artikel', subtitle: 'Draf, penerbitan dan sejarah editorial.' },
-  media: { title: 'Media', subtitle: 'Metadata media berkaitan artikel.' },
+  media: { title: 'Media', subtitle: 'Pustaka dan muat naik media.' },
+  'site-content': { title: 'Kandungan portal', subtitle: 'Tetapan penerbitan dan pengumuman awam.' },
 };
 
 export function AdminShell() {
@@ -61,6 +64,7 @@ export function AdminShell() {
           {module === 'review' && <EditorialReview onNavigate={navigate} />}
           {module === 'publications' && <PublicationManager />}
           {module === 'media' && <MediaLibrary />}
+          {module === 'site-content' && <SiteContentManager />}
         </div>
       </div>
     </div>

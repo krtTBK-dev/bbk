@@ -55,16 +55,39 @@ CREATE TABLE public.editorial_reviews (
 CREATE INDEX editorial_reviews_article_idx
   ON public.editorial_reviews (article_id, created_at DESC);
 
+-- One document holds the small, global publication settings and announcements.
+-- Category taxonomy remains the versioned static list in lib/data.ts; article
+-- category slugs themselves are persisted as part of each article payload.
+CREATE TABLE public.editorial_site_content (
+  id text PRIMARY KEY CHECK (id = 'global'),
+  payload jsonb NOT NULL CHECK (pg_catalog.jsonb_typeof(payload) = 'object'),
+  updated_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT pg_catalog.now()
+);
+INSERT INTO public.editorial_site_content (id, payload)
+VALUES ('global', pg_catalog.jsonb_build_object(
+  'settings', pg_catalog.jsonb_build_object(
+    'editorName', 'Ketua Editor',
+    'organizationVerified', false,
+    'facebookUrl', 'https://www.facebook.com/krttbk',
+    'instagramUrl', '',
+    'whatsappUrl', '',
+    'contactEmail', 'krtbukitkepayang@gmail.com'
+  ),
+  'announcements', '[]'::jsonb
+));
+
 ALTER TABLE public.editorial_roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_articles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_media ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_reviews ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.editorial_site_content ENABLE ROW LEVEL SECURITY;
 
 -- The live project's observed default ACLs grant API roles broad rights on
 -- postgres-created objects. Revoke on every object before applying least grants.
 REVOKE ALL PRIVILEGES ON TABLE
   public.editorial_roles, public.editorial_articles,
-  public.editorial_media, public.editorial_reviews
+  public.editorial_media, public.editorial_reviews, public.editorial_site_content
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE FUNCTION public.is_bbk_chief_editor()
@@ -78,8 +101,11 @@ AS $function$
      AND EXISTS (
        SELECT 1
        FROM public.editorial_roles AS r
+       JOIN auth.users AS u ON u.id = r.user_id
        WHERE r.user_id = auth.uid()
          AND r.role = 'chief_editor'
+         AND u.email_confirmed_at IS NOT NULL
+         AND pg_catalog.lower(pg_catalog.btrim(u.email)) = 'krtbukitkepayang@gmail.com'
      );
 $function$;
 ALTER FUNCTION public.is_bbk_chief_editor() OWNER TO postgres;
@@ -106,7 +132,6 @@ DECLARE
   v_status text;
   v_published_at timestamptz;
   v_created_at timestamptz;
-  v_review_id text;
   v_review_action text;
   v_review_note text;
   v_review_payload jsonb;
@@ -124,23 +149,28 @@ BEGIN
   v_slug := NULLIF(pg_catalog.btrim(p_article->>'slug'), '');
   v_status := p_article->>'status';
   IF v_id IS NULL OR v_slug IS NULL OR NULLIF(pg_catalog.btrim(p_article->>'title'), '') IS NULL
+     OR pg_catalog.length(v_id) > 120 OR v_id !~ '^[A-Za-z0-9_-]+$'
+     OR pg_catalog.length(p_article->>'title') > 180
+     OR v_slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$'
      OR p_article->>'id' IS DISTINCT FROM v_id
      OR p_article->>'slug' IS DISTINCT FROM v_slug THEN
     RAISE EXCEPTION 'Identiti artikel tidak sah' USING ERRCODE = '22023';
   END IF;
-  IF v_status NOT IN (
+  IF v_status IS NULL OR v_status NOT IN (
     'draft','in_coverage','submitted','pending_review','revision','approved',
     'scheduled','published','archived','retracted'
   ) THEN
     RAISE EXCEPTION 'Status artikel tidak sah' USING ERRCODE = '22023';
   END IF;
   IF p_review->>'articleId' IS DISTINCT FROM v_id
-     OR NULLIF(pg_catalog.btrim(p_review->>'id'), '') IS NULL THEN
+     OR NULLIF(pg_catalog.btrim(p_review->>'id'), '') IS NULL
+     OR pg_catalog.length(p_review->>'id') > 120
+     OR (p_review->>'id') !~ '^[A-Za-z0-9_-]+$' THEN
     RAISE EXCEPTION 'Semakan tidak sepadan dengan artikel' USING ERRCODE = '22023';
   END IF;
   v_review_action := p_review->>'action';
   v_review_note := NULLIF(pg_catalog.btrim(p_review->>'note'), '');
-  IF v_review_action NOT IN (
+  IF v_review_action IS NULL OR v_review_action NOT IN (
     'submitted','edited','revision_requested','approved','rejected',
     'published','scheduled','archived','retracted','corrected'
   ) OR v_review_note IS NULL THEN
@@ -196,6 +226,161 @@ ALTER FUNCTION public.save_editorial_change(jsonb, jsonb) OWNER TO postgres;
 REVOKE ALL PRIVILEGES ON FUNCTION public.save_editorial_change(jsonb, jsonb)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.save_editorial_change(jsonb, jsonb) TO authenticated;
+
+-- Soft-delete preserves the article and review trail while immediately
+-- removing the article from both editor/public normal reads.
+CREATE FUNCTION public.delete_editorial_article(p_article_id text, p_note text)
+RETURNS boolean
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_now timestamptz := pg_catalog.now();
+  v_article public.editorial_articles%ROWTYPE;
+  v_review_id text := pg_catalog.gen_random_uuid()::text;
+  v_note text := NULLIF(pg_catalog.btrim(p_note), '');
+BEGIN
+  IF NOT public.is_bbk_chief_editor() THEN
+    RAISE EXCEPTION 'Ketua Editor diperlukan' USING ERRCODE = '42501';
+  END IF;
+  IF NULLIF(pg_catalog.btrim(p_article_id), '') IS NULL OR v_note IS NULL
+     OR pg_catalog.length(v_note) > 1000 OR pg_catalog.length(p_article_id) > 120
+     OR p_article_id !~ '^[A-Za-z0-9_-]+$' THEN
+    RAISE EXCEPTION 'ID artikel dan alasan pemadaman diperlukan' USING ERRCODE = '22023';
+  END IF;
+  UPDATE public.editorial_articles AS a
+     SET deleted_at = v_now,
+         status = 'archived',
+         updated_at = v_now,
+         payload = a.payload || pg_catalog.jsonb_build_object(
+           'status', 'archived', 'updatedAt', v_now, 'lead', false, 'editorPick', false
+         )
+   WHERE a.id = p_article_id AND a.deleted_at IS NULL
+   RETURNING a.* INTO v_article;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Artikel tidak ditemui atau sudah dipadam' USING ERRCODE = 'P0002';
+  END IF;
+  INSERT INTO public.editorial_reviews (id, article_id, editor_user_id, payload, created_at)
+  VALUES (v_review_id, v_article.id, auth.uid(), pg_catalog.jsonb_build_object(
+    'id', v_review_id, 'articleId', v_article.id,
+    'editorName', 'Ketua Editor', 'action', 'deleted', 'note', v_note, 'createdAt', v_now
+  ), v_now);
+  RETURN true;
+END;
+$function$;
+ALTER FUNCTION public.delete_editorial_article(text, text) OWNER TO postgres;
+REVOKE ALL PRIVILEGES ON FUNCTION public.delete_editorial_article(text, text)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.delete_editorial_article(text, text) TO authenticated;
+
+CREATE FUNCTION public.save_editorial_site_content(p_payload jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_now timestamptz := pg_catalog.now();
+  v_saved jsonb;
+BEGIN
+  IF NOT public.is_bbk_chief_editor() THEN
+    RAISE EXCEPTION 'Ketua Editor diperlukan' USING ERRCODE = '42501';
+  END IF;
+  IF pg_catalog.jsonb_typeof(p_payload) IS DISTINCT FROM 'object'
+     OR pg_catalog.jsonb_typeof(p_payload->'settings') IS DISTINCT FROM 'object'
+     OR pg_catalog.jsonb_typeof(p_payload->'announcements') IS DISTINCT FROM 'array'
+     OR pg_catalog.octet_length(p_payload::text) > 262144 THEN
+    RAISE EXCEPTION 'Kandungan laman tidak sah atau melebihi 256 KiB' USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.jsonb_object_keys(p_payload) AS k WHERE k <> ALL (ARRAY['settings','announcements']))
+     OR EXISTS (SELECT 1 FROM pg_catalog.jsonb_object_keys(p_payload->'settings') AS k WHERE k <> ALL (ARRAY[
+       'editorName','organizationVerified','facebookUrl','instagramUrl','whatsappUrl','contactEmail'
+     ])) THEN
+    RAISE EXCEPTION 'Kunci tetapan tidak dibenarkan' USING ERRCODE = '22023';
+  END IF;
+  IF p_payload #> '{settings,organizationVerified}' IS DISTINCT FROM
+     (SELECT payload #> '{settings,organizationVerified}' FROM public.editorial_site_content WHERE id = 'global') THEN
+    RAISE EXCEPTION 'Pengesahan organisasi dikawal melalui prosedur operator, bukan editor portal' USING ERRCODE = '42501';
+  END IF;
+  IF pg_catalog.jsonb_typeof(p_payload->'settings'->'editorName') IS DISTINCT FROM 'string'
+     OR pg_catalog.length(p_payload->'settings'->>'editorName') > 120
+     OR pg_catalog.jsonb_typeof(p_payload->'settings'->'organizationVerified') IS DISTINCT FROM 'boolean'
+     OR pg_catalog.jsonb_typeof(p_payload->'settings'->'facebookUrl') IS DISTINCT FROM 'string'
+     OR pg_catalog.jsonb_typeof(p_payload->'settings'->'instagramUrl') IS DISTINCT FROM 'string'
+     OR pg_catalog.jsonb_typeof(p_payload->'settings'->'whatsappUrl') IS DISTINCT FROM 'string'
+     OR pg_catalog.jsonb_typeof(p_payload->'settings'->'contactEmail') IS DISTINCT FROM 'string'
+     OR pg_catalog.length(p_payload->'settings'->>'facebookUrl') > 500
+     OR pg_catalog.length(p_payload->'settings'->>'instagramUrl') > 500
+     OR pg_catalog.length(p_payload->'settings'->>'whatsappUrl') > 500
+     OR pg_catalog.length(p_payload->'settings'->>'contactEmail') > 254
+     OR ((p_payload->'settings'->>'facebookUrl') <> '' AND (p_payload->'settings'->>'facebookUrl') !~ '^https://')
+     OR ((p_payload->'settings'->>'instagramUrl') <> '' AND (p_payload->'settings'->>'instagramUrl') !~ '^https://')
+     OR ((p_payload->'settings'->>'whatsappUrl') <> '' AND (p_payload->'settings'->>'whatsappUrl') !~ '^https://') THEN
+    RAISE EXCEPTION 'Tetapan laman tidak sah' USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.jsonb_array_elements(p_payload->'announcements') AS a(value)
+    WHERE pg_catalog.jsonb_typeof(a.value) IS DISTINCT FROM 'object'
+       OR NULLIF(pg_catalog.btrim(a.value->>'id'), '') IS NULL
+       OR NULLIF(pg_catalog.btrim(a.value->>'text'), '') IS NULL
+       OR pg_catalog.length(a.value->>'text') > 500
+       OR a.value->>'priority' IS NULL
+       OR a.value->>'priority' NOT IN ('important','urgent')
+       OR pg_catalog.jsonb_typeof(a.value->'active') IS DISTINCT FROM 'boolean'
+       OR pg_catalog.jsonb_typeof(a.value->'createdAt') IS DISTINCT FROM 'string'
+       OR (a.value ? 'articleSlug' AND a.value->>'articleSlug' IS NOT NULL AND (a.value->>'articleSlug') !~ '^[a-z0-9]+(-[a-z0-9]+)*$')
+       OR EXISTS (SELECT 1 FROM pg_catalog.jsonb_object_keys(a.value) AS k WHERE k <> ALL (ARRAY['id','text','articleSlug','active','priority','createdAt']))
+  ) OR (
+    SELECT pg_catalog.count(*) <> pg_catalog.count(DISTINCT a.value->>'id')
+    FROM pg_catalog.jsonb_array_elements(p_payload->'announcements') AS a(value)
+  ) THEN
+    RAISE EXCEPTION 'Senarai pengumuman tidak sah' USING ERRCODE = '22023';
+  END IF;
+  INSERT INTO public.editorial_site_content(id, payload, updated_by, updated_at)
+  VALUES ('global', p_payload, auth.uid(), v_now)
+  ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
+  RETURNING payload INTO v_saved;
+  RETURN v_saved;
+END;
+$function$;
+ALTER FUNCTION public.save_editorial_site_content(jsonb) OWNER TO postgres;
+REVOKE ALL PRIVILEGES ON FUNCTION public.save_editorial_site_content(jsonb)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.save_editorial_site_content(jsonb) TO authenticated;
+
+GRANT SELECT ON public.editorial_site_content TO authenticated;
+CREATE POLICY editorial_site_content_chief_editor_read
+  ON public.editorial_site_content FOR SELECT TO authenticated
+  USING (public.is_bbk_chief_editor());
+
+-- Public site content exposes publication settings and active announcements only.
+CREATE VIEW public.public_site_content WITH (security_barrier = true) AS
+SELECT pg_catalog.jsonb_build_object(
+  'settings', pg_catalog.jsonb_build_object(
+    'editorName', c.payload #> '{settings,editorName}',
+    'organizationVerified', c.payload #> '{settings,organizationVerified}',
+    'facebookUrl', c.payload #> '{settings,facebookUrl}',
+    'instagramUrl', c.payload #> '{settings,instagramUrl}',
+    'whatsappUrl', c.payload #> '{settings,whatsappUrl}',
+    'contactEmail', c.payload #> '{settings,contactEmail}'
+  ),
+  'announcements', COALESCE((
+    SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+      'id', a.value->'id', 'text', a.value->'text', 'articleSlug', a.value->'articleSlug',
+      'active', a.value->'active', 'priority', a.value->'priority', 'createdAt', a.value->'createdAt'
+    ) ORDER BY a.value->>'createdAt' DESC)
+    FROM pg_catalog.jsonb_array_elements(c.payload->'announcements') AS a(value)
+    WHERE a.value->'active' = 'true'::jsonb
+  ), '[]'::jsonb)
+) AS payload
+FROM public.editorial_site_content AS c
+WHERE c.id = 'global';
+ALTER VIEW public.public_site_content OWNER TO postgres;
+REVOKE ALL PRIVILEGES ON TABLE public.public_site_content FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.public_site_content TO anon, authenticated;
 
 GRANT SELECT ON public.editorial_roles TO authenticated;
 GRANT SELECT ON public.editorial_articles TO authenticated;
@@ -267,5 +452,36 @@ ALTER VIEW public.public_editorial_articles OWNER TO postgres;
 REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_articles
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
+
+-- Public reads are intentional for published image assets; only the one
+-- authenticated Chief Editor may create, update, or remove objects in this bucket.
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('newsroom-media', 'newsroom-media', true, 10485760, ARRAY['image/jpeg','image/png','image/webp','image/gif'])
+ON CONFLICT (id) DO NOTHING;
+DO $storage_preflight$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM storage.buckets
+     WHERE id = 'newsroom-media' AND public IS TRUE
+       AND file_size_limit = 10485760
+       AND allowed_mime_types = ARRAY['image/jpeg','image/png','image/webp','image/gif']::text[]
+  ) THEN
+    RAISE EXCEPTION 'Existing newsroom-media bucket conflicts with required reviewed policy';
+  END IF;
+END;
+$storage_preflight$;
+CREATE POLICY newsroom_media_public_read
+  ON storage.objects FOR SELECT TO anon, authenticated
+  USING (bucket_id = 'newsroom-media');
+CREATE POLICY newsroom_media_chief_editor_insert
+  ON storage.objects FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+CREATE POLICY newsroom_media_chief_editor_update
+  ON storage.objects FOR UPDATE TO authenticated
+  USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
+  WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+CREATE POLICY newsroom_media_chief_editor_delete
+  ON storage.objects FOR DELETE TO authenticated
+  USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
 
 COMMIT;

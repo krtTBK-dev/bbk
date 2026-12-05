@@ -1,0 +1,38 @@
+import { NextResponse } from 'next/server';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { getVerifiedEditor } from '@/lib/supabase/editor';
+import type { Announcement, PublicationSettings } from '@/lib/types';
+import { isSameOriginMutation } from '@/lib/security/request-origin';
+
+type SiteContent = { settings: PublicationSettings; announcements: Announcement[] };
+
+export async function GET() {
+  try {
+    const editor = await getVerifiedEditor();
+    const supabase = editor?.supabase ?? await createSupabaseServerClient();
+    const relation = editor ? 'editorial_site_content' : 'public_site_content';
+    const query = supabase.from(relation).select('payload');
+    const { data, error } = editor ? await query.eq('id', 'global').maybeSingle() : await query.maybeSingle();
+    if (error || !data?.payload) return NextResponse.json({ error: 'Tetapan penerbitan tidak dapat dimuat.' }, { status: 503 });
+    return NextResponse.json(data.payload as SiteContent, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return NextResponse.json({ error: 'Backend kandungan laman belum dikonfigurasi.' }, { status: 503 });
+  }
+}
+
+export async function PUT(request: Request) {
+  if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
+  const editor = await getVerifiedEditor();
+  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+
+  let payload: SiteContent;
+  try { payload = await request.json() as SiteContent; }
+  catch { return NextResponse.json({ error: 'JSON tidak sah.' }, { status: 400 }); }
+  if (!payload || !payload.settings || !Array.isArray(payload.announcements)
+      || JSON.stringify(payload).length > 262_144) {
+    return NextResponse.json({ error: 'Tetapan/pengumuman tidak sah atau melebihi 256 KiB.' }, { status: 400 });
+  }
+  const { data, error } = await editor.supabase.rpc('save_editorial_site_content', { p_payload: payload });
+  if (error || !data) return NextResponse.json({ error: 'Kandungan laman tidak disimpan.' }, { status: 400 });
+  return NextResponse.json(data as SiteContent, { headers: { 'Cache-Control': 'no-store' } });
+}

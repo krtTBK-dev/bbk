@@ -47,6 +47,10 @@ async function rpcSave(articlePayload, reviewPayload) {
   return db.query('SELECT public.save_editorial_change($1::jsonb, $2::jsonb) AS article', [articlePayload, reviewPayload]);
 }
 
+async function rpcSiteContent(payload) {
+  return db.query('SELECT public.save_editorial_site_content($1::jsonb) AS payload', [payload]);
+}
+
 try {
   // Minimal Supabase-compatible auth surface; the test database is an isolated
   // PGlite WASM PostgreSQL instance and has no production network connection.
@@ -55,6 +59,19 @@ try {
     CREATE ROLE authenticated NOLOGIN;
     CREATE ROLE service_role NOLOGIN BYPASSRLS;
     CREATE SCHEMA auth;
+    CREATE SCHEMA storage;
+    CREATE TABLE storage.buckets (
+      id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL,
+      file_size_limit bigint, allowed_mime_types text[]
+    );
+    CREATE TABLE storage.objects (
+      id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
+      bucket_id text NOT NULL REFERENCES storage.buckets(id), name text NOT NULL,
+      UNIQUE(bucket_id, name)
+    );
+    ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
     CREATE TABLE auth.users (id uuid PRIMARY KEY, email text NOT NULL, email_confirmed_at timestamptz);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT NULLIF(pg_catalog.current_setting('request.jwt.claim.sub', true), '')::uuid
@@ -90,6 +107,31 @@ try {
   assert.equal(functionSecurity.rows[0].auth_exec, true);
   assert.equal(functionSecurity.rows[0].service_exec, false);
   assert.equal(functionSecurity.rows[0].anon_helper_exec, false);
+  const definerFunctions = await db.query(`
+    SELECT p.proname, p.proowner::regrole::text AS owner, p.prosecdef,
+           p.proconfig,
+           pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec,
+           pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_exec,
+           pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_exec
+      FROM pg_catalog.pg_proc p
+     WHERE p.proname = ANY(ARRAY['is_bbk_chief_editor','save_editorial_change','delete_editorial_article','save_editorial_site_content'])
+       AND p.pronamespace = 'public'::regnamespace
+  `);
+  assert.equal(definerFunctions.rows.length, 4);
+  for (const fn of definerFunctions.rows) {
+    assert.equal(fn.owner, 'postgres', `${fn.proname} owner`);
+    assert.equal(fn.prosecdef, true, `${fn.proname} SECURITY DEFINER`);
+    assert.deepEqual(fn.proconfig, ['search_path=pg_catalog'], `${fn.proname} fixed search_path`);
+    assert.equal(fn.anon_exec, false, `${fn.proname} anon EXECUTE`);
+    assert.equal(fn.auth_exec, true, `${fn.proname} authenticated EXECUTE`);
+    assert.equal(fn.service_exec, false, `${fn.proname} service EXECUTE`);
+  }
+  assert.equal((await db.query("SELECT pg_catalog.to_regprocedure('public.rls_auto_enable()') IS NULL AS absent")).rows[0].absent, true);
+  const storagePolicyCount = await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_policies WHERE schemaname='storage' AND tablename='objects' AND policyname LIKE 'newsroom_media_%'");
+  assert.equal(storagePolicyCount.rows[0].n, 4);
+  assert.deepEqual((await db.query("SELECT public, file_size_limit, allowed_mime_types FROM storage.buckets WHERE id='newsroom-media'")).rows[0], {
+    public: true, file_size_limit: 10485760, allowed_mime_types: ['image/jpeg','image/png','image/webp','image/gif'],
+  });
 
   // Table ACL/RLS matrix: anon sees only the public view; authenticated is
   // default-deny until the exact email AND role both match.
@@ -111,6 +153,7 @@ try {
   await asRole('anon', null, async () => {
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.public_editorial_articles')).rows[0].n, 0);
     await assert.rejects(db.query('SELECT * FROM public.editorial_articles'), /permission denied/);
+    await assert.rejects(db.query('SELECT * FROM public.editorial_site_content'), /permission denied/);
     await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /permission denied/);
   });
 
@@ -118,14 +161,21 @@ try {
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_roles')).rows[0].n, 0);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_articles')).rows[0].n, 0);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 0);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_site_content')).rows[0].n, 0);
     await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /Ketua Editor diperlukan/);
   });
 
-  // Correct UUID but wrong signed email is still not a Chief Editor.
+  // Correct UUID but wrong signed email or unconfirmed email is not a Chief Editor.
   await asRole('authenticated', wrongEmailClaims, async () => {
     assert.equal((await db.query('SELECT public.is_bbk_chief_editor() AS allowed')).rows[0].allowed, false);
     await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /Ketua Editor diperlukan/);
   });
+  await db.query(`UPDATE auth.users SET email_confirmed_at = NULL WHERE id = '${officialId}'`);
+  await asRole('authenticated', officialClaims, async () => {
+    assert.equal((await db.query('SELECT public.is_bbk_chief_editor() AS allowed')).rows[0].allowed, false);
+    await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /Ketua Editor diperlukan/);
+  });
+  await db.query(`UPDATE auth.users SET email_confirmed_at = pg_catalog.now() WHERE id = '${officialId}'`);
 
   const first = article({ id: 'article-atomic-1', slug: 'atomic-1' });
   const firstReview = review('review-atomic-1', first.id);
@@ -133,7 +183,8 @@ try {
     assert.equal((await db.query('SELECT public.is_bbk_chief_editor() AS allowed')).rows[0].allowed, true);
     const saved = await rpcSave(first, firstReview);
     assert.equal(saved.rows[0].article.title, first.title);
-    assert.equal(saved.rows[0].article.updatedAt, saved.rows[0].article.updatedAt);
+    assert.equal(typeof saved.rows[0].article.updatedAt, 'string');
+    assert.notEqual(saved.rows[0].article.updatedAt, first.updatedAt);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_articles')).rows[0].n, 1);
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 1);
     assert.equal((await db.query('SELECT payload->>\'editorName\' AS name FROM public.editorial_reviews')).rows[0].name, 'Ketua Editor');
@@ -158,6 +209,14 @@ try {
       extra: { publishedAt: new Date().toISOString(), title: 'Approved public title' },
     });
     await rpcSave(publicArticle, review('review-public-1', publicArticle.id, 'published'));
+    const unpublished = { ...publicArticle, status: 'draft', publishedAt: undefined };
+    await rpcSave(unpublished, review('review-unpublish', publicArticle.id, 'edited'));
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.public_editorial_articles WHERE slug='public-1'")).rows[0].n, 0);
+    const scheduled = { ...unpublished, status: 'scheduled', scheduledAt: '2099-01-01T00:00:00Z' };
+    await rpcSave(scheduled, review('review-schedule', publicArticle.id, 'scheduled'));
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.public_editorial_articles WHERE slug='public-1'")).rows[0].n, 0);
+    const republished = { ...scheduled, status: 'published', publishedAt: new Date().toISOString() };
+    await rpcSave(republished, review('review-republish', publicArticle.id, 'published'));
   });
 
   // Another authenticated account attempts to edit an existing article it does not own.
@@ -168,6 +227,53 @@ try {
   const unchanged = await db.query("SELECT payload->>'title' AS title FROM public.editorial_articles WHERE id='article-atomic-1'");
   assert.equal(unchanged.rows[0].title, first.title);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_reviews WHERE id='review-stranger'")).rows[0].n, 0);
+
+  // Site settings and announcements are persisted only by the guarded RPC.
+  const sitePayload = {
+    settings: {
+      editorName: 'Ketua Editor', organizationVerified: false,
+      facebookUrl: 'https://facebook.com/krttbk', instagramUrl: '',
+      whatsappUrl: '', contactEmail: 'krtbukitkepayang@gmail.com',
+    },
+    announcements: [
+      { id: 'announcement-active', text: 'Pengumuman umum', active: true, priority: 'important', createdAt: '2026-12-05T00:00:00Z' },
+      { id: 'announcement-hidden', text: 'PRIVATE HIDDEN', active: false, priority: 'urgent', createdAt: '2026-12-05T00:00:00Z' },
+    ],
+  };
+  await asRole('authenticated', strangerClaims, async () => {
+    await assert.rejects(rpcSiteContent(sitePayload), /Ketua Editor diperlukan/);
+    await assert.rejects(db.query("UPDATE public.editorial_site_content SET payload='{}'::jsonb"), /permission denied/);
+  });
+  await db.exec("CREATE FUNCTION public.reject_delete_review() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.payload->>'action' = 'deleted' THEN RAISE EXCEPTION 'forced audit failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_delete_review BEFORE INSERT ON public.editorial_reviews FOR EACH ROW EXECUTE FUNCTION public.reject_delete_review()");
+  await asRole('authenticated', officialClaims, async () => {
+    await assert.rejects(db.query("SELECT public.delete_editorial_article($1, $2)", ['article-atomic-1', 'Ujian rollback audit delete']), /forced audit failure/);
+    assert.equal((await db.query("SELECT deleted_at IS NULL AS active FROM public.editorial_articles WHERE id='article-atomic-1'")).rows[0].active, true);
+  });
+  await db.exec('DROP TRIGGER reject_delete_review ON public.editorial_reviews; DROP FUNCTION public.reject_delete_review()');
+  await asRole('authenticated', officialClaims, async () => {
+    await assert.rejects(rpcSiteContent({ ...sitePayload, settings: { ...sitePayload.settings, organizationVerified: true } }), /Pengesahan organisasi dikawal/);
+    await assert.rejects(rpcSiteContent({ ...sitePayload, unexpected: true }), /Kunci tetapan tidak dibenarkan/);
+    await assert.rejects(rpcSiteContent({ ...sitePayload, announcements: [{ id: 'bad', text: 'bad', active: true, createdAt: 'now' }] }), /Senarai pengumuman tidak sah/);
+    const saved = await rpcSiteContent(sitePayload);
+    assert.equal(saved.rows[0].payload.announcements.length, 2);
+    await db.query("SELECT public.delete_editorial_article($1, $2)", ['article-atomic-1', 'Draf ujian dibuang untuk ujian acceptance']);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_articles WHERE id='article-atomic-1' AND deleted_at IS NOT NULL")).rows[0].n, 1);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_reviews WHERE payload->>'action'='deleted'")).rows[0].n, 1);
+    await db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','editorial/test.png')");
+  });
+  await asRole('anon', null, async () => {
+    const site = await db.query('SELECT payload FROM public.public_site_content');
+    assert.equal(site.rows[0].payload.announcements.length, 1);
+    assert.equal(site.rows[0].payload.announcements[0].text, 'Pengumuman umum');
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM storage.objects WHERE bucket_id='newsroom-media'")).rows[0].n, 1);
+    await assert.rejects(db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','anonymous.png')"), /row-level security policy/);
+  });
+  await asRole('authenticated', strangerClaims, async () => {
+    await assert.rejects(db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','stranger.png')"), /row-level security policy/);
+  });
+  console.log('PASS: site settings/announcements persist through guarded RPC; public view filters inactive notices');
+  console.log('PASS: delete RPC soft-deletes article and atomically records review; audit failure rolls back soft-delete');
+  console.log('PASS: Storage bucket restricts object writes to Chief Editor and allows public reads');
 
   await asRole('anon', null, async () => {
     const publicRow = await db.query("SELECT payload FROM public.public_editorial_articles WHERE slug='public-1'");
@@ -182,7 +288,7 @@ try {
 
   await asRole('authenticated', officialClaims, async () => {
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_articles')).rows[0].n, 2);
-    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 2);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 6);
   });
 
   console.log('PASS: candidate migration applies in isolated PGlite PostgreSQL');
@@ -190,12 +296,17 @@ try {
   console.log('PASS: anon, authenticated-non-editor, email-mismatch, Chief Editor RLS/ACL');
   console.log('PASS: direct table writes denied; other authenticated user cannot alter editor article');
   console.log('PASS: article+review RPC is atomic on review failure');
+  console.log('PASS: publish → unpublish → schedule → republish updates persistence and public projection');
   console.log('PASS: public projection excludes internal fields and sanitizes recordMeta');
 
   await assert.rejects(db.exec(rollback), /Editorial data exists; destructive rollback refused/);
   await db.exec('ROLLBACK');
   assert.notEqual((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NOT NULL AS present")).rows[0].present, false);
-  await db.exec('DELETE FROM public.editorial_reviews; DELETE FROM public.editorial_media; DELETE FROM public.editorial_articles;');
+  await db.exec('DELETE FROM public.editorial_reviews; DELETE FROM public.editorial_media; DELETE FROM public.editorial_articles; DELETE FROM storage.objects;');
+  await db.query(`UPDATE public.editorial_site_content SET payload = $1::jsonb`, [JSON.stringify({
+    settings: { editorName: 'Ketua Editor', organizationVerified: false, facebookUrl: 'https://www.facebook.com/krttbk', instagramUrl: '', whatsappUrl: '', contactEmail: 'krtbukitkepayang@gmail.com' },
+    announcements: [],
+  })]);
   await db.exec(rollback);
   assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NULL AS gone")).rows[0].gone, true);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM auth.users')).rows[0].n, 2);

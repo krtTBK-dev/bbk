@@ -2,7 +2,7 @@
 
 ## Status
 
-**Pra-migration. Jangan deploy, merge, pautkan CLI kepada produksi untuk `db push`, atau laksanakan SQL produksi dalam fasa ini.** Calon baharu ialah `candidates/0004_editorial_baseline_hardened.sql`; fail rollback berasingan ialah `candidates/0004_rollback_empty_baseline.sql`. Kedua-duanya di luar `supabase/migrations/`. Pelan dan matriks keputusan fasa 4 berada di [`STAGING-VALIDATION-PLAN.md`](STAGING-VALIDATION-PLAN.md).
+**Kod aplikasi + candidate backend dikemas kini; belum dipasang pada mana-mana Supabase. Jangan deploy, merge, pautkan CLI kepada produksi untuk `db push`, atau laksanakan SQL produksi tanpa kelulusan CTO.** Candidate `candidates/0004_editorial_baseline_hardened.sql` dan rollback `candidates/0004_rollback_empty_baseline.sql` kekal di luar `supabase/migrations/`. Pelan/keputusan staging berada di [`STAGING-VALIDATION-PLAN.md`](STAGING-VALIDATION-PLAN.md).
 
 Audit Supabase read-only yang telah direkodkan pada 2026-12-05: projek `mplzoqudbzrevhehghbc` sihat, sejarah migration kosong, tiada relasi dalam `public`, `auth.users` kosong, tiada bucket Storage, signup dimatikan, `site_url=http://localhost:3000`, dan `uri_allow_list` kosong. `public` memberi USAGE tetapi bukan CREATE kepada role API. Default ACL `postgres` untuk objek baharu meluaskan hak `anon`, `authenticated` dan `service_role`; migration ini revoke ACL setiap objek sebelum grant khusus. Tiada tetapan/Auth/DB/Cloudflare produksi diubah.
 
@@ -19,9 +19,9 @@ npm run test:migration
 
 `@electric-sql/pglite@0.3.16` menjalankan PostgreSQL 17.5 WASM secara lokal dalam proses Node; harness mencipta schema/function `auth` minimum dan role `anon`, `authenticated`, `service_role` tiruan. Tiada URL atau sambungan Supabase digunakan oleh ujian.
 
-Keputusan yang diperoleh:
+Keputusan yang diperoleh (PGlite PostgreSQL WASM, local only):
 
-- Migration candidate berjaya digunakan pada DB kosong sementara; rollback candidate juga diuji.
+- Candidate baseline, RLS/ACL, rollback fail-closed, view awam, RPC kandungan laman, soft-delete artikel dan polisi Storage bucket diuji pada DB sementara.
 - `anon`: boleh membaca view awam sahaja; tidak boleh membaca jadual editorial, memanggil helper/RPC, atau menulis.
 - `authenticated` tanpa role: RLS memulangkan 0 rekod; RPC ditolak.
 - UUID yang mempunyai role tetapi JWT email tidak sepadan tetap ditolak.
@@ -29,7 +29,10 @@ Keputusan yang diperoleh:
 - Pengguna authenticated lain cuba menukar artikel sedia ada: RPC ditolak, kandungan dan sejarah tidak berubah.
 - RPC menyimpan artikel + sejarah semakan; ujian sengaja menghasilkan duplicate review ID selepas upsert artikel dan mengesahkan tajuk artikel kembali kepada nilai asal serta tiada sejarah separa.
 - View awam tidak mendedahkan `sources`, `imageSourceUrl`, `reporterId`, `assignmentId`, `editorFlags`, `reviewNote` atau `scheduledAt`. `recordMeta` hanya mengandungi `jenis`, `tarikh`, `masa`, `tempat`, `penganjur`; medan `pengerusi`, `pencatat`, `hadir`, `dokumen` dan kunci tambahan tidak muncul.
-- Rollback gagal tertutup apabila artikel/sejarah/media mengandungi data; rollback empty-baseline berjaya selepas data dibuang dalam DB sementara dan mengekalkan baris `auth.users`.
+- RPC simpan tetapan/pengumuman menolak panggilan bukan editor dan nilai organizationVerified yang diubah editor; public view hanya memulangkan pengumuman aktif.
+- Fungsi soft-delete menandakan artikel dipadam, menyembunyikannya daripada bacaan biasa dan mencipta review audit dalam transaksi yang sama.
+- Polisi mock Storage membenarkan bacaan objek awam bucket newsroom-media dan menolak penulisan anon/pengguna biasa.
+- Rollback ditolak apabila artikel/review/media, pengumuman/tetapan bukan default, atau objek Storage masih wujud; rollback empty-baseline mengekalkan baris `auth.users`.
 
 Harness ini bukan emulator PostgREST: staging mesti mengesahkan penerbitan view/API, JWT Auth sebenar, grant schema/cache PostgREST, dan redirects Auth sebelum produksi.
 
@@ -48,25 +51,36 @@ Paparan artikel awam tidak lagi memaparkan `sources` mentah atau URL asal gambar
 
 ## Model akses RLS/ACL
 
-| Aktor | SELECT jadual artikel/role/media/review | SELECT view awam | Tulis artikel/sejarah | Tulis metadata media |
+| Aktor | Jadual editorial/site-content | View awam | Tulis artikel/sejarah/settings | Metadata/Storage media |
 |---|---|---|---|---|
 | `PUBLIC` | Tiada | Tiada | Tiada | Tiada |
-| `anon` | Tiada | Ya, artikel terbit, belum luput, tidak diarkibkan sahaja | Tiada | Tiada |
-| `authenticated` tanpa role / email lain | ACL jadual hanya SELECT untuk data editor; RLS menapis semua baris | Ya, projection awam | Tiada grant; RPC menolak | Grant media tersedia tetapi RLS menolak |
-| Akaun tepat `krtbukitkepayang@gmail.com` + baris `chief_editor` | Ya, mengikut RLS | Ya | Hanya `save_editorial_change(jsonb,jsonb)`; direct table INSERT/UPDATE tiada grant/policy | Ya, mengikut RLS |
-| `service_role` | Tiada grant BBK dalam candidate | Tiada | Tiada; tidak digunakan aplikasi | Tiada |
+| `anon` | Tiada | Artikel terbit + site settings dan pengumuman aktif sahaja | Tiada | Baca objek bucket awam sahaja; tiada tulis |
+| `authenticated` tanpa role/email sah | ACL SELECT wujud pada beberapa jadual tetapi RLS menapis semua baris | Ya, projection awam | Tiada grant direct; RPC menolak | RLS menolak metadata dan upload |
+| Akaun email tepat + confirmed + satu baris `chief_editor` | SELECT editorial; SELECT site content | Ya | RPC `save_editorial_change`, `delete_editorial_article`, `save_editorial_site_content` sahaja | CRUD metadata melalui API; upload hanya bucket newsroom-media |
+| `service_role` | Tiada grant BBK eksplisit oleh candidate | Tiada | Tiada; tidak digunakan aplikasi | Tiada policy BBK |
 | `postgres` | Pemilik/operasi migrasi | Pemilik view | Pemilik RPC | Pemilik objek |
 
-Schema `public` sendiri tidak diberi CREATE kepada API roles; table grants tidak memberi DELETE. `editorial_articles` mempunyai policy SELECT editor sahaja. `editorial_reviews` hanya mempunyai policy SELECT editor; tiada INSERT langsung. Media ada RLS policy editor untuk SELECT/INSERT/UPDATE, tetapi ACL tidak memberi DELETE.
+Schema `public` sendiri tidak diberi CREATE kepada API roles; direct table writes artikel/review/site-content tiada grant. Artikel/review disimpan melalui RPC atomik. Media metadata mempunyai grant INSERT/UPDATE tetapi RLS editor sahaja; Storage policy mengehadkan tulis kepada bucket newsroom-media dan helper Ketua Editor.
 
 ### Fungsi SECURITY DEFINER dan pemilikan
 
-- `public.is_bbk_chief_editor()` dan `public.save_editorial_change(jsonb,jsonb)` menggunakan `SECURITY DEFINER`, `SET search_path = pg_catalog`, nama jadual/fungsi yang qualified, dan pemilik ditetapkan eksplisit kepada `postgres`.
-- `save_editorial_change` memeriksa JWT email tepat bersama role row. Ia menulis artikel dan review dalam satu panggilan PostgreSQL; exception pada mana-mana INSERT/constraint membatalkan kedua-duanya.
-- `PUBLIC`, `anon`, dan `service_role` tidak diberi EXECUTE. `authenticated` sahaja boleh EXECUTE; identiti tetap diperiksa dalam fungsi.
+- `public.is_bbk_chief_editor()`, `save_editorial_change(jsonb,jsonb)`, `delete_editorial_article(text,text)`, dan `save_editorial_site_content(jsonb)` menggunakan `SECURITY DEFINER`, `SET search_path = pg_catalog`, nama objek qualified dan owner `postgres`.
+- Helper menyemak JWT email tepat bersama `auth.users.email_confirmed_at` dan role row. Editor API juga memeriksa e-mel sah dan baris peranan.
+- Save artikel+review, soft-delete+review dan site-content masing-masing menggunakan satu RPC transaksional. `PUBLIC`, `anon`, `service_role` tiada EXECUTE; `authenticated` sahaja diberi EXECUTE dan identiti disemak di dalam fungsi.
+- `rls_auto_enable()` tidak ditakrifkan atau dipanggil dalam candidate. RLS diaktifkan secara eksplisit pada setiap jadual editorial; polisi `storage.objects` juga dinyatakan eksplisit. Tiada trigger dinamik untuk menukar polisi RLS secara senyap.
 - `editorial_roles` hanya menerima `chief_editor`, unique index membenarkan paling banyak seorang. Tidak ada RPC/bootstrap awam.
 - API artikel menggunakan RPC tersebut. Endpoint sejarah hanya GET; POST memulangkan 405. Artikel tidak boleh ditulis melalui table REST secara terus.
 - Ujian sementara mengesahkan owner, `prosecdef`, `proconfig`, EXECUTE ACL, RLS, direct-write denial dan atomic rollback. Ujian owner `postgres` masih perlu diulang pada projek staging sebenar serta identiti role yang digunakan oleh CLI.
+
+## Keadaan fungsi aplikasi (belum backend live)
+
+- Login/logout, session refresh melalui Supabase SSR cookies, pemulihan kata laluan dan password update tersedia dalam aplikasi; akses admin/API menyemak akaun disahkan dan role chief_editor. Tiada signup UI, demo user atau service-role key frontend.
+- Cipta/simpan draf, edit, lulus, publish, unpublish/retract, jadual metadata, arkib, correction dan soft-delete menggunakan PostgreSQL RPC `save_editorial_change` / `delete_editorial_article`; review audit dipersist bersama. Delete tidak memusnahkan row/history.
+- Settings portal dan announcements disimpan melalui `save_editorial_site_content`; view awam hanya mendedahkan settings yang dibenarkan serta announcements aktif. UI menunggu kejayaan backend sebelum state berubah.
+- Media metadata dan upload JPEG/PNG/WebP/GIF max 10 MiB menggunakan bucket `newsroom-media`; Storage object policy membenarkan public read sahaja dan Chief Editor writes. Metadata insert gagal → route cuba membersihkan objek upload.
+- Kategori ialah senarai tetap dalam `lib/data.ts`; pilihan kategori artikel disimpan dalam payload artikel. CRUD kategori tidak disediakan.
+- Penjadualan hanya menyimpan status/timestamp; tiada cron publisher. UI dengan jelas minta editor menerbitkan manual. Media+metadata juga bukan satu transaksi PostgreSQL/Storage lintas-servis.
+- Semua operasi di atas bergantung kepada migration 0004 yang belum dipasang dan akaun/role yang belum diprovision. Nilai env deployment tidak diperiksa/diubah dalam fasa ini; `.env.example` kekal kosong. Maka belum ada fungsi yang boleh dianggap berjalan pada backend live.
 
 ## Prosedur staging yang wajib sebelum produksi
 
@@ -140,8 +154,7 @@ Ini SQL provisioning candidate untuk transaksi admin selepas validasi, bukan ara
 ## Rollback dan pemulihan
 
 - Migration 0004 ialah satu transaksi; jika DDL gagal sebelum COMMIT, perubahan migration sepatutnya rollback. Sahkan migration history selepas kegagalan sebelum retry.
-- Jika baseline berjaya tetapi **belum ada artikel/review/media**, hentikan app writes dan rollback Worker terlebih dahulu. Fail `0004_rollback_empty_baseline.sql` memeriksa semua objek dijangka dan menolak rollback jika data editorial wujud; ia menarik balik role row tetapi sengaja mengekalkan akaun Auth. Ujinya lulus pada PGlite untuk empty baseline dan menolak keadaan berisi.
-- Rollback bukan operasi untuk data berisi. Jika artikel, review atau metadata media sudah wujud, jangan drop jadual dan jangan jalankan rollback candidate. Bekukan writes, eksport/snapshot, pulihkan melalui PITR/backup yang disahkan atau keluarkan forward-fix migration. Jangan padam akaun Auth sebagai sebahagian rollback DB.
+- Jika baseline berjaya tetapi **tiada kandungan editorial/site-content, tiada objek Storage, dan tetapan masih nilai awal**, hentikan app writes dan rollback aplikasi terlebih dahulu. `0004_rollback_empty_baseline.sql` menolak rollback selepas mana-mana data/setting berubah, memeriksa semua object serta bucket dan mengekalkan Auth users. Ujinya lulus pada PGlite untuk keadaan kosong dan menolak keadaan berisi. Bekukan writes, eksport/snapshot, pulihkan melalui PITR/backup yang disahkan atau keluarkan forward-fix migration. Jangan padam akaun Auth sebagai sebahagian rollback DB.
 - Selepas pemulihan, sahkan migration ledger, object inventory, roles, public view, dan tingkah laku API sebelum membuka writes semula.
 
 ## Checklist selepas pemasangan (belum dijalankan)
@@ -160,10 +173,10 @@ Ini SQL provisioning candidate untuk transaksi admin selepas validasi, bukan ara
 
 ## Risiko terbuka
 
-1. Tiada Supabase staging project tersedia dalam sambungan ini; PGlite bukan pengganti validasi PostgREST/Auth sebenar.
-2. Pengeluaran dua rekod kini atomik melalui RPC tetapi sejarah dan artikel hanya diuji pada PostgreSQL WASM; PostgREST RPC schema cache/claim integration belum dibuktikan.
-3. `editorial_media` hanya menyimpan metadata/URL; tiada Storage bucket atau upload binary/RLS.
-4. `assignments`, announcements, inbox, analytics, identity/homepage editing, calendar event management dan scheduled publisher bukan sebahagian baseline DB.
-5. Pengarang selain Ketua Editor belum mempunyai akaun Auth atau hak tersendiri. Ketua Editor yang sah boleh mengedit artikel newsroom mana-mana wartawan; jika polisi per-user ownership diperlukan, tambah `created_by`/RLS berasingan sebelum onboarding wartawan.
-6. Migration baseline mengandaikan public schema kosong. Perbezaan dengan preflight audit bermaksud berhenti dan bina migration lain.
-7. Kandidat belum lulus pentest/semakan bebas Supabase staging dan **belum selamat untuk dilabel production-ready**.
+1. Tiada Supabase staging tersedia; belum ada bukti PostgREST/Auth/JWT/session/Storage sebenar. PGlite bukan bukti production safety.
+2. Tiada scheduled publishing worker. `scheduledAt` ialah metadata sahaja dan portal tidak menerbitkan sendiri pada waktu yang ditetapkan.
+3. Taksonomi kategori statik; tiada kategori CRUD, assignments/reporters, inbox, analytics, calendar, homepage/identity editing dalam skop single-editor.
+4. Supabase URL/key app belum dikonfigurasi dalam deployment dan akaun rasmi/role belum dicipta; login/publishing belum boleh berfungsi live.
+5. Upload file dan metadata berada pada servis berasingan, bukan transaksi silang-servis; route ada cleanup compensating action tetapi ini belum diuji di Storage Supabase sebenar.
+6. Candidate mengandaikan `public` kosong dan bucket ID `newsroom-media` belum wujud atau sudah sepadan tepat. Perbezaan memerlukan hentikan pemasangan, bukan override automatik.
+7. Semakan bebas SQL dan uji staging belum selesai; **candidate belum boleh dianggap selamat/production-ready**.

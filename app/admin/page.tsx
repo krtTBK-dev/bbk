@@ -11,7 +11,7 @@ export default async function AdminPage() {
   const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
-  if (user.email?.trim().toLowerCase() !== 'krtbukitkepayang@gmail.com') redirect('/login?error=unauthorized');
+  if (!user.email_confirmed_at || user.email?.trim().toLowerCase() !== 'krtbukitkepayang@gmail.com') redirect('/login?error=unauthorized');
   const { data: role } = await supabase.from('editorial_roles').select('role').eq('user_id', user.id).maybeSingle();
   if (role?.role !== 'chief_editor') redirect('/login?error=no-role');
   return <AdminShell />;
