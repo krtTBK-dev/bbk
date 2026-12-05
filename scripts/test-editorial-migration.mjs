@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 const migrationPath = new URL('../supabase/candidates/0004_editorial_baseline_hardened.sql', import.meta.url);
 const migration = await readFile(migrationPath, 'utf8');
 const rollback = await readFile(new URL('../supabase/candidates/0004_rollback_empty_baseline.sql', import.meta.url), 'utf8');
+const rlsRemediation = await readFile(new URL('../supabase/candidates/rls_auto_enable_fail_closed.sql', import.meta.url), 'utf8');
 const db = new PGlite();
 const officialId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const strangerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -74,8 +75,7 @@ try {
   await occupiedBucketDb.close();
 }
 
-// Local rehearsal of the live event-trigger ACL remediation. Direct API-role
-// EXECUTE is revoked while the postgres-owned event trigger still enforces RLS.
+// Local rehearsal of the fail-closed function replacement and ACL transaction.
 const rlsAutoDb = new PGlite();
 try {
   await rlsAutoDb.exec(`
@@ -87,7 +87,7 @@ try {
     DECLARE cmd record; tbl name;
     BEGIN
       FOR cmd IN
-        SELECT * FROM pg_event_trigger_ddl_commands()
+        SELECT * FROM pg_catalog.pg_event_trigger_ddl_commands()
         WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
           AND object_type IN ('table','partitioned table')
       LOOP
@@ -106,19 +106,41 @@ try {
       WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO')
       EXECUTE FUNCTION public.rls_auto_enable();
     GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO PUBLIC, anon, authenticated, service_role;
-    REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated, service_role;
     GRANT USAGE, CREATE ON SCHEMA public TO authenticated;
   `);
-  const liveRoleAcl = (await rlsAutoDb.query(`
+  await rlsAutoDb.exec(rlsRemediation);
+  const remediatedAcl = (await rlsAutoDb.query(`
     SELECT pg_catalog.has_function_privilege('postgres','public.rls_auto_enable()','EXECUTE') AS owner_exec,
            pg_catalog.has_function_privilege('anon','public.rls_auto_enable()','EXECUTE') AS anon_exec,
            pg_catalog.has_function_privilege('authenticated','public.rls_auto_enable()','EXECUTE') AS auth_exec,
            pg_catalog.has_function_privilege('service_role','public.rls_auto_enable()','EXECUTE') AS service_exec
   `)).rows[0];
-  assert.deepEqual(liveRoleAcl, { owner_exec: true, anon_exec: false, auth_exec: false, service_exec: false });
-  await rlsAutoDb.exec('SET ROLE authenticated; CREATE TABLE public.rls_auto_enable_revoke_probe(id integer); RESET ROLE;');
-  assert.equal((await rlsAutoDb.query("SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.rls_auto_enable_revoke_probe'::regclass")).rows[0].relrowsecurity, true);
-  console.log('PASS: local event-trigger rehearsal works after revoking API-role EXECUTE; postgres owner remains authorized');
+  assert.deepEqual(remediatedAcl, { owner_exec: true, anon_exec: false, auth_exec: false, service_exec: false });
+  await rlsAutoDb.exec('SET ROLE authenticated; CREATE TABLE public.rls_auto_enable_success_probe(id integer); RESET ROLE;');
+  assert.equal((await rlsAutoDb.query("SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.rls_auto_enable_success_probe'::regclass")).rows[0].relrowsecurity, true);
+  console.log('PASS: fail-closed rls_auto_enable remediation verifies ACL and enables RLS for a successful public table DDL');
+
+  // Fault-injection clone of the candidate body: force an internal operation
+  // error for one probe name, proving the exception propagates and DDL rolls back.
+  const failingProbeBody = rlsRemediation.replace(
+    `      EXECUTE pg_catalog.format(
+        'ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', v_relname
+      );`,
+    `      IF v_relname = 'rls_auto_enable_fail_probe' THEN
+        RAISE EXCEPTION 'injected fail-closed test failure';
+      END IF;
+      EXECUTE pg_catalog.format(
+        'ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', v_relname
+      );`,
+  );
+  assert.notEqual(failingProbeBody, rlsRemediation, 'failure injection point must match candidate body');
+  await rlsAutoDb.exec(failingProbeBody);
+  await assert.rejects(
+    rlsAutoDb.exec('CREATE TABLE public.rls_auto_enable_fail_probe(id integer)'),
+    /injected fail-closed test failure/,
+  );
+  assert.equal((await rlsAutoDb.query("SELECT pg_catalog.to_regclass('public.rls_auto_enable_fail_probe') IS NULL AS absent")).rows[0].absent, true);
+  console.log('PASS: injected RLS-operation failure propagates and aborts creation of the public table');
 } finally {
   await rlsAutoDb.close();
 }

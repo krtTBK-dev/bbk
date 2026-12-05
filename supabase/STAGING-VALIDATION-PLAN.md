@@ -1,6 +1,8 @@
-# Fasa 4 — pelan validasi Supabase staging
+# Pelan pilihan validasi Supabase staging
 
-## Keputusan semasa: BLOCKED / belum ada staging
+> **Bukan gate wajib aktivasi:** arahan CTO terbaru membenarkan keputusan aktivasi terus ke projek produksi selepas risk acceptance, backup, preflight dan gate dalam [`PRODUCTION-ACTIVATION-RUNBOOK.md`](PRODUCTION-ACTIVATION-RUNBOOK.md). Dokumen ini hanya prosedur jika CTO memilih staging.
+
+## Keadaan staging: belum ada projek staging
 
 Pemeriksaan senarai projek Supabase yang boleh dicapai pada 2026-12-05 memulangkan **satu projek sahaja**: `mplzoqudbzrevhehghbc` (`krtTBK-dev's Project`, `ap-northeast-2`, ACTIVE_HEALTHY). Itu projek produksi yang dilarang untuk fasa ini. Tiada projek staging berasingan ditemui.
 
