@@ -40,8 +40,9 @@ BEGIN
 
   IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'anon')
      OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'authenticated')
-     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'service_role') THEN
-    RAISE EXCEPTION 'Expected Supabase API roles are missing';
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'service_role')
+     OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'supabase_admin') THEN
+    RAISE EXCEPTION 'Expected Supabase API/owner roles are missing';
   END IF;
 END
 $preflight$;
@@ -50,6 +51,13 @@ $preflight$;
 -- creating public objects in this project. Explicit grants are added below.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated, service_role;
 
+-- Global defaults must be revoked first: a schema-specific REVOKE cannot cancel
+-- privileges inherited from a global default ACL. Repeat the revoke in public
+-- and add only the intended service_role defaults at the schema level.
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+  REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin
+  REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public
@@ -59,6 +67,10 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO service_role;
 
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+  REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin
+  REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public
@@ -68,6 +80,10 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public
   GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO service_role;
 
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated, service_role;
 ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public
@@ -149,6 +165,93 @@ GRANT EXECUTE ON FUNCTION public.has_role(public.staff_role) TO anon, authentica
 GRANT EXECUTE ON FUNCTION public.is_editor() TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.current_reporter_id() TO anon, authenticated, service_role;
 
+-- One-time first-admin bootstrap audit ledger. It contains no email/password;
+-- access is restricted to the trusted database owner and the definer routine.
+CREATE TABLE public.role_bootstrap_audit (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  target_user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
+  operator_session_user text NOT NULL,
+  change_reference text NOT NULL,
+  granted_at timestamptz NOT NULL DEFAULT pg_catalog.now()
+);
+ALTER TABLE public.role_bootstrap_audit ENABLE ROW LEVEL SECURITY;
+REVOKE ALL PRIVILEGES ON public.role_bootstrap_audit
+  FROM PUBLIC, anon, authenticated, service_role;
+
+-- Bootstrap is intentionally not a user-facing RPC. Only a SQL-session whose
+-- session_user is postgres can grant the first admin. Exactly one confirmed
+-- Auth user must exist, the operator must supply that user's expected email and
+-- an auditable change reference, and any pre-existing admin blocks the routine.
+CREATE OR REPLACE FUNCTION public.bootstrap_first_admin(
+  p_target_user_id uuid,
+  p_expected_email text,
+  p_display_name text,
+  p_change_reference text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  target_email text;
+BEGIN
+  IF session_user <> 'postgres' THEN
+    RAISE EXCEPTION 'First-admin bootstrap is restricted to a postgres SQL session';
+  END IF;
+
+  IF p_target_user_id IS NULL
+     OR pg_catalog.length(pg_catalog.btrim(p_display_name)) = 0
+     OR pg_catalog.length(pg_catalog.btrim(p_change_reference)) < 8
+     OR pg_catalog.length(pg_catalog.btrim(p_expected_email)) = 0 THEN
+    RAISE EXCEPTION 'Target user, display name, expected email and change reference are required';
+  END IF;
+
+  -- Serialize invocations and fail closed if signup/invitation created extra users.
+  PERFORM pg_catalog.pg_advisory_xact_lock(645367, 1);
+  IF (SELECT pg_catalog.count(*) FROM auth.users) <> 1 THEN
+    RAISE EXCEPTION 'Bootstrap requires exactly one Auth user; verify signup controls and invited identity';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.user_roles WHERE role = 'admin') THEN
+    RAISE EXCEPTION 'An admin role already exists; first-admin bootstrap is single-use';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM public.profiles WHERE id = p_target_user_id)
+     OR EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = p_target_user_id) THEN
+    RAISE EXCEPTION 'Target already has a profile or role; require separate reviewed remediation';
+  END IF;
+
+  SELECT u.email INTO target_email
+  FROM auth.users AS u
+  WHERE u.id = p_target_user_id
+    AND u.email_confirmed_at IS NOT NULL
+  FOR UPDATE;
+
+  IF NOT FOUND
+     OR pg_catalog.lower(pg_catalog.btrim(target_email))
+        <> pg_catalog.lower(pg_catalog.btrim(p_expected_email)) THEN
+    RAISE EXCEPTION 'Target must be the sole confirmed Auth user and match the operator-verified email';
+  END IF;
+
+  INSERT INTO public.profiles (id, display_name, email, active)
+  VALUES (p_target_user_id, pg_catalog.btrim(p_display_name), target_email, true);
+
+  INSERT INTO public.user_roles (user_id, role, granted_by)
+  VALUES (p_target_user_id, 'admin', NULL);
+
+  INSERT INTO public.role_bootstrap_audit
+    (target_user_id, operator_session_user, change_reference)
+  VALUES
+    (p_target_user_id, session_user::text, pg_catalog.btrim(p_change_reference));
+END;
+$function$;
+
+REVOKE ALL PRIVILEGES ON FUNCTION public.bootstrap_first_admin(uuid, text, text, text)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.bootstrap_first_admin(uuid, text, text, text)
+  TO postgres;
+
 -- The event-trigger function is intentionally not altered here. Its current
 -- EXECUTE ACL is broad, but it returns event_trigger and is only registered for
 -- DDL; changing its ACL requires a separate staging check of ensure_rls behavior.
@@ -173,10 +276,11 @@ ALTER TABLE public.complaints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.analytics_events ENABLE ROW LEVEL SECURITY;
 
 -- Public read policies are moved off base tables where rows contain internal or
--- personal fields. Authenticated staff still use the existing staff policies.
+-- personal fields. In particular, do not create any public-read policy on
+-- public.bureaus: its existing bureaus_editor_write FOR ALL policy is the only
+-- base-table read path and requires public.is_editor(). Public readers use the
+-- verified-only public_bureaus view below, which omits verified_by/verified_at.
 DROP POLICY IF EXISTS bureaus_public_read ON public.bureaus;
-CREATE POLICY bureaus_public_read ON public.bureaus
-  FOR SELECT USING (verified IS TRUE);
 
 DROP POLICY IF EXISTS articles_public_read ON public.articles;
 DROP POLICY IF EXISTS article_media_public_read ON public.article_media;

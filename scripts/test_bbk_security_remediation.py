@@ -56,8 +56,33 @@ class CandidateStaticTests(unittest.TestCase):
                 rf"ALTER DEFAULT PRIVILEGES FOR ROLE {creator} IN SCHEMA public\s+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO service_role",
             )
 
+    def test_global_and_public_schema_default_acls_are_both_locked(self):
+        for creator in ("postgres", "supabase_admin"):
+            for object_type in ("TABLES", "SEQUENCES", "FUNCTIONS"):
+                self.assertRegex(
+                    self.sql,
+                    rf"ALTER DEFAULT PRIVILEGES FOR ROLE {creator}\s+REVOKE (?:ALL|EXECUTE) ON {object_type} FROM PUBLIC, anon, authenticated, service_role",
+                )
+                self.assertRegex(
+                    self.sql,
+                    rf"ALTER DEFAULT PRIVILEGES FOR ROLE {creator} IN SCHEMA public\s+REVOKE (?:ALL|EXECUTE) ON {object_type} FROM PUBLIC, anon, authenticated, service_role",
+                )
+            self.assertRegex(
+                self.sql,
+                rf"ALTER DEFAULT PRIVILEGES FOR ROLE {creator} IN SCHEMA public\s+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO service_role",
+            )
+            self.assertRegex(
+                self.sql,
+                rf"ALTER DEFAULT PRIVILEGES FOR ROLE {creator} IN SCHEMA public\s+GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO service_role",
+            )
+            self.assertRegex(
+                self.sql,
+                rf"ALTER DEFAULT PRIVILEGES FOR ROLE {creator} IN SCHEMA public\s+GRANT EXECUTE ON FUNCTIONS TO service_role",
+            )
+
     def test_sensitive_public_read_policies_are_removed_from_base_tables(self):
         for policy, table in (
+            ("bureaus_public_read", "bureaus"),
             ("articles_public_read", "articles"),
             ("article_media_public_read", "article_media"),
             ("announcements_public_read", "announcements"),
@@ -74,6 +99,8 @@ class CandidateStaticTests(unittest.TestCase):
         bureaus = view_body(self.sql, "public_bureaus")
         self.assertIn("where verified is true", bureaus)
         self.assertIn("members", bureaus)
+        self.assertNotIn("verified_by", bureaus)
+        self.assertNotIn("verified_at", bureaus)
 
         articles = view_body(self.sql, "public_articles")
         self.assertIn("status = 'published'", articles)
@@ -115,15 +142,54 @@ class CandidateStaticTests(unittest.TestCase):
         self.assertIn("this candidate", self.sql)
         self.assertNotRegex(self.sql, r"(?im)^\s*INSERT\s+INTO\s+storage\.buckets")
 
-    def test_candidate_targets_the_original_unverified_bureau_policy(self):
+    def test_bureau_base_table_is_editor_only_and_public_view_is_filtered(self):
         self.assertTrue(SOURCE_MIGRATION.is_file())
         self.assertRegex(
             self.source.lower(),
             r"create policy bureaus_public_read on public\.bureaus for select using \(true\)",
         )
         self.assertRegex(
-            self.sql.lower(),
-            r"create policy bureaus_public_read on public\.bureaus\s+for select using \(verified is true\)",
+            self.source.lower(),
+            r"create policy bureaus_editor_write on public\.bureaus for all using \(public\.is_editor\(\)\)",
+        )
+        self.assertRegex(self.sql, r"DROP POLICY IF EXISTS bureaus_public_read ON public\.bureaus")
+        self.assertNotRegex(
+            self.sql,
+            r"(?im)^\s*CREATE POLICY bureaus_public_read ON public\.bureaus",
+        )
+        self.assertRegex(self.sql, r"GRANT SELECT ON public\.public_bureaus,[\s\S]*?TO anon, authenticated")
+
+    def test_first_admin_bootstrap_is_operator_only_single_use_and_audited(self):
+        self.assertIn("CREATE TABLE public.role_bootstrap_audit", self.sql)
+        self.assertIn("CREATE OR REPLACE FUNCTION public.bootstrap_first_admin", self.sql)
+        self.assertIn("session_user <> 'postgres'", self.sql)
+        self.assertIn("SELECT pg_catalog.count(*) FROM auth.users) <> 1", self.sql)
+        self.assertIn("email_confirmed_at IS NOT NULL", self.sql)
+        self.assertIn("<> pg_catalog.lower(pg_catalog.btrim(p_expected_email))", self.sql)
+        self.assertIn("An admin role already exists", self.sql)
+        self.assertIn("EXISTS (SELECT 1 FROM public.profiles WHERE id = p_target_user_id)", self.sql)
+        self.assertIn("EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = p_target_user_id)", self.sql)
+        self.assertIn("INSERT INTO public.role_bootstrap_audit", self.sql)
+        self.assertIn("change_reference", self.sql)
+        self.assertRegex(
+            self.sql,
+            r"REVOKE ALL PRIVILEGES ON FUNCTION public\.bootstrap_first_admin\([\s\S]*?FROM PUBLIC, anon, authenticated, service_role",
+        )
+        self.assertIn(
+            "GRANT EXECUTE ON FUNCTION public.bootstrap_first_admin(uuid, text, text, text)\n  TO postgres;",
+            self.sql,
+        )
+        self.assertNotIn(
+            "GRANT EXECUTE ON FUNCTION public.bootstrap_first_admin(uuid, text, text, text)\n  TO anon",
+            self.sql,
+        )
+        self.assertNotIn(
+            "GRANT EXECUTE ON FUNCTION public.bootstrap_first_admin(uuid, text, text, text)\n  TO authenticated",
+            self.sql,
+        )
+        self.assertNotIn(
+            "GRANT EXECUTE ON FUNCTION public.bootstrap_first_admin(uuid, text, text, text)\n  TO service_role",
+            self.sql,
         )
 
 
