@@ -2,15 +2,16 @@
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import { AlertCircle, Archive, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronUp, Clock, FileEdit, Files, History, Megaphone, Search, Send, Star, Trash2, Undo2, X, RotateCcw } from 'lucide-react';
+import { AlertCircle, Archive, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronUp, Clock, FileEdit, Files, History, Megaphone, Search, Send, Star, Trash2, Undo2, X, RotateCcw, Plus } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
 import type { Article } from '@/lib/types';
 import { articleStatusLabels, cx, formatDate, getCategoryName } from '@/lib/utils';
+import { categories } from '@/lib/data';
 
 type ModalAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract' | 'correct';
 
 export function PublicationManager() {
-  const { articles, reviews, publishArticle, updateArticle, deleteArticle, restoreDeletedArticles, deletedArticleIds } = useNewsroom();
+  const { articles, reviews, publishArticle, updateArticle, deleteArticle, restoreDeletedArticles, deletedArticleIds, saveReport } = useNewsroom();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const [expanded, setExpanded] = useState<string>();
@@ -19,6 +20,8 @@ export function PublicationManager() {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [draftForm, setDraftForm] = useState({ title: '', summary: '', body: '', category: categories[0].slug });
 
   const filtered = useMemo(() => articles.filter((article) => {
     if (status !== 'all' && article.status !== status) return false;
@@ -36,7 +39,7 @@ export function PublicationManager() {
     if (action === 'schedule') {
       if (!date || new Date(date).getTime() <= Date.now()) { setError('Pilih tarikh dan masa pada masa hadapan.'); return; }
       publishArticle(article.id, 'schedule', { date: new Date(date).toISOString(), reason: `Dijadualkan oleh editor pada ${formatDate(new Date(date).toISOString(), true)}.` });
-      setFeedback('Artikel dijadualkan. Jadual akan diproses apabila aplikasi dibuka selepas masa tersebut.');
+      setFeedback('Jadual disimpan. Penerbitan automatik belum diaktifkan; semak dan terbitkan secara manual selepas waktunya.');
     } else if (action === 'correct') {
       if (!reason.trim()) { setError('Catatan pembetulan diperlukan.'); return; }
       updateArticle(article.id, { correctionNote: reason.trim(), correctedAt: new Date().toISOString() }, reason.trim());
@@ -50,6 +53,15 @@ export function PublicationManager() {
     window.setTimeout(() => setFeedback(''), 5000);
   }
 
+  function createDraft(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draftForm.title.trim() || !draftForm.body.trim()) return;
+    saveReport({ title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(), category: draftForm.category, heroImage: '/images/ruang-komuniti.jpg', imageCredit: 'Kredit gambar belum ditetapkan', coverageDate: new Date().toISOString().slice(0, 10), sources: '' }, 'chief-editor', false);
+    setDraftForm({ title: '', summary: '', body: '', category: categories[0].slug });
+    setCreateOpen(false);
+    setFeedback('Draf disimpan. Perubahan artikel disegerakkan ke Supabase apabila konfigurasi tersedia.');
+  }
+
   const modalCopy: Record<ModalAction, { title: string; description: string; button: string }> = {
     now: { title: 'Terbitkan sekarang?', description: 'Artikel akan serta-merta muncul pada portal pembaca yang menggunakan storan peranti ini.', button: 'Terbitkan sekarang' },
     schedule: { title: 'Jadualkan penerbitan', description: 'Penjadualan tempatan diproses apabila aplikasi dibuka. Ia bukan cron pelayan.', button: 'Simpan jadual' },
@@ -61,6 +73,8 @@ export function PublicationManager() {
 
   return (
     <div className="publications-page">
+      <div className="admin-panel-head"><div><h2>Publication Manager</h2><p>Cipta draf, semak, terbit, tarik balik atau arkibkan artikel.</p></div><button className="button admin-primary-button" type="button" onClick={() => setCreateOpen((open) => !open)}><Plus size={16} /> Artikel baharu</button></div>
+      {createOpen && <form className="admin-panel" onSubmit={createDraft}><h3>Draf artikel baharu</h3><label>Tajuk<input required maxLength={180} value={draftForm.title} onChange={(event) => setDraftForm((form) => ({ ...form, title: event.target.value }))} /></label><label>Kategori<select value={draftForm.category} onChange={(event) => setDraftForm((form) => ({ ...form, category: event.target.value }))}>{categories.map((item) => <option key={item.id} value={item.slug}>{item.name}</option>)}</select></label><label>Ringkasan<textarea rows={3} maxLength={320} value={draftForm.summary} onChange={(event) => setDraftForm((form) => ({ ...form, summary: event.target.value }))} /></label><label>Kandungan<textarea rows={8} required value={draftForm.body} onChange={(event) => setDraftForm((form) => ({ ...form, body: event.target.value }))} /></label><button className="button admin-primary-button" type="submit"><Files size={16} /> Simpan draf</button></form>}
       <div className="publication-status-summary"><div><span>Menunggu keputusan</span><strong>{articles.filter((item) => item.status === 'pending_review').length}</strong></div><div><span>Sedia diterbitkan</span><strong>{articles.filter((item) => item.status === 'approved').length}</strong></div><div><span>Dijadualkan</span><strong>{articles.filter((item) => item.status === 'scheduled').length}</strong></div><div><span>Sedang disiarkan</span><strong>{articles.filter((item) => item.status === 'published').length}</strong></div></div>
       {feedback && <div className="admin-toast"><CheckCircle2 size={17} />{feedback}</div>}
       <section className="admin-panel publication-list-panel">

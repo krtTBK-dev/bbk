@@ -1,12 +1,9 @@
 import type { Metadata } from 'next';
 import { LoginPage } from '@/components/auth/login-page';
 
-export const metadata: Metadata = {
-  title: 'Log Masuk Newsroom',
-  description: 'Akses newsroom Berita Bukit Kepayang untuk Ketua Editor dan wartawan.',
-  robots: { index: false, follow: false },
-};
+export const metadata: Metadata = { title: 'Log Masuk Newsroom', robots: { index: false, follow: false } };
 
-export default function LoginRoute() {
-  return <LoginPage />;
+export default async function LoginRoute({ searchParams }: { searchParams: Promise<{ error?: string; recovery?: string }> }) {
+  const params = await searchParams;
+  return <LoginPage error={params.error} recovery={params.recovery} />;
 }

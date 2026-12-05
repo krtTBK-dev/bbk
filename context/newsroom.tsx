@@ -21,8 +21,33 @@ const STORAGE_KEY = 'bbk-newsroom-v19';   // v14: seed kini termasuk 4 laporan r
  * disentuh — suntingan pengguna tidak hilang.
  */
 const SESSION_KEY = 'bbk-demo-session';
+const backendEnabled = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+
+async function persistArticle(article: Article, setError: (message: string) => void) {
+  if (!backendEnabled) return;
+  try {
+    const response = await fetch('/api/editorial/articles', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(article) });
+    if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error || 'Backend menolak perubahan artikel.'); }
+    const result = await response.json();
+    return result.article as Article;
+  } catch (error) { setError(error instanceof Error ? error.message : 'Artikel tidak dapat disegerakkan ke Supabase.'); }
+}
+
 
 type PublishAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract';
+
+async function persistReview(review: EditorialReview, setError: (message: string) => void) {
+  if (!backendEnabled) return;
+  try {
+    const response = await fetch('/api/editorial/reviews', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(review) });
+    if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error || 'Sejarah editorial gagal disimpan.'); }
+  } catch (error) { setError(error instanceof Error ? error.message : 'Sejarah editorial gagal disimpan.'); }
+}
+
+async function persistEditorialChange(article: Article, review: EditorialReview, setError: (message: string) => void) {
+  const saved = await persistArticle(article, setError);
+  if (saved) await persistReview(review, setError);
+}
 
 interface NewsroomContextValue extends NewsroomState {
   hydrated: boolean;
@@ -81,6 +106,46 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const [deletedArticleIds, setDeletedArticleIds] = useState<string[]>([]);
 
   useEffect(() => {
+    if (backendEnabled) {
+      let cancelled = false;
+      const syncFromBackend = async () => {
+        try {
+          const response = await fetch('/api/editorial/articles', { cache: 'no-store' });
+          if (!response.ok) throw new Error('Kandungan editorial Supabase tidak dapat dimuat.');
+          const { articles, deletedIds }: { articles: Article[]; deletedIds?: string[] } = await response.json();
+          if (cancelled) return;
+          const hidden = new Set(deletedIds ?? []);
+          setDeletedArticleIds([...hidden]);
+          setState((current) => {
+            const remoteIds = new Set(articles.map((article) => article.id));
+            const seeds = current.articles.filter((article) => !hidden.has(article.id) && !remoteIds.has(article.id));
+            return { ...current, articles: [...articles, ...seeds] };
+          });
+          if (window.location.pathname.startsWith('/admin')) {
+            const [mediaResponse, reviewResponse] = await Promise.all([
+              fetch('/api/editorial/media', { cache: 'no-store' }),
+              fetch('/api/editorial/reviews', { cache: 'no-store' }),
+            ]);
+            if (mediaResponse.ok) {
+              const { media } = await mediaResponse.json();
+              if (!cancelled) setState((current) => ({ ...current, media }));
+            }
+            if (reviewResponse.ok) {
+              const { reviews } = await reviewResponse.json();
+              if (!cancelled) setState((current) => ({ ...current, reviews }));
+            }
+          }
+          setStorageError('');
+        } catch (error) {
+          if (!cancelled) setStorageError(error instanceof Error ? error.message : 'Supabase tidak dapat dicapai.');
+        } finally {
+          if (!cancelled) setHydrated(true);
+        }
+      };
+      void syncFromBackend();
+      const timer = window.setInterval(() => { void syncFromBackend(); }, 30_000);
+      return () => { cancelled = true; window.clearInterval(timer); };
+    }
     try {
       /**
        * HANYA kunci semasa dibaca. Kunci lama (v1–v10) TIDAK dibaca langsung
@@ -175,7 +240,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || backendEnabled) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       setStorageError('');
@@ -185,7 +250,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   }, [state, hydrated]);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || backendEnabled) return;
     const publishDue = () => {
       setState((current) => {
         const due = current.articles.filter((article) => article.status === 'scheduled' && article.scheduledAt && new Date(article.scheduledAt).getTime() <= Date.now());
@@ -207,12 +272,12 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
 
   const setActiveRole = useCallback((role: 'editor' | 'reporter') => {
     setActiveRoleState(role);
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ role, reporterId: activeReporterId }));
+    if (!backendEnabled) localStorage.setItem(SESSION_KEY, JSON.stringify({ role, reporterId: activeReporterId }));
   }, [activeReporterId]);
 
   const setActiveReporterId = useCallback((id: string) => {
     setActiveReporterIdState(id);
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ role: 'reporter', reporterId: id }));
+    if (!backendEnabled) localStorage.setItem(SESSION_KEY, JSON.stringify({ role: 'reporter', reporterId: id }));
     setActiveRoleState('reporter');
   }, []);
 
@@ -228,99 +293,109 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const saveReport = useCallback((input: ArticleInput, reporterId: string, submit: boolean, articleId?: string) => {
     const timestamp = now();
     const id = articleId || uid('article');
-    setState((current) => {
-      const reporter = current.reporters.find((item) => item.id === reporterId);
-      const existing = current.articles.find((item) => item.id === id);
-      const uniqueSlug = existing?.slug || `${slugify(input.title)}-${id.slice(-6)}`;
-      const article: Article = {
-        id,
-        slug: uniqueSlug,
-        title: input.title,
-        summary: input.summary,
-        body: input.body,
-        category: input.category,
-        bureauId: input.bureauId,
-        reporterId,
-        reporterName: reporter?.name ?? 'Wartawan',
-        heroImage: input.heroImage || '/images/ruang-komuniti.jpg',
-        imageCredit: input.imageCredit || 'Kredit gambar belum ditetapkan',
-        additionalImages: existing?.additionalImages ?? [],
-        coverageDate: input.coverageDate,
-        createdAt: existing?.createdAt ?? timestamp,
-        updatedAt: timestamp,
-        status: submit ? 'pending_review' : 'draft',
-        sources: input.sources,
-        editorPick: existing?.editorPick ?? false,
-        lead: existing?.lead ?? false,
-        specialReport: existing?.specialReport ?? false,
-        photoStory: existing?.photoStory ?? false,
-        sponsored: existing?.sponsored ?? false,
-        videoUrl: input.videoUrl,
-        quote: existing?.quote,
-        assignmentId: input.assignmentId || existing?.assignmentId,
-        scheduledAt: existing?.scheduledAt,
-        publishedAt: existing?.publishedAt,
-        correctionNote: existing?.correctionNote,
-        correctedAt: existing?.correctedAt,
-        reviewNote: submit ? undefined : existing?.reviewNote,
-        demo: false,
-      };
-      const review: EditorialReview | null = submit ? { id: uid('review'), articleId: id, editorName: reporter?.name ?? 'Wartawan', action: 'submitted', note: existing?.status === 'revision' ? 'Pembetulan dihantar semula kepada editor.' : 'Laporan dihantar untuk semakan editor.', createdAt: timestamp } : null;
-      return {
-        ...current,
-        articles: existing ? current.articles.map((item) => item.id === id ? article : item) : [article, ...current.articles],
-        reviews: review ? [review, ...current.reviews] : current.reviews,
-        assignments: input.assignmentId ? current.assignments.map((assignment) => assignment.id === input.assignmentId ? { ...assignment, status: submit ? 'pending_review' : 'in_coverage', articleId: id, updatedAt: timestamp } : assignment) : current.assignments,
-      };
-    });
+    const reporter = state.reporters.find((item) => item.id === reporterId);
+    const existing = state.articles.find((item) => item.id === id);
+    const uniqueSlug = existing?.slug || `${slugify(input.title)}-${id.slice(-6)}`;
+    const article: Article = {
+      id, slug: uniqueSlug, title: input.title, summary: input.summary, body: input.body,
+      category: input.category, bureauId: input.bureauId,
+      reporterId: backendEnabled ? 'chief-editor' : reporterId,
+      reporterName: backendEnabled ? 'Ketua Editor' : reporter?.name ?? 'Wartawan',
+      heroImage: input.heroImage || '/images/ruang-komuniti.jpg',
+      imageCredit: input.imageCredit || 'Kredit gambar belum ditetapkan',
+      additionalImages: existing?.additionalImages ?? [], coverageDate: input.coverageDate,
+      createdAt: existing?.createdAt ?? timestamp, updatedAt: timestamp,
+      status: submit ? 'pending_review' : 'draft', sources: input.sources,
+      editorPick: existing?.editorPick ?? false, lead: existing?.lead ?? false,
+      specialReport: existing?.specialReport ?? false, photoStory: existing?.photoStory ?? false,
+      sponsored: existing?.sponsored ?? false, videoUrl: input.videoUrl, quote: existing?.quote,
+      assignmentId: input.assignmentId || existing?.assignmentId, scheduledAt: existing?.scheduledAt,
+      publishedAt: existing?.publishedAt, correctionNote: existing?.correctionNote,
+      correctedAt: existing?.correctedAt, reviewNote: submit ? undefined : existing?.reviewNote, demo: false,
+    };
+    const review: EditorialReview | null = submit ? {
+      id: uid('review'), articleId: id, editorName: backendEnabled ? 'Ketua Editor' : reporter?.name ?? 'Wartawan',
+      action: 'submitted', note: existing?.status === 'revision' ? 'Pembetulan dihantar semula kepada editor.' : 'Laporan dihantar untuk semakan editor.', createdAt: timestamp,
+    } : null;
+    if (review) void persistEditorialChange(article, review, setStorageError);
+    else void persistArticle(article, setStorageError);
+    setState((current) => ({
+      ...current,
+      articles: existing ? current.articles.map((item) => item.id === id ? article : item) : [article, ...current.articles],
+      reviews: review ? [review, ...current.reviews] : current.reviews,
+      assignments: input.assignmentId ? current.assignments.map((assignment) => assignment.id === input.assignmentId ? { ...assignment, status: submit ? 'pending_review' : 'in_coverage', articleId: id, updatedAt: timestamp } : assignment) : current.assignments,
+    }));
     return id;
-  }, []);
+  }, [state]);
 
   const updateArticle = useCallback((id: string, patch: Partial<Article>, note = 'Kandungan dikemas kini oleh editor.') => {
     const timestamp = now();
+    const changed = state.articles.find((article) => article.id === id);
+    const updated = changed ? { ...changed, ...patch, id: changed.id, updatedAt: timestamp } : undefined;
+    const review: EditorialReview | undefined = changed ? {
+      id: uid('review'), articleId: id, editorName: backendEnabled ? 'Ketua Editor' : state.settings.editorName,
+      action: patch.correctionNote ? 'corrected' : 'edited', note, createdAt: timestamp,
+    } : undefined;
+    if (updated && review) void persistEditorialChange(updated, review, setStorageError);
     setState((current) => ({
       ...current,
       articles: current.articles.map((article) => article.id === id ? { ...article, ...patch, id: article.id, updatedAt: timestamp } : article),
-      reviews: [{ id: uid('review'), articleId: id, editorName: current.settings.editorName, action: patch.correctionNote ? 'corrected' : 'edited', note, createdAt: timestamp }, ...current.reviews],
+      reviews: review ? [review, ...current.reviews] : current.reviews,
     }));
-  }, []);
+  }, [state]);
 
   const reviewArticle: NewsroomContextValue['reviewArticle'] = useCallback((id, action, note) => {
     const timestamp = now();
+    const changed = state.articles.find((article) => article.id === id);
+    const updated = changed ? { ...changed, status: action === 'approved' ? 'approved' as const : 'revision' as const, reviewNote: note, updatedAt: timestamp } : undefined;
+    const review: EditorialReview | undefined = changed ? {
+      id: uid('review'), articleId: id, editorName: backendEnabled ? 'Ketua Editor' : state.settings.editorName,
+      action, note: note || (action === 'approved' ? 'Diluluskan editor.' : 'Pembetulan diperlukan.'), createdAt: timestamp,
+    } : undefined;
+    if (updated && review) void persistEditorialChange(updated, review, setStorageError);
     setState((current) => ({
       ...current,
       articles: current.articles.map((article) => article.id === id ? { ...article, status: action === 'approved' ? 'approved' : 'revision', reviewNote: note, updatedAt: timestamp } : article),
       assignments: current.assignments.map((assignment) => assignment.articleId === id ? { ...assignment, status: action === 'approved' ? 'approved' : 'revision', updatedAt: timestamp } : assignment),
-      reviews: [{ id: uid('review'), articleId: id, editorName: current.settings.editorName, action, note: note || (action === 'approved' ? 'Diluluskan editor.' : 'Pembetulan diperlukan.'), createdAt: timestamp }, ...current.reviews],
+      reviews: review ? [review, ...current.reviews] : current.reviews,
     }));
-  }, []);
+  }, [state]);
 
   const publishArticle: NewsroomContextValue['publishArticle'] = useCallback((id, action, options) => {
     const timestamp = now();
-    setState((current) => {
-      const status: ArticleStatus = action === 'now' ? 'published' : action === 'schedule' ? 'scheduled' : action === 'draft' ? 'draft' : action === 'archive' ? 'archived' : 'retracted';
-      const reviewAction: EditorialReview['action'] = action === 'now' ? 'published' : action === 'schedule' ? 'scheduled' : action === 'draft' ? 'edited' : action === 'archive' ? 'archived' : 'retracted';
-      const note = options?.reason || (action === 'now' ? 'Diterbitkan oleh editor.' : action === 'schedule' ? `Dijadualkan pada ${options?.date}.` : action === 'draft' ? 'Disimpan semula sebagai draf.' : 'Status penerbitan dikemas kini.');
-      return {
-        ...current,
-        articles: current.articles.map((article) => {
-          if (article.id !== id) return article;
-          const clearingLead = action === 'archive' || action === 'retract' || action === 'draft';
-          return { ...article, status, publishedAt: action === 'now' ? timestamp : article.publishedAt, scheduledAt: action === 'schedule' ? options?.date : article.scheduledAt, lead: clearingLead ? false : article.lead, editorPick: clearingLead ? false : article.editorPick, reviewNote: options?.reason ?? article.reviewNote, updatedAt: timestamp };
-        }),
-        assignments: current.assignments.map((assignment) => assignment.articleId === id && action === 'now' ? { ...assignment, status: 'completed', updatedAt: timestamp } : assignment),
-        reviews: [{ id: uid('review'), articleId: id, editorName: current.settings.editorName, action: reviewAction, note, createdAt: timestamp }, ...current.reviews],
-      };
-    });
-  }, []);
+    const status: ArticleStatus = action === 'now' ? 'published' : action === 'schedule' ? 'scheduled' : action === 'draft' ? 'draft' : action === 'archive' ? 'archived' : 'retracted';
+    const reviewAction: EditorialReview['action'] = action === 'now' ? 'published' : action === 'schedule' ? 'scheduled' : action === 'draft' ? 'edited' : action === 'archive' ? 'archived' : 'retracted';
+    const note = options?.reason || (action === 'now' ? 'Diterbitkan oleh editor.' : action === 'schedule' ? `Dijadualkan pada ${options?.date}.` : action === 'draft' ? 'Disimpan semula sebagai draf.' : 'Status penerbitan dikemas kini.');
+    const article = state.articles.find((item) => item.id === id);
+    const clearingLead = action === 'archive' || action === 'retract' || action === 'draft';
+    const updated = article ? { ...article, status, publishedAt: action === 'now' ? timestamp : article.publishedAt, scheduledAt: action === 'schedule' ? options?.date : article.scheduledAt, lead: clearingLead ? false : article.lead, editorPick: clearingLead ? false : article.editorPick, reviewNote: options?.reason ?? article.reviewNote, updatedAt: timestamp } : undefined;
+    const review: EditorialReview | undefined = article ? {
+      id: uid('review'), articleId: id, editorName: backendEnabled ? 'Ketua Editor' : state.settings.editorName,
+      action: reviewAction, note, createdAt: timestamp,
+    } : undefined;
+    if (updated && review) void persistEditorialChange(updated, review, setStorageError);
+    setState((current) => ({
+      ...current,
+      articles: current.articles.map((item) => item.id === id && updated ? updated : item),
+      assignments: current.assignments.map((assignment) => assignment.articleId === id && action === 'now' ? { ...assignment, status: 'completed', updatedAt: timestamp } : assignment),
+      reviews: review ? [review, ...current.reviews] : current.reviews,
+    }));
+  }, [state]);
 
   const addAnnouncement: NewsroomContextValue['addAnnouncement'] = useCallback((input) => {
     setState((current) => ({ ...current, announcements: [{ ...input, id: uid('announcement'), active: true, createdAt: now() }, ...current.announcements] }));
   }, []);
   const toggleAnnouncement = useCallback((id: string) => setState((current) => ({ ...current, announcements: current.announcements.map((item) => item.id === id ? { ...item, active: !item.active } : item) })), []);
   const deleteAnnouncement = useCallback((id: string) => setState((current) => ({ ...current, announcements: current.announcements.filter((item) => item.id !== id) })), []);
-  const addMedia: NewsroomContextValue['addMedia'] = useCallback((asset) => setState((current) => ({ ...current, media: [{ ...asset, id: uid('media'), createdAt: now(), localOnly: true }, ...current.media] })), []);
-  const deleteMedia = useCallback((id: string) => setState((current) => ({ ...current, media: current.media.filter((asset) => asset.id !== id) })), []);
+  const addMedia: NewsroomContextValue['addMedia'] = useCallback((asset) => {
+    const saved = { ...asset, id: uid('media'), createdAt: now(), localOnly: !backendEnabled };
+    setState((current) => ({ ...current, media: [saved, ...current.media] }));
+    if (backendEnabled) void fetch('/api/editorial/media', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(saved) }).then(async (response) => { if (!response.ok) { const result = await response.json(); throw new Error(result.error || 'Media gagal disimpan.'); } }).catch((error: unknown) => setStorageError(error instanceof Error ? error.message : 'Media gagal disimpan.'));
+  }, []);
+  const deleteMedia = useCallback((id: string) => {
+    setState((current) => ({ ...current, media: current.media.filter((asset) => asset.id !== id) }));
+    if (backendEnabled) void fetch('/api/editorial/media', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }).then((response) => { if (!response.ok) throw new Error('Media gagal dipadam di Supabase.'); }).catch((error: unknown) => setStorageError(error instanceof Error ? error.message : 'Media gagal dipadam.'));
+  }, []);
 
   const trackEvent: NewsroomContextValue['trackEvent'] = useCallback((event) => {
     try {
@@ -362,9 +437,10 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const verifyBureauInformation = useCallback((verified: boolean) => setState((current) => ({ ...current, bureaus: current.bureaus.map((bureau) => ({ ...bureau, verified })), settings: { ...current.settings, organizationVerified: verified } })), []);
   const deleteArticle: NewsroomContextValue['deleteArticle'] = useCallback((id) => {
     setState((current) => ({ ...current, articles: current.articles.filter((article) => article.id !== id) }));
+    if (backendEnabled) void fetch('/api/editorial/articles', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }).then((response) => { if (!response.ok) throw new Error('Pemadaman Supabase gagal.'); }).catch((error: unknown) => setStorageError(error instanceof Error ? error.message : 'Pemadaman gagal.'));
     setDeletedArticleIds((current) => {
       const next = current.includes(id) ? current : [...current, id];
-      try { localStorage.setItem('bbk-deleted-seed-ids', JSON.stringify(next)); } catch { /* storan tidak tersedia */ }
+      if (!backendEnabled) try { localStorage.setItem('bbk-deleted-seed-ids', JSON.stringify(next)); } catch { /* storan tidak tersedia */ }
       return next;
     });
   }, []);
