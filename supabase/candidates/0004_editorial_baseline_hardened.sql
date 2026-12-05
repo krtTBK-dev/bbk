@@ -1,9 +1,9 @@
--- REVIEW CANDIDATE ONLY. Not in supabase/migrations/ and NOT executed.
--- Fresh, minimal BBK editorial baseline for the currently empty public schema.
--- Apply only after separate approval, independent SQL/RLS review, and Auth
--- signup/redirect configuration. The official account may be created before or
--- after schema setup; grant its verified UUID only after the table exists.
--- Never combine this with the legacy 0001/0002 candidate chain.
+-- REVIEW CANDIDATE ONLY. Keep outside supabase/migrations/ until release approval.
+-- Fresh baseline for the currently empty BBK public schema; never combine with
+-- the incompatible legacy 0001/0002 chain. Not executed on production.
+-- Requires a reviewed staging run as postgres, signup disabled, and Auth URLs
+-- configured before any account activation. Grant a role only after verifying
+-- the one confirmed official account through a trusted operator process.
 
 BEGIN;
 
@@ -46,8 +46,11 @@ CREATE TABLE public.editorial_media (
 CREATE TABLE public.editorial_reviews (
   id text PRIMARY KEY,
   article_id text NOT NULL REFERENCES public.editorial_articles(id) ON DELETE RESTRICT,
+  editor_user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
   payload jsonb NOT NULL CHECK (pg_catalog.jsonb_typeof(payload) = 'object'),
-  created_at timestamptz NOT NULL DEFAULT pg_catalog.now()
+  created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
+  CONSTRAINT editorial_reviews_payload_identity
+    CHECK (payload->>'id' = id AND payload->>'articleId' = article_id)
 );
 CREATE INDEX editorial_reviews_article_idx
   ON public.editorial_reviews (article_id, created_at DESC);
@@ -57,8 +60,8 @@ ALTER TABLE public.editorial_articles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_media ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_reviews ENABLE ROW LEVEL SECURITY;
 
--- The live project's observed default ACLs are broader than desired for new
--- public objects. Revoke explicitly on every created object before granting.
+-- The live project's observed default ACLs grant API roles broad rights on
+-- postgres-created objects. Revoke on every object before applying least grants.
 REVOKE ALL PRIVILEGES ON TABLE
   public.editorial_roles, public.editorial_articles,
   public.editorial_media, public.editorial_reviews
@@ -79,36 +82,145 @@ AS $function$
          AND r.role = 'chief_editor'
      );
 $function$;
+ALTER FUNCTION public.is_bbk_chief_editor() OWNER TO postgres;
 REVOKE ALL PRIVILEGES ON FUNCTION public.is_bbk_chief_editor()
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.is_bbk_chief_editor() TO authenticated;
 
+-- Atomic article + audit write. SECURITY DEFINER is intentionally necessary:
+-- authenticated has no direct article/review INSERT or UPDATE grant. This
+-- function independently checks verified JWT email + role, validates both
+-- payloads, uses fully-qualified relations and a fixed search_path. Any error
+-- (including a failed review INSERT) aborts this whole PostgreSQL statement.
+CREATE FUNCTION public.save_editorial_change(p_article jsonb, p_review jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_now timestamptz := pg_catalog.now();
+  v_id text;
+  v_slug text;
+  v_status text;
+  v_published_at timestamptz;
+  v_created_at timestamptz;
+  v_review_id text;
+  v_review_action text;
+  v_review_note text;
+  v_review_payload jsonb;
+  v_saved_payload jsonb;
+BEGIN
+  IF NOT public.is_bbk_chief_editor() THEN
+    RAISE EXCEPTION 'Ketua Editor diperlukan' USING ERRCODE = '42501';
+  END IF;
+  IF pg_catalog.jsonb_typeof(p_article) IS DISTINCT FROM 'object'
+     OR pg_catalog.jsonb_typeof(p_review) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'Artikel dan semakan mesti objek JSON' USING ERRCODE = '22023';
+  END IF;
+
+  v_id := NULLIF(pg_catalog.btrim(p_article->>'id'), '');
+  v_slug := NULLIF(pg_catalog.btrim(p_article->>'slug'), '');
+  v_status := p_article->>'status';
+  IF v_id IS NULL OR v_slug IS NULL OR NULLIF(pg_catalog.btrim(p_article->>'title'), '') IS NULL
+     OR p_article->>'id' IS DISTINCT FROM v_id
+     OR p_article->>'slug' IS DISTINCT FROM v_slug THEN
+    RAISE EXCEPTION 'Identiti artikel tidak sah' USING ERRCODE = '22023';
+  END IF;
+  IF v_status NOT IN (
+    'draft','in_coverage','submitted','pending_review','revision','approved',
+    'scheduled','published','archived','retracted'
+  ) THEN
+    RAISE EXCEPTION 'Status artikel tidak sah' USING ERRCODE = '22023';
+  END IF;
+  IF p_review->>'articleId' IS DISTINCT FROM v_id
+     OR NULLIF(pg_catalog.btrim(p_review->>'id'), '') IS NULL THEN
+    RAISE EXCEPTION 'Semakan tidak sepadan dengan artikel' USING ERRCODE = '22023';
+  END IF;
+  v_review_action := p_review->>'action';
+  v_review_note := NULLIF(pg_catalog.btrim(p_review->>'note'), '');
+  IF v_review_action NOT IN (
+    'submitted','edited','revision_requested','approved','rejected',
+    'published','scheduled','archived','retracted','corrected'
+  ) OR v_review_note IS NULL THEN
+    RAISE EXCEPTION 'Tindakan atau nota semakan tidak sah' USING ERRCODE = '22023';
+  END IF;
+
+  v_published_at := NULLIF(p_article->>'publishedAt', '')::timestamptz;
+  IF v_status = 'published' THEN
+    v_published_at := COALESCE(v_published_at, v_now);
+  END IF;
+  v_created_at := COALESCE(NULLIF(p_article->>'createdAt', '')::timestamptz, v_now);
+  v_saved_payload := p_article || pg_catalog.jsonb_build_object(
+    'id', v_id,
+    'slug', v_slug,
+    'status', v_status,
+    'updatedAt', v_now,
+    'publishedAt', v_published_at
+  );
+  v_review_payload := pg_catalog.jsonb_build_object(
+    'id', p_review->>'id',
+    'articleId', v_id,
+    'editorName', 'Ketua Editor',
+    'action', v_review_action,
+    'note', v_review_note,
+    'createdAt', v_now
+  );
+
+  INSERT INTO public.editorial_articles
+    (id, slug, status, published_at, payload, deleted_at, created_at, updated_at)
+  VALUES
+    (v_id, v_slug, v_status, v_published_at, v_saved_payload, NULL, v_created_at, v_now)
+  ON CONFLICT (id) DO UPDATE SET
+    slug = EXCLUDED.slug,
+    status = EXCLUDED.status,
+    published_at = EXCLUDED.published_at,
+    payload = EXCLUDED.payload,
+    deleted_at = NULL,
+    updated_at = EXCLUDED.updated_at
+  WHERE public.editorial_articles.deleted_at IS NULL
+  RETURNING payload INTO v_saved_payload;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Artikel diarkibkan tidak boleh dibuka semula melalui simpanan biasa' USING ERRCODE = '55000';
+  END IF;
+
+  INSERT INTO public.editorial_reviews (id, article_id, editor_user_id, payload, created_at)
+  VALUES (p_review->>'id', v_id, auth.uid(), v_review_payload, v_now);
+
+  RETURN v_saved_payload;
+END;
+$function$;
+ALTER FUNCTION public.save_editorial_change(jsonb, jsonb) OWNER TO postgres;
+REVOKE ALL PRIVILEGES ON FUNCTION public.save_editorial_change(jsonb, jsonb)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.save_editorial_change(jsonb, jsonb) TO authenticated;
+
 GRANT SELECT ON public.editorial_roles TO authenticated;
-GRANT SELECT, INSERT, UPDATE ON public.editorial_articles TO authenticated;
+GRANT SELECT ON public.editorial_articles TO authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.editorial_media TO authenticated;
-GRANT SELECT, INSERT ON public.editorial_reviews TO authenticated;
+GRANT SELECT ON public.editorial_reviews TO authenticated;
 
 CREATE POLICY editorial_roles_self_read
   ON public.editorial_roles FOR SELECT TO authenticated
   USING (user_id = (SELECT auth.uid()) AND public.is_bbk_chief_editor());
-CREATE POLICY editorial_articles_chief_editor
-  ON public.editorial_articles FOR ALL TO authenticated
-  USING (public.is_bbk_chief_editor())
-  WITH CHECK (public.is_bbk_chief_editor());
+CREATE POLICY editorial_articles_chief_editor_read
+  ON public.editorial_articles FOR SELECT TO authenticated
+  USING (public.is_bbk_chief_editor());
 CREATE POLICY editorial_media_chief_editor
   ON public.editorial_media FOR ALL TO authenticated
   USING (public.is_bbk_chief_editor())
-  WITH CHECK (public.is_bbk_chief_editor());
-CREATE POLICY editorial_reviews_chief_editor_insert
-  ON public.editorial_reviews FOR INSERT TO authenticated
   WITH CHECK (public.is_bbk_chief_editor());
 CREATE POLICY editorial_reviews_chief_editor_read
   ON public.editorial_reviews FOR SELECT TO authenticated
   USING (public.is_bbk_chief_editor());
 
--- Public projection uses an allow-list. New/unknown fields in the editorial
--- JSON payload are not exposed by default. In particular, there is no demo
--- flag, assignment/reporter UUID, review note, editor flag, or soft-delete data.
+-- Explicit public projection. Internal interview/source notes (`sources`),
+-- raw source-image URL (`imageSourceUrl`), reporter/assignment data and editor
+-- workflow fields are never public. `recordMeta` is recursively allow-listed:
+-- only jenis/tarikh/masa/tempat/penganjur may be exposed. The public article
+-- attribution is the separately reviewed `publicSources` field.
 CREATE VIEW public.public_editorial_articles
   WITH (security_barrier = true)
 AS
@@ -118,13 +230,30 @@ SELECT a.id, a.slug, a.published_at,
          FROM pg_catalog.jsonb_each(a.payload) AS kv(key, value)
          WHERE kv.key = ANY (ARRAY[
            'title','summary','body','category','bureauId','reporterName',
-           'heroImage','imageCredit','imageSourceUrl','additionalImages',
-           'coverageDate','createdAt','updatedAt','sources','correctionNote',
-           'correctedAt','editorPick','lead','specialReport','photoStory',
-           'sponsored','videoUrl','quote','recordDate','recordKind',
-           'recordMeta','imageCaptions'
+           'heroImage','imageCredit','additionalImages','coverageDate',
+           'createdAt','updatedAt','publicSources','correctionNote','correctedAt',
+           'editorPick','lead','specialReport','photoStory','sponsored',
+           'videoUrl','quote','recordDate','recordKind','imageCaptions'
          ])
        ), '{}'::jsonb)
+       || CASE
+         WHEN pg_catalog.jsonb_typeof(a.payload->'recordMeta') = 'object' THEN
+           CASE
+             WHEN pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+               'jenis', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,jenis}') = 'string' THEN a.payload #> '{recordMeta,jenis}' END,
+               'tarikh', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,tarikh}') = 'string' THEN a.payload #> '{recordMeta,tarikh}' END,
+               'masa', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,masa}') = 'string' THEN a.payload #> '{recordMeta,masa}' END,
+               'tempat', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,tempat}') = 'string' THEN a.payload #> '{recordMeta,tempat}' END,
+               'penganjur', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,penganjur}') = 'string' THEN a.payload #> '{recordMeta,penganjur}' END
+             )) <> '{}'::jsonb THEN pg_catalog.jsonb_build_object('recordMeta', pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+               'jenis', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,jenis}') = 'string' THEN a.payload #> '{recordMeta,jenis}' END,
+               'tarikh', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,tarikh}') = 'string' THEN a.payload #> '{recordMeta,tarikh}' END,
+               'masa', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,masa}') = 'string' THEN a.payload #> '{recordMeta,masa}' END,
+               'tempat', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,tempat}') = 'string' THEN a.payload #> '{recordMeta,tempat}' END,
+               'penganjur', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{recordMeta,penganjur}') = 'string' THEN a.payload #> '{recordMeta,penganjur}' END
+             ))) ELSE '{}'::jsonb END
+         ELSE '{}'::jsonb
+       END
        || pg_catalog.jsonb_build_object(
          'id', a.id, 'slug', a.slug, 'status', a.status,
          'publishedAt', a.published_at
@@ -138,16 +267,5 @@ ALTER VIEW public.public_editorial_articles OWNER TO postgres;
 REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_articles
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
-
--- No RPC/bootstrap routine and no public account creation. After Auth has been
--- configured with signup disabled, create/confirm the one official user,
--- independently verify its UUID and email, then grant the role using the
--- trusted Supabase SQL console. The unique index allows only one chief editor.
--- Example (operator must verify the one row before running):
--- INSERT INTO public.editorial_roles (user_id, role)
--- SELECT id, 'chief_editor'
--- FROM auth.users
--- WHERE lower(email) = 'krtbukitkepayang@gmail.com'
---   AND email_confirmed_at IS NOT NULL;
 
 COMMIT;

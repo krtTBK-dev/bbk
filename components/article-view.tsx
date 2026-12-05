@@ -98,7 +98,6 @@ export function ArticleView({ slug }: { slug: string }) {
                 {article.imageCaptions?.[0] && <><strong className="caption-source">Kapsyen asal dokumen:</strong> {article.imageCaptions[0]} </>}
                 {article.imageCredit}
               </span>
-              {article.imageSourceUrl && <a href={article.imageSourceUrl} target="_blank" rel="noreferrer" onClick={() => trackEvent({ type: 'outbound_click', articleId: article.id, platform: 'image_source' })}>Sumber imej</a>}
             </figcaption>
           </figure>
         </div>
@@ -115,14 +114,9 @@ export function ArticleView({ slug }: { slug: string }) {
                   {article.recordMeta.masa && <div><dt>Masa</dt><dd>{article.recordMeta.masa}</dd></div>}
                   {article.recordMeta.tempat && <div><dt>Tempat</dt><dd>{article.recordMeta.tempat}</dd></div>}
                   {article.recordMeta.penganjur && <div><dt>Penganjur</dt><dd>{article.recordMeta.penganjur}</dd></div>}
-                  {article.recordMeta.pengerusi && <div><dt>Pengerusi</dt><dd>{article.recordMeta.pengerusi}</dd></div>}
-                  {article.recordMeta.pencatat && <div><dt>Pencatat</dt><dd>{article.recordMeta.pencatat}</dd></div>}
-                  {article.recordMeta.hadir && <div><dt>Kehadiran</dt><dd>{article.recordMeta.hadir}</dd></div>}
-                  <div><dt>Dokumen</dt><dd>{article.recordMeta.dokumen}</dd></div>
                 </dl>
                 <p className="article-record-note">
-                  Artikel ini diolah daripada dokumen rasmi KRT Taman Bukit Kepayang dan dipaparkan mengikut tarikh kejadian sebenar.
-                  Ia <strong>bukan berita terkini</strong>. Nama, tarikh, jawatan dan angka dikekalkan seperti dalam dokumen asal.
+                  Butiran paparan dihadkan kepada maklumat yang diluluskan untuk umum. Nama individu, rekod kehadiran dan rujukan dokumen dalaman tidak didedahkan melalui medan ini.
                 </p>
               </div>
             )}
@@ -149,7 +143,7 @@ export function ArticleView({ slug }: { slug: string }) {
               </div>
             )}
             {article.videoUrl && <div className="article-video-link"><FileText size={19} /><div><strong>Media video laporan</strong><a href={article.videoUrl} target="_blank" rel="noreferrer" onClick={() => trackEvent({ type: 'outbound_click', articleId: article.id, platform: 'video' })}>Buka pautan video <ArrowRight size={14} /></a></div></div>}
-            <div className="article-sources"><ShieldCheck size={20} /><div><h3>Sumber & semakan</h3><p>{article.sources}</p><small>Maklumat sumber dipaparkan mengikut kebenaran dan pertimbangan privasi editor.</small></div></div>
+            {article.publicSources && <div className="article-sources"><ShieldCheck size={20} /><div><h3>Rujukan</h3><p>{article.publicSources}</p></div></div>}
             {article.correctionNote && <div className="correction-note" id="pembetulan"><h3>Catatan pembetulan</h3><p>{article.correctionNote}</p><span>{formatDate(article.correctedAt, true)}</span></div>}
             <div className="article-end-mark"><span>BBK</span></div>
             <ShareButtons article={article} />

@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+
+const migrationPath = new URL('../supabase/candidates/0004_editorial_baseline_hardened.sql', import.meta.url);
+const migration = await readFile(migrationPath, 'utf8');
+const rollback = await readFile(new URL('../supabase/candidates/0004_rollback_empty_baseline.sql', import.meta.url), 'utf8');
+const db = new PGlite();
+const officialId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const strangerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const officialClaims = { sub: officialId, email: 'krtbukitkepayang@gmail.com', role: 'authenticated' };
+const wrongEmailClaims = { sub: officialId, email: 'someone-else@example.test', role: 'authenticated' };
+const strangerClaims = { sub: strangerId, email: 'someone-else@example.test', role: 'authenticated' };
+
+async function asRole(role, claims, fn) {
+  await db.exec(`SET ROLE ${role}`);
+  if (claims) {
+    const json = JSON.stringify(claims).replaceAll("'", "''");
+    const sub = claims.sub.replaceAll("'", "''");
+    await db.exec(`SELECT pg_catalog.set_config('request.jwt.claims', '${json}', false); SELECT pg_catalog.set_config('request.jwt.claim.sub', '${sub}', false);`);
+  }
+  try { return await fn(); }
+  finally {
+    await db.exec('RESET ROLE; RESET request.jwt.claims; RESET request.jwt.claim.sub;');
+  }
+}
+
+function article({ id, slug, status = 'draft', extra = {} }) {
+  return {
+    id, slug, title: `Title ${id}`, summary: 'Public summary', body: 'Public body', category: 'berita-komuniti',
+    reporterId: 'private-reporter-id', reporterName: 'Reporter BBK', heroImage: '/public.jpg', imageCredit: 'Kredit rasmi',
+    imageSourceUrl: 'https://private.example.test/original', additionalImages: [], coverageDate: '2026-12-01',
+    createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z', status,
+    sources: 'PRIVATE SOURCE: confidential interview notes', publicSources: 'Dokumen awam KRT',
+    editorFlags: ['INTERNAL FLAG'], assignmentId: 'private-assignment', reviewNote: 'PRIVATE REVIEW NOTE',
+    recordDate: '2026-11-30', recordKind: 'aktiviti',
+    recordMeta: { jenis: 'Aktiviti', tarikh: '2026-11-30', masa: '10:00', tempat: 'Dewan komuniti', penganjur: 'KRT', pengerusi: 'PRIVATE CHAIR', pencatat: 'PRIVATE CLERK', hadir: 'PRIVATE ATTENDEES', dokumen: '/private/minutes.pdf', extraInternal: 'PRIVATE' },
+    ...extra,
+  };
+}
+
+function review(id, articleId, action = 'edited') {
+  return { id, articleId, editorName: 'Untrusted client-supplied name', action, note: 'Audit note', createdAt: '2000-01-01T00:00:00Z' };
+}
+
+async function rpcSave(articlePayload, reviewPayload) {
+  return db.query('SELECT public.save_editorial_change($1::jsonb, $2::jsonb) AS article', [articlePayload, reviewPayload]);
+}
+
+try {
+  // Minimal Supabase-compatible auth surface; the test database is an isolated
+  // PGlite WASM PostgreSQL instance and has no production network connection.
+  await db.exec(`
+    CREATE ROLE anon NOLOGIN;
+    CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    CREATE SCHEMA auth;
+    CREATE TABLE auth.users (id uuid PRIMARY KEY, email text NOT NULL, email_confirmed_at timestamptz);
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+      SELECT NULLIF(pg_catalog.current_setting('request.jwt.claim.sub', true), '')::uuid
+    $$;
+    CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
+      SELECT COALESCE(NULLIF(pg_catalog.current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb)
+    $$;
+    GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
+    GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
+    GRANT EXECUTE ON FUNCTION auth.jwt() TO anon, authenticated, service_role;
+    INSERT INTO auth.users (id,email,email_confirmed_at) VALUES
+      ('${officialId}','krtbukitkepayang@gmail.com',pg_catalog.now()),
+      ('${strangerId}','someone-else@example.test',pg_catalog.now());
+  `);
+  await db.exec(migration);
+  await db.exec(`INSERT INTO public.editorial_roles(user_id,role) VALUES ('${officialId}','chief_editor')`);
+
+  // Function ownership, fixed search path, and execute ACLs.
+  const functionSecurity = await db.query(`
+    SELECT p.proowner::regrole::text AS owner, p.prosecdef AS security_definer,
+           p.proconfig AS config,
+           pg_catalog.has_function_privilege('anon','public.save_editorial_change(jsonb,jsonb)','EXECUTE') AS anon_exec,
+           pg_catalog.has_function_privilege('authenticated','public.save_editorial_change(jsonb,jsonb)','EXECUTE') AS auth_exec,
+           pg_catalog.has_function_privilege('service_role','public.save_editorial_change(jsonb,jsonb)','EXECUTE') AS service_exec,
+           pg_catalog.has_function_privilege('anon','public.is_bbk_chief_editor()','EXECUTE') AS anon_helper_exec
+    FROM pg_catalog.pg_proc p
+    WHERE p.oid='public.save_editorial_change(jsonb,jsonb)'::regprocedure
+  `);
+  assert.equal(functionSecurity.rows[0].owner, 'postgres');
+  assert.equal(functionSecurity.rows[0].security_definer, true);
+  assert.deepEqual(functionSecurity.rows[0].config, ['search_path=pg_catalog']);
+  assert.equal(functionSecurity.rows[0].anon_exec, false);
+  assert.equal(functionSecurity.rows[0].auth_exec, true);
+  assert.equal(functionSecurity.rows[0].service_exec, false);
+  assert.equal(functionSecurity.rows[0].anon_helper_exec, false);
+
+  // Table ACL/RLS matrix: anon sees only the public view; authenticated is
+  // default-deny until the exact email AND role both match.
+  const acl = await db.query(`
+    SELECT pg_catalog.has_table_privilege('anon','public.editorial_articles','SELECT') AS anon_article_select,
+           pg_catalog.has_table_privilege('authenticated','public.editorial_articles','SELECT') AS auth_article_select,
+           pg_catalog.has_table_privilege('authenticated','public.editorial_articles','INSERT') AS auth_article_insert,
+           pg_catalog.has_table_privilege('authenticated','public.editorial_articles','UPDATE') AS auth_article_update,
+           pg_catalog.has_table_privilege('authenticated','public.editorial_reviews','INSERT') AS auth_review_insert,
+           pg_catalog.has_table_privilege('anon','public.public_editorial_articles','SELECT') AS anon_view_select
+  `);
+  assert.deepEqual(acl.rows[0], {
+    anon_article_select: false, auth_article_select: true, auth_article_insert: false,
+    auth_article_update: false, auth_review_insert: false, anon_view_select: true,
+  });
+  assert.equal((await db.query("SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.editorial_articles'::regclass")).rows[0].relrowsecurity, true);
+  assert.equal((await db.query("SELECT relowner::regrole::text AS owner FROM pg_catalog.pg_class WHERE oid='public.public_editorial_articles'::regclass")).rows[0].owner, 'postgres');
+
+  await asRole('anon', null, async () => {
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.public_editorial_articles')).rows[0].n, 0);
+    await assert.rejects(db.query('SELECT * FROM public.editorial_articles'), /permission denied/);
+    await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /permission denied/);
+  });
+
+  await asRole('authenticated', strangerClaims, async () => {
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_roles')).rows[0].n, 0);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_articles')).rows[0].n, 0);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 0);
+    await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /Ketua Editor diperlukan/);
+  });
+
+  // Correct UUID but wrong signed email is still not a Chief Editor.
+  await asRole('authenticated', wrongEmailClaims, async () => {
+    assert.equal((await db.query('SELECT public.is_bbk_chief_editor() AS allowed')).rows[0].allowed, false);
+    await assert.rejects(db.query("SELECT public.save_editorial_change('{}'::jsonb,'{}'::jsonb)"), /Ketua Editor diperlukan/);
+  });
+
+  const first = article({ id: 'article-atomic-1', slug: 'atomic-1' });
+  const firstReview = review('review-atomic-1', first.id);
+  await asRole('authenticated', officialClaims, async () => {
+    assert.equal((await db.query('SELECT public.is_bbk_chief_editor() AS allowed')).rows[0].allowed, true);
+    const saved = await rpcSave(first, firstReview);
+    assert.equal(saved.rows[0].article.title, first.title);
+    assert.equal(saved.rows[0].article.updatedAt, saved.rows[0].article.updatedAt);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_articles')).rows[0].n, 1);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 1);
+    assert.equal((await db.query('SELECT payload->>\'editorName\' AS name FROM public.editorial_reviews')).rows[0].name, 'Ketua Editor');
+
+    // Direct article mutation and standalone review insertion are denied even
+    // to the Chief Editor; edits must use the single-transaction function.
+    await assert.rejects(db.query("UPDATE public.editorial_articles SET status='archived' WHERE id='article-atomic-1'"), /permission denied/);
+    await assert.rejects(db.query(`INSERT INTO public.editorial_reviews(id,article_id,editor_user_id,payload) VALUES ('direct','article-atomic-1','${officialId}','{}')`), /permission denied/);
+
+    // Deliberately duplicate the review primary key after the RPC has upserted
+    // the changed article. The entire function statement must roll back.
+    const changed = { ...first, title: 'SHOULD ROLL BACK' };
+    await assert.rejects(rpcSave(changed, firstReview), /duplicate key value/);
+    const afterFailure = await db.query("SELECT payload->>'title' AS title FROM public.editorial_articles WHERE id='article-atomic-1'");
+    assert.equal(afterFailure.rows[0].title, first.title);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 1);
+
+    // A valid public publish record includes deliberately sensitive keys; the
+    // view must return only approved top-level and nested metadata fields.
+    const publicArticle = article({
+      id: 'article-public-1', slug: 'public-1', status: 'published',
+      extra: { publishedAt: new Date().toISOString(), title: 'Approved public title' },
+    });
+    await rpcSave(publicArticle, review('review-public-1', publicArticle.id, 'published'));
+  });
+
+  // Another authenticated account attempts to edit an existing article it does not own.
+  await asRole('authenticated', strangerClaims, async () => {
+    const unauthorizedArticle = { ...first, title: 'UNAUTHORIZED CHANGE' };
+    await assert.rejects(rpcSave(unauthorizedArticle, review('review-stranger', first.id)), /Ketua Editor diperlukan/);
+  });
+  const unchanged = await db.query("SELECT payload->>'title' AS title FROM public.editorial_articles WHERE id='article-atomic-1'");
+  assert.equal(unchanged.rows[0].title, first.title);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_reviews WHERE id='review-stranger'")).rows[0].n, 0);
+
+  await asRole('anon', null, async () => {
+    const publicRow = await db.query("SELECT payload FROM public.public_editorial_articles WHERE slug='public-1'");
+    assert.equal(publicRow.rows.length, 1);
+    const p = publicRow.rows[0].payload;
+    for (const key of ['sources','imageSourceUrl','reporterId','assignmentId','editorFlags','reviewNote','scheduledAt']) assert.equal(Object.hasOwn(p, key), false, `private field leaked: ${key}`);
+    assert.equal(p.publicSources, 'Dokumen awam KRT');
+    assert.deepEqual(Object.keys(p.recordMeta).sort(), ['jenis','masa','penganjur','tarikh','tempat']);
+    for (const key of ['pengerusi','pencatat','hadir','dokumen','extraInternal']) assert.equal(Object.hasOwn(p.recordMeta, key), false, `private recordMeta leaked: ${key}`);
+    await assert.rejects(db.query("UPDATE public.editorial_articles SET payload='{}'::jsonb WHERE id='article-public-1'"), /permission denied/);
+  });
+
+  await asRole('authenticated', officialClaims, async () => {
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_articles')).rows[0].n, 2);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 2);
+  });
+
+  console.log('PASS: candidate migration applies in isolated PGlite PostgreSQL');
+  console.log('PASS: function owner/search_path/SECURITY DEFINER/EXECUTE ACL');
+  console.log('PASS: anon, authenticated-non-editor, email-mismatch, Chief Editor RLS/ACL');
+  console.log('PASS: direct table writes denied; other authenticated user cannot alter editor article');
+  console.log('PASS: article+review RPC is atomic on review failure');
+  console.log('PASS: public projection excludes internal fields and sanitizes recordMeta');
+
+  await assert.rejects(db.exec(rollback), /Editorial data exists; destructive rollback refused/);
+  await db.exec('ROLLBACK');
+  assert.notEqual((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NOT NULL AS present")).rows[0].present, false);
+  await db.exec('DELETE FROM public.editorial_reviews; DELETE FROM public.editorial_media; DELETE FROM public.editorial_articles;');
+  await db.exec(rollback);
+  assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NULL AS gone")).rows[0].gone, true);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM auth.users')).rows[0].n, 2);
+  console.log('PASS: rollback refuses when content exists; empty-baseline rollback retains Auth accounts');
+} finally {
+  await db.close();
+}

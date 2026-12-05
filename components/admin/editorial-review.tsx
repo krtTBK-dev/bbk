@@ -11,7 +11,7 @@ import type { AdminModule } from './admin-shell';
 
 function ReviewEditor({ article, onNavigate }: { article: Article; onNavigate: (module: AdminModule) => void }) {
   const { updateArticle, reviewArticle, reviews, settings, bureaus } = useNewsroom();
-  const [form, setForm] = useState({ title: article.title, summary: article.summary, body: article.body, category: article.category, heroImage: article.heroImage, imageCredit: article.imageCredit, sources: article.sources, additionalImages: article.additionalImages.join('\n'), lead: article.lead, editorPick: article.editorPick, specialReport: article.specialReport, photoStory: article.photoStory, sponsored: article.sponsored });
+  const [form, setForm] = useState({ title: article.title, summary: article.summary, body: article.body, category: article.category, heroImage: article.heroImage, imageCredit: article.imageCredit, sources: article.sources, publicSources: article.publicSources ?? '', additionalImages: article.additionalImages.join('\n'), lead: article.lead, editorPick: article.editorPick, specialReport: article.specialReport, photoStory: article.photoStory, sponsored: article.sponsored });
   const [note, setNote] = useState('');
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -40,7 +40,7 @@ function ReviewEditor({ article, onNavigate }: { article: Article; onNavigate: (
             <label>Tajuk utama<input value={form.title} onChange={(event) => update('title', event.target.value)} maxLength={180} /><small>{form.title.length}/180 aksara</small></label>
             <label>Subheadline / ringkasan<textarea rows={3} value={form.summary} onChange={(event) => update('summary', event.target.value)} maxLength={320} /></label>
             <label>Kandungan laporan<textarea className="review-body-input" rows={20} value={form.body} onChange={(event) => update('body', event.target.value)} /><small>{form.body.trim().split(/\s+/).length} patah perkataan</small></label>
-            <label>Sumber & maklumat temu bual<textarea rows={4} value={form.sources} onChange={(event) => update('sources', event.target.value)} /></label>
+            <label>Nota sumber dalaman / temu bual<textarea rows={4} value={form.sources} onChange={(event) => update('sources', event.target.value)} /><small>Nota dalaman. Tidak akan dipaparkan kepada pembaca.</small></label><label>Atribusi sumber awam<textarea rows={3} value={form.publicSources} onChange={(event) => update('publicSources', event.target.value)} placeholder="Masukkan rujukan yang telah diluluskan untuk paparan awam sahaja" /></label>
             <div className="review-decision-note"><MessageSquareWarning size={20} /><div><label>Nota semakan / arahan pembetulan<textarea rows={4} value={note} onChange={(event) => { setNote(event.target.value); setError(''); }} placeholder="Wajib untuk meminta pembetulan atau menolak laporan…" /></label><small>Nota ini dipaparkan kepada wartawan dan disimpan dalam sejarah.</small></div></div>
           </div>
           <aside className="review-settings-rail">

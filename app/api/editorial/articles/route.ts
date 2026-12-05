@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
-import type { Article } from '@/lib/types';
+import type { Article, EditorialReview } from '@/lib/types';
 
 const publicColumns = 'id,slug,published_at,payload';
 const editorColumns = 'id,slug,status,published_at,payload,deleted_at';
+const articleStatuses = ['draft','in_coverage','submitted','pending_review','revision','approved','scheduled','published','archived','retracted'];
+const reviewActions = ['submitted','edited','revision_requested','approved','rejected','published','scheduled','archived','retracted','corrected'];
 
 export async function GET() {
   try {
@@ -22,33 +24,35 @@ export async function GET() {
   }
 }
 
+/** Article and immutable review row are committed by one PostgreSQL RPC statement. */
 export async function PUT(request: Request) {
   const editor = await getVerifiedEditor();
   if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
-  let article: Article;
-  try { article = await request.json() as Article; } catch { return NextResponse.json({ error: 'JSON tidak sah.' }, { status: 400 }); }
-  if (!article || typeof article.id !== 'string' || !article.id || typeof article.title !== 'string' || !article.title.trim() || typeof article.slug !== 'string' || !article.slug.trim()) {
+
+  let input: { article: Article; review: EditorialReview };
+  try { input = await request.json() as typeof input; }
+  catch { return NextResponse.json({ error: 'JSON tidak sah.' }, { status: 400 }); }
+
+  const { article, review } = input ?? {};
+  if (!article || typeof article.id !== 'string' || !article.id.trim()
+      || typeof article.title !== 'string' || !article.title.trim()
+      || typeof article.slug !== 'string' || !article.slug.trim()) {
     return NextResponse.json({ error: 'ID, tajuk dan slug artikel diperlukan.' }, { status: 400 });
   }
-  if (JSON.stringify(article).length > 1_000_000) return NextResponse.json({ error: 'Artikel melebihi had saiz 1 MB.' }, { status: 413 });
-  const status = article.status;
-  if (!['draft','in_coverage','submitted','pending_review','revision','approved','scheduled','published','archived','retracted'].includes(status)) return NextResponse.json({ error: 'Status artikel tidak sah.' }, { status: 400 });
-  const publishedAt = status === 'published' ? (article.publishedAt || new Date().toISOString()) : article.publishedAt ?? null;
-  const saved = { ...article, publishedAt, updatedAt: new Date().toISOString() };
-  const { error } = await editor.supabase.from('editorial_articles').upsert({ id: saved.id, slug: saved.slug, status, published_at: publishedAt, payload: saved, deleted_at: null, updated_at: saved.updatedAt }, { onConflict: 'id' });
-  if (error) return NextResponse.json({ error: 'Artikel tidak dapat disimpan. Semak status, slug dan migration.' }, { status: 400 });
-  return NextResponse.json({ article: saved });
-}
+  if (!review || typeof review.id !== 'string' || !review.id.trim()
+      || review.articleId !== article.id || !reviewActions.includes(review.action)
+      || typeof review.note !== 'string' || !review.note.trim()) {
+    return NextResponse.json({ error: 'Semakan yang sah dan sepadan dengan artikel diperlukan.' }, { status: 400 });
+  }
+  if (!articleStatuses.includes(article.status)) return NextResponse.json({ error: 'Status artikel tidak sah.' }, { status: 400 });
+  if (JSON.stringify(input).length > 1_000_000) return NextResponse.json({ error: 'Artikel dan semakan melebihi had saiz 1 MB.' }, { status: 413 });
 
-export async function DELETE(request: Request) {
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
-  const { id } = await request.json().catch(() => ({ id: '' }));
-  if (typeof id !== 'string' || !id) return NextResponse.json({ error: 'ID artikel diperlukan.' }, { status: 400 });
-  const { data: existing, error: readError } = await editor.supabase.from('editorial_articles').select('id').eq('id', id).maybeSingle();
-  if (readError) return NextResponse.json({ error: 'Rekod artikel tidak dapat disahkan.' }, { status: 503 });
-  if (!existing) return NextResponse.json({ error: 'Artikel tidak ditemui.' }, { status: 404 });
-  const { error } = await editor.supabase.from('editorial_articles').update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', id);
-  if (error) return NextResponse.json({ error: 'Artikel tidak dapat diarkibkan.' }, { status: 400 });
-  return NextResponse.json({ ok: true });
+  const { data, error } = await editor.supabase.rpc('save_editorial_change', {
+    p_article: article,
+    p_review: review,
+  });
+  if (error || !data) {
+    return NextResponse.json({ error: 'Artikel dan sejarah semakan tidak disimpan. Tiada perubahan separa diterima.' }, { status: 400 });
+  }
+  return NextResponse.json({ article: data as Article }, { headers: { 'Cache-Control': 'no-store' } });
 }

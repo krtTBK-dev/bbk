@@ -7,33 +7,24 @@ import type { AnalyticsEvent, Announcement, Article, ArticleInput, ArticleStatus
 
 const backendEnabled = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 
-async function persistArticle(article: Article, setError: (message: string) => void): Promise<Article | null> {
+async function persistArticle(article: Article, review: EditorialReview, setError: (message: string) => void): Promise<Article | null> {
   if (!backendEnabled) { setError('Pangkalan data editorial belum dikonfigurasi. Perubahan tidak disimpan.'); return null; }
   try {
-    const response = await fetch('/api/editorial/articles', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(article) });
-    if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error || 'Backend menolak perubahan artikel.'); }
-    const result = await response.json();
+    const response = await fetch('/api/editorial/articles', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ article, review }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Perubahan artikel dan sejarah gagal disimpan.');
     return result.article as Article;
-  } catch (error) { setError(error instanceof Error ? error.message : 'Artikel tidak dapat disegerakkan ke Supabase.'); return null; }
+  } catch (error) {
+    setError(error instanceof Error ? error.message : 'Perubahan artikel gagal disimpan.');
+    return null;
+  }
 }
-
 
 type PublishAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract';
-
-async function persistReview(review: EditorialReview, setError: (message: string) => void): Promise<boolean> {
-  if (!backendEnabled) { setError('Pangkalan data editorial belum dikonfigurasi. Sejarah tidak disimpan.'); return false; }
-  try {
-    const response = await fetch('/api/editorial/reviews', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(review) });
-    if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error || 'Sejarah editorial gagal disimpan.'); }
-    return true;
-  } catch (error) { setError(error instanceof Error ? error.message : 'Sejarah editorial gagal disimpan.'); return false; }
-}
-
-async function persistEditorialChange(article: Article, review: EditorialReview, setError: (message: string) => void): Promise<boolean> {
-  const saved = await persistArticle(article, setError);
-  if (!saved) return false;
-  return persistReview(review, setError);
-}
 
 interface NewsroomContextValue extends NewsroomState {
   hydrated: boolean;
@@ -163,18 +154,20 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       publishedAt: existing?.publishedAt, correctionNote: existing?.correctionNote,
       correctedAt: existing?.correctedAt, reviewNote: submit ? undefined : existing?.reviewNote,
     };
-    const review: EditorialReview | null = submit ? {
+    const review: EditorialReview = {
       id: uid('review'), articleId: id, editorName: 'Ketua Editor',
-      action: 'submitted', note: existing?.status === 'revision' ? 'Pembetulan dihantar semula kepada editor.' : 'Laporan dihantar untuk semakan editor.', createdAt: timestamp,
-    } : null;
-    const persisted = review
-      ? await persistEditorialChange(article, review, setStorageError)
-      : Boolean(await persistArticle(article, setStorageError));
-    if (!persisted) return null;
+      action: submit ? 'submitted' : 'edited',
+      note: submit
+        ? (existing?.status === 'revision' ? 'Pembetulan dihantar semula kepada editor.' : 'Laporan dihantar untuk semakan editor.')
+        : (existing ? 'Draf dikemas kini.' : 'Draf baharu dicipta.'),
+      createdAt: timestamp,
+    };
+    const saved = await persistArticle(article, review, setStorageError);
+    if (!saved) return null;
     setState((current) => ({
       ...current,
-      articles: existing ? current.articles.map((item) => item.id === id ? article : item) : [article, ...current.articles],
-      reviews: review ? [review, ...current.reviews] : current.reviews,
+      articles: existing ? current.articles.map((item) => item.id === id ? saved : item) : [saved, ...current.articles],
+      reviews: [review, ...current.reviews],
       assignments: input.assignmentId ? current.assignments.map((assignment) => assignment.id === input.assignmentId ? { ...assignment, status: submit ? 'pending_review' : 'in_coverage', articleId: id, updatedAt: timestamp } : assignment) : current.assignments,
     }));
     setStorageError('');
@@ -190,8 +183,9 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       id: uid('review'), articleId: id, editorName: 'Ketua Editor',
       action: patch.correctionNote ? 'corrected' : 'edited', note, createdAt: timestamp,
     };
-    if (!await persistEditorialChange(updated, review, setStorageError)) return false;
-    setState((current) => ({ ...current, articles: current.articles.map((article) => article.id === id ? updated : article), reviews: [review, ...current.reviews] }));
+    const saved = await persistArticle(updated, review, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({ ...current, articles: current.articles.map((article) => article.id === id ? saved : article), reviews: [review, ...current.reviews] }));
     setStorageError('');
     return true;
   }, [state]);
@@ -205,10 +199,11 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       id: uid('review'), articleId: id, editorName: 'Ketua Editor', action,
       note: note || (action === 'approved' ? 'Diluluskan editor.' : 'Pembetulan diperlukan.'), createdAt: timestamp,
     };
-    if (!await persistEditorialChange(updated, review, setStorageError)) return false;
+    const saved = await persistArticle(updated, review, setStorageError);
+    if (!saved) return false;
     setState((current) => ({
       ...current,
-      articles: current.articles.map((article) => article.id === id ? updated : article),
+      articles: current.articles.map((article) => article.id === id ? saved : article),
       assignments: current.assignments.map((assignment) => assignment.articleId === id ? { ...assignment, status: action === 'approved' ? 'approved' : 'revision', updatedAt: timestamp } : assignment),
       reviews: [review, ...current.reviews],
     }));
@@ -226,10 +221,11 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     const clearingLead = action === 'archive' || action === 'retract' || action === 'draft';
     const updated: Article = { ...article, status, publishedAt: action === 'now' ? timestamp : article.publishedAt, scheduledAt: action === 'schedule' ? options?.date : article.scheduledAt, lead: clearingLead ? false : article.lead, editorPick: clearingLead ? false : article.editorPick, reviewNote: options?.reason ?? article.reviewNote, updatedAt: timestamp };
     const review: EditorialReview = { id: uid('review'), articleId: id, editorName: 'Ketua Editor', action: reviewAction, note, createdAt: timestamp };
-    if (!await persistEditorialChange(updated, review, setStorageError)) return false;
+    const saved = await persistArticle(updated, review, setStorageError);
+    if (!saved) return false;
     setState((current) => ({
       ...current,
-      articles: current.articles.map((item) => item.id === id ? updated : item),
+      articles: current.articles.map((item) => item.id === id ? saved : item),
       assignments: current.assignments.map((assignment) => assignment.articleId === id && action === 'now' ? { ...assignment, status: 'completed', updatedAt: timestamp } : assignment),
       reviews: [review, ...current.reviews],
     }));

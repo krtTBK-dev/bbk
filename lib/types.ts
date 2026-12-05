@@ -81,7 +81,10 @@ export interface Article {
   createdAt: string;
   updatedAt: string;
   status: ArticleStatus;
+  /** Nota sumber/temu bual dalaman; tidak disertakan dalam paparan awam. */
   sources: string;
+  /** Atribusi sumber yang telah disemak khusus untuk penerbitan awam. */
+  publicSources?: string;
   correctionNote?: string;
   correctedAt?: string;
   reviewNote?: string;
