@@ -1,7 +1,8 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { initialNewsroomState } from '@/lib/data';
+import { categories as defaultCategories, initialNewsroomState } from '@/lib/data';
+import { publicFallbackAnnouncements, publicFallbackArticles } from '@/lib/public-fallback';
 import { isPublicArticle, slugify, uid } from '@/lib/utils';
 import type { AnalyticsEvent, Announcement, Article, ArticleInput, ArticleStatus, Assignment, AssignmentStatus, EditorialReview, MediaAsset, NewsCategory, NewsroomMessage, NewsroomState, PublicationSettings, Reporter } from '@/lib/types';
 
@@ -71,7 +72,7 @@ async function deactivateCategoryRequest(id: string, setError: (message: string)
 type PublishAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract';
 
 export type BackendAvailability = 'disabled' | 'loading' | 'ready' | 'unavailable';
-export type PublicContentSource = 'none' | 'supabase';
+export type PublicContentSource = 'snapshot' | 'supabase';
 
 interface NewsroomContextValue extends NewsroomState {
   hydrated: boolean;
@@ -122,13 +123,19 @@ function now() {
 }
 
 export function NewsroomProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<NewsroomState>(() => backendEnabled
-    ? { ...initialNewsroomState, articles: [], categories: [], announcements: [], media: [], reviews: [] }
-    : initialNewsroomState);
+  // Keep the last checked-in public content visible on first render and when
+  // the editorial backend is unavailable or has no published rows. Supabase
+  // replaces this snapshot only when it returns actual public content.
+  const [state, setState] = useState<NewsroomState>(() => ({
+    ...initialNewsroomState,
+    categories: defaultCategories,
+    articles: publicFallbackArticles,
+    announcements: publicFallbackAnnouncements,
+  }));
   const [hydrated, setHydrated] = useState(!backendEnabled);
   const [backendAvailability, setBackendAvailability] = useState<BackendAvailability>(backendEnabled ? 'loading' : 'disabled');
-  const [publicContentSource, setPublicContentSource] = useState<PublicContentSource>('none');
-  const [storageError, setStorageError] = useState(backendEnabled ? '' : 'Backend Supabase belum dikonfigurasi; kandungan editorial tidak dipaparkan.');
+  const [publicContentSource, setPublicContentSource] = useState<PublicContentSource>('snapshot');
+  const [storageError, setStorageError] = useState(backendEnabled ? '' : 'Backend belum aktif; portal menggunakan snapshot awam baca sahaja.');
   const [storageConfigured, setStorageConfigured] = useState<boolean | null>(backendEnabled ? null : false);
   const [activeRole, setActiveRoleState] = useState<'editor' | 'reporter'>('editor');
   const [activeReporterId, setActiveReporterIdState] = useState('reporter-1');
@@ -159,28 +166,31 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         const content = await contentResponse.json() as { settings?: PublicationSettings; announcements?: Announcement[] };
         const categoryPayload = await categoryResponse.json() as { categories?: NewsCategory[] };
         if (!Array.isArray(articlePayload.articles) || !content.settings || !Array.isArray(content.announcements)
-            || !Array.isArray(categoryPayload.categories) || categoryPayload.categories.length === 0) {
-          throw new Error('Backend memulangkan struktur kandungan/kategori yang kosong atau tidak sah; data terakhir dikekalkan.');
+            || !Array.isArray(categoryPayload.categories)) {
+          throw new Error('Backend memulangkan struktur kandungan/kategori yang tidak sah; data terakhir dikekalkan.');
         }
         if (cancelled) return;
         const articles = articlePayload.articles;
         const preserveLastArticles = articles.length === 0 && articlesRef.current.length > 0;
         const preserveLastAnnouncements = content.announcements.length === 0 && announcementsRef.current.length > 0;
+        const useDefaultCategories = categoryPayload.categories.length === 0;
         setState((current) => ({
           ...current,
           articles: preserveLastArticles ? current.articles : articles,
-          categories: categoryPayload.categories!,
+          categories: useDefaultCategories ? defaultCategories : categoryPayload.categories!,
           settings: content.settings!,
           announcements: preserveLastAnnouncements ? current.announcements : content.announcements!,
         }));
-        setPublicContentSource('supabase');
-        const preservedEmptyResponse = preserveLastArticles || preserveLastAnnouncements;
-        setBackendAvailability(preservedEmptyResponse ? 'unavailable' : 'ready');
+        const preservedSnapshot = preserveLastArticles || preserveLastAnnouncements || useDefaultCategories;
+        setPublicContentSource(preservedSnapshot ? 'snapshot' : 'supabase');
+        setBackendAvailability(preservedSnapshot ? 'unavailable' : 'ready');
         setStorageError(preserveLastArticles
-          ? 'Backend memulangkan senarai artikel kosong sedangkan kandungan telah dimuatkan. Paparan terakhir dikekalkan untuk mengelakkan kehilangan senyap.'
+          ? 'Backend memulangkan senarai artikel kosong; snapshot awam dikekalkan supaya kandungan sedia ada tidak hilang.'
           : preserveLastAnnouncements
-            ? 'Backend memulangkan senarai pengumuman kosong sedangkan pengumuman telah dimuatkan. Paparan terakhir dikekalkan untuk mengelakkan kehilangan senyap.'
-            : '');
+            ? 'Backend memulangkan senarai pengumuman kosong; snapshot awam dikekalkan.'
+            : useDefaultCategories
+              ? 'Backend memulangkan kategori kosong; taksonomi portal sedia ada dikekalkan.'
+              : '');
         if (window.location.pathname.startsWith('/admin')) {
           try {
             const [mediaResponse, reviewResponse] = await Promise.all([

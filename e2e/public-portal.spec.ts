@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { publicFallbackArticles } from '../lib/public-fallback';
 
 const publicRoutes = [
   '/', '/carian', '/arkib', '/galeri', '/kalendar',
@@ -6,15 +7,42 @@ const publicRoutes = [
   '/hubungi-editor', '/laporan-khas', '/polisi-editorial', '/polisi-privasi',
 ];
 
-test('homepage exposes a deliberate empty-publication state when Supabase is not configured', async ({ page }) => {
+test('homepage restores the checked-in public edition without Supabase', async ({ page }) => {
   const runtimeErrors: string[] = [];
   page.on('pageerror', (error) => runtimeErrors.push(error.message));
   const response = await page.goto('/');
   expect(response?.status()).toBe(200);
-  await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toBeVisible();
-  await expect(page.getByText('Belum ada artikel yang diterbitkan.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Buka newsroom' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Lihat arkib semua berita' })).toBeVisible();
+  await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false }).first()).toBeVisible();
   expect(runtimeErrors).toEqual([]);
+});
+
+test('original full article, category, archive and gallery content is available', async ({ page }) => {
+  await page.goto('/berita/bukit-kepayang-khazanah-hijau-di-tengah-pembangunan');
+  await expect(page.getByRole('heading', { name: 'Bukit Kepayang: khazanah hijau di tengah pembangunan' })).toBeVisible();
+  await expect(page.locator('.article-body')).toContainText('Penduduk yang ingin mendaki dinasihatkan menyemak keadaan semasa terlebih dahulu.');
+  const image = page.locator('.article-hero img');
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+
+  await page.goto('/kategori/kesihatan-alam-sekitar');
+  await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false }).first()).toBeVisible();
+  await page.goto('/arkib');
+  await expect(page.getByText('14 laporan ditemui')).toBeVisible();
+  await page.goto('/galeri');
+  await expect(page.locator('.gallery-tile').first()).toBeVisible();
+});
+
+test('all 14 snapshot articles open with full text and a loaded original image', async ({ page }) => {
+  expect(publicFallbackArticles).toHaveLength(14);
+  for (const article of publicFallbackArticles) {
+    await page.goto(`/berita/${article.slug}`);
+    await expect(page.getByRole('heading', { level: 1, name: article.title })).toBeVisible();
+    const finalParagraph = (article.body.split(/\n\s*\n/).filter(Boolean).at(-1) ?? article.body).replace(/\*\*/g, '');
+    await expect(page.locator('.article-body')).toContainText(finalParagraph.slice(0, 60));
+    await expect.poll(() => page.locator('.article-hero img').evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  }
 });
 
 test('public routes render without requiring a visitor account', async ({ page }) => {

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { ArticleView } from '@/components/article-view';
 import type { Article } from '@/lib/types';
 import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
+import { publicFallbackArticles } from '@/lib/public-fallback';
 
 interface PageProps { params: Promise<{ slug: string }> }
 export const dynamic = 'force-dynamic';
@@ -31,7 +32,7 @@ async function getPublicArticle(slug: string): Promise<Article | null> {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const article = await getPublicArticle(slug);
+  const article = await getPublicArticle(slug) ?? publicFallbackArticles.find((item) => item.slug === slug) ?? null;
   if (!article) return {
     title: 'Laporan Komuniti',
     description: 'Laporan komuniti Berita Bukit Kepayang.',
