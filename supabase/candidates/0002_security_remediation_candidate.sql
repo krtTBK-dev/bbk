@@ -461,8 +461,11 @@ CREATE TRIGGER trg_bbk_assignment_write_fields
   BEFORE UPDATE ON public.assignments
   FOR EACH ROW EXECUTE FUNCTION public.enforce_bbk_assignment_write_fields();
 
+-- Profiles remain readable under the existing profiles_self_read policy:
+-- users see their own row and editors may see rows allowed by is_editor().
 -- A profile can edit only its display name. Auth email changes must go through
 -- Supabase Auth and a trusted profile-sync flow, not a client table UPDATE.
+GRANT SELECT ON public.profiles TO authenticated;
 REVOKE UPDATE ON public.profiles FROM authenticated;
 GRANT UPDATE (display_name) ON public.profiles TO authenticated;
 

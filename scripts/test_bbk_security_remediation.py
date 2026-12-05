@@ -142,6 +142,20 @@ class CandidateStaticTests(unittest.TestCase):
         self.assertIn("this candidate", self.sql)
         self.assertNotRegex(self.sql, r"(?im)^\s*INSERT\s+INTO\s+storage\.buckets")
 
+    def test_profiles_select_privilege_is_granted_under_self_and_editor_rls(self):
+        self.assertRegex(
+            self.source.lower(),
+            r"create policy profiles_self_read on public\.profiles for select using \(id = auth\.uid\(\) or public\.is_editor\(\)\)",
+        )
+        self.assertRegex(
+            self.sql,
+            r"(?im)^GRANT SELECT ON public\.profiles TO authenticated;",
+        )
+        self.assertNotRegex(
+            self.sql,
+            r"(?im)^GRANT SELECT ON public\.profiles TO anon(?:,|;)",
+        )
+
     def test_bureau_base_table_is_editor_only_and_public_view_is_filtered(self):
         self.assertTrue(SOURCE_MIGRATION.is_file())
         self.assertRegex(
