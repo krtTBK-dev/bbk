@@ -3,38 +3,66 @@ import { test, expect } from './fixtures';
 
 const productionProjectRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
-const stagingUrl = process.env.BBK_E2E_STAGING_URL ?? '';
+const appUrlText = process.env.BBK_E2E_APP_URL ?? process.env.BBK_E2E_STAGING_URL ?? '';
 const projectRef = process.env.BBK_E2E_PROJECT_REF ?? '';
-const supabaseUrl = process.env.BBK_E2E_SUPABASE_URL ?? '';
+const supabaseUrlText = process.env.BBK_E2E_SUPABASE_URL ?? '';
 const anonKey = process.env.BBK_E2E_SUPABASE_ANON_KEY ?? '';
 const email = process.env.BBK_E2E_EDITOR_EMAIL ?? '';
 const password = process.env.BBK_E2E_EDITOR_PASSWORD ?? '';
-const mutationApproval = process.env.BBK_E2E_STAGING_MUTATION_APPROVAL ?? '';
+const target = process.env.BBK_E2E_TARGET ?? '';
+const localConfirmation = process.env.BBK_E2E_LOCAL_CONFIRMATION ?? '';
+const stagingApproval = process.env.BBK_E2E_STAGING_MUTATION_APPROVAL ?? '';
+const officialEmail = 'krtbukitkepayang@gmail.com';
 
-let stagingAllowed = false;
+let appUrl: URL | undefined;
+let supabaseUrl: URL | undefined;
 try {
-  const app = new URL(stagingUrl);
-  const supabase = new URL(supabaseUrl);
-  stagingAllowed = process.env.BBK_E2E_TARGET === 'staging'
-    && mutationApproval === 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET'
-    && app.protocol === 'https:'
-    && app.hostname !== productionWorkerHost
-    && projectRef.length > 0
-    && projectRef !== productionProjectRef
-    && supabase.protocol === 'https:'
-    && supabase.hostname.split('.')[0] === projectRef
-    && anonKey.length > 0
-    && email.trim().toLowerCase() === 'krtbukitkepayang@gmail.com'
-    && password.length > 0;
+  appUrl = new URL(appUrlText);
+  supabaseUrl = new URL(supabaseUrlText);
 } catch {
-  stagingAllowed = false;
+  appUrl = undefined;
+  supabaseUrl = undefined;
 }
 
-test.skip(!stagingAllowed, 'Editor acceptance mutates a verified non-production Supabase target only.');
+const loopsBack = (hostname: string) => ['127.0.0.1', 'localhost', '[::1]'].includes(hostname);
+const productionTargetDetected = projectRef === productionProjectRef
+  || supabaseUrl?.hostname === `${productionProjectRef}.supabase.co`;
+if (productionTargetDetected) {
+  throw new Error('Refusing editorial E2E: production Supabase project is never an allowed target.');
+}
+
+const localAllowed = target === 'local'
+  && localConfirmation === 'I_APPROVE_LOCAL_TEST_DATA_ONLY'
+  && /^bbk-e2e-[a-f0-9]{8}$/.test(projectRef)
+  && appUrl?.protocol === 'http:'
+  && loopsBack(appUrl.hostname)
+  && appUrl.port === '3100'
+  && supabaseUrl?.protocol === 'http:'
+  && loopsBack(supabaseUrl.hostname)
+  && supabaseUrl.port === '54321'
+  && anonKey.length > 0
+  && email.trim().toLowerCase() === officialEmail
+  && password.length >= 32;
+
+const stagingAllowed = target === 'staging'
+  && stagingApproval === 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET'
+  && appUrl?.protocol === 'https:'
+  && appUrl.hostname !== productionWorkerHost
+  && projectRef.length > 0
+  && projectRef !== productionProjectRef
+  && supabaseUrl?.protocol === 'https:'
+  && supabaseUrl.hostname.split('.')[0] === projectRef
+  && anonKey.length > 0
+  && email.trim().toLowerCase() === officialEmail
+  && password.length > 0;
+
+test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
 test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }) => {
-  const appUrl = new URL(stagingUrl);
-  const siteContext = await browser.newContext({ baseURL: appUrl.origin });
+  if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
+  const targetAppUrl = appUrl;
+  const targetSupabaseUrl = supabaseUrl;
+  const siteContext = await browser.newContext({ baseURL: targetAppUrl.origin });
   const page = await siteContext.newPage();
   const title = `BBK E2E ${randomUUID().slice(0, 8)}`;
   const editedTitle = `${title} dikemas kini`;
@@ -48,7 +76,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   let articleExists = false;
 
   async function signIn() {
-    await page.goto(`${appUrl.origin}/login`);
+    await page.goto(`${targetAppUrl.origin}/login`);
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
@@ -57,7 +85,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   }
 
   try {
-    const authResponse = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
+    const authResponse = await fetch(`${targetSupabaseUrl}/auth/v1/token?grant_type=password`, {
       method: 'POST',
       headers: { apikey: anonKey, 'content-type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -109,9 +137,9 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await publishDialog.getByRole('button', { name: 'Terbitkan sekarang' }).click();
     await expect(page.getByText('Artikel diterbitkan dalam pangkalan data editorial.')).toBeVisible();
 
-    const anonymous = await browser.newContext({ baseURL: appUrl.origin });
+    const anonymous = await browser.newContext({ baseURL: targetAppUrl.origin });
     const anonymousPage = await anonymous.newPage();
-    await anonymousPage.goto(`${appUrl.origin}/berita/${articleSlug}`);
+    await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
     await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible();
     await anonymous.close();
 
@@ -120,9 +148,9 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const retractDialog = page.getByRole('dialog');
     await retractDialog.getByLabel('Alasan penarikan balik (wajib)').fill('Pembersihan ujian penerimaan bukan editorial.');
     await retractDialog.getByRole('button', { name: 'Tarik balik' }).click();
-    const anonymousAfterRetract = await browser.newContext({ baseURL: appUrl.origin });
+    const anonymousAfterRetract = await browser.newContext({ baseURL: targetAppUrl.origin });
     const withdrawnPage = await anonymousAfterRetract.newPage();
-    await withdrawnPage.goto(`${appUrl.origin}/berita/${articleSlug}`);
+    await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
     await expect(withdrawnPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible();
     await anonymousAfterRetract.close();
 
@@ -147,22 +175,28 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page.getByText(mediaName)).toBeVisible();
     await page.getByRole('button', { name: 'Log keluar' }).click();
     await expect(page).toHaveURL(/\/login/);
+
+    await signIn();
+    await page.getByRole('button', { name: 'Media', exact: true }).click();
+    await expect(page.getByText(mediaName)).toBeVisible();
+    await page.getByRole('button', { name: 'Log keluar' }).click();
+    await expect(page).toHaveURL(/\/login/);
   } finally {
     if (mediaId && accessToken) {
-      await fetch(`${supabaseUrl}/rest/v1/editorial_media?id=eq.${encodeURIComponent(mediaId)}`, {
+      await fetch(`${targetSupabaseUrl}/rest/v1/editorial_media?id=eq.${encodeURIComponent(mediaId)}`, {
         method: 'PATCH',
         headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', Prefer: 'return=minimal' },
         body: JSON.stringify({ deleted_at: new Date().toISOString() }),
       }).catch(() => undefined);
     }
     if (mediaStoragePath && accessToken) {
-      await fetch(`${supabaseUrl}/storage/v1/object/newsroom-media/${mediaStoragePath}`, {
+      await fetch(`${targetSupabaseUrl}/storage/v1/object/newsroom-media/${mediaStoragePath}`, {
         method: 'DELETE',
         headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
       }).catch(() => undefined);
     }
     if (articleExists && articleId && accessToken) {
-      await fetch(`${supabaseUrl}/rest/v1/rpc/delete_editorial_article`, {
+      await fetch(`${targetSupabaseUrl}/rest/v1/rpc/delete_editorial_article`, {
         method: 'POST',
         headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
         body: JSON.stringify({ p_article_id: articleId, p_note: 'Pembersihan automatik rekod ujian bukan editorial.' }),
