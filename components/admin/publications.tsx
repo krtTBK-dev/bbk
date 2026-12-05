@@ -1,0 +1,124 @@
+'use client';
+
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+import { AlertCircle, Archive, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronUp, Clock, FileEdit, Files, History, Megaphone, Search, Send, Star, Trash2, Undo2, X, RotateCcw } from 'lucide-react';
+import { useNewsroom } from '@/context/newsroom';
+import type { Article } from '@/lib/types';
+import { articleStatusLabels, cx, formatDate, getCategoryName } from '@/lib/utils';
+
+type ModalAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract' | 'correct';
+
+export function PublicationManager() {
+  const { articles, reviews, publishArticle, updateArticle, deleteArticle, restoreDeletedArticles, deletedArticleIds } = useNewsroom();
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('all');
+  const [expanded, setExpanded] = useState<string>();
+  const [modal, setModal] = useState<{ article: Article; action: ModalAction }>();
+  const [date, setDate] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+
+  const filtered = useMemo(() => articles.filter((article) => {
+    if (status !== 'all' && article.status !== status) return false;
+    if (query && !`${article.title} ${article.reporterName}`.toLowerCase().includes(query.toLowerCase())) return false;
+    return true;
+  }).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()), [articles, query, status]);
+
+  function openModal(article: Article, action: ModalAction) {
+    setModal({ article, action }); setReason(''); setDate(''); setError('');
+  }
+
+  function execute() {
+    if (!modal) return;
+    const { article, action } = modal;
+    if (action === 'schedule') {
+      if (!date || new Date(date).getTime() <= Date.now()) { setError('Pilih tarikh dan masa pada masa hadapan.'); return; }
+      publishArticle(article.id, 'schedule', { date: new Date(date).toISOString(), reason: `Dijadualkan oleh editor pada ${formatDate(new Date(date).toISOString(), true)}.` });
+      setFeedback('Artikel dijadualkan. Jadual akan diproses apabila aplikasi dibuka selepas masa tersebut.');
+    } else if (action === 'correct') {
+      if (!reason.trim()) { setError('Catatan pembetulan diperlukan.'); return; }
+      updateArticle(article.id, { correctionNote: reason.trim(), correctedAt: new Date().toISOString() }, reason.trim());
+      setFeedback('Catatan pembetulan disimpan dan kini dipaparkan pada artikel.');
+    } else {
+      if (action === 'retract' && !reason.trim()) { setError('Alasan penarikan balik wajib direkodkan.'); return; }
+      publishArticle(article.id, action, { reason: reason.trim() || undefined });
+      setFeedback(action === 'now' ? 'Artikel diterbitkan dan kini tersedia pada portal pembaca.' : action === 'archive' ? 'Artikel diarkibkan dan disembunyikan daripada pembaca.' : action === 'retract' ? 'Artikel ditarik balik dengan rekod alasan.' : 'Artikel disimpan semula sebagai draf.');
+    }
+    setModal(undefined); setReason(''); setDate(''); setError('');
+    window.setTimeout(() => setFeedback(''), 5000);
+  }
+
+  const modalCopy: Record<ModalAction, { title: string; description: string; button: string }> = {
+    now: { title: 'Terbitkan sekarang?', description: 'Artikel akan serta-merta muncul pada portal pembaca yang menggunakan storan peranti ini.', button: 'Terbitkan sekarang' },
+    schedule: { title: 'Jadualkan penerbitan', description: 'Penjadualan tempatan diproses apabila aplikasi dibuka. Ia bukan cron pelayan.', button: 'Simpan jadual' },
+    draft: { title: 'Simpan sebagai draf', description: 'Artikel tidak akan dipaparkan kepada pembaca sehingga melalui kelulusan semula.', button: 'Simpan sebagai draf' },
+    archive: { title: 'Arkibkan artikel', description: 'Artikel akan disembunyikan daripada senarai dan pautan awam, tetapi rekod editorialnya dikekalkan.', button: 'Arkibkan artikel' },
+    retract: { title: 'Tarik balik artikel', description: 'Tindakan ini menyembunyikan artikel awam. Alasan akan kekal dalam sejarah penerbitan.', button: 'Tarik balik artikel' },
+    correct: { title: 'Tambah catatan pembetulan', description: 'Catatan ini akan muncul pada artikel bersama tarikh dan masa kemas kini.', button: 'Simpan pembetulan' },
+  };
+
+  return (
+    <div className="publications-page">
+      <div className="publication-status-summary"><div><span>Menunggu keputusan</span><strong>{articles.filter((item) => item.status === 'pending_review').length}</strong></div><div><span>Sedia diterbitkan</span><strong>{articles.filter((item) => item.status === 'approved').length}</strong></div><div><span>Dijadualkan</span><strong>{articles.filter((item) => item.status === 'scheduled').length}</strong></div><div><span>Sedang disiarkan</span><strong>{articles.filter((item) => item.status === 'published').length}</strong></div></div>
+      {feedback && <div className="admin-toast"><CheckCircle2 size={17} />{feedback}</div>}
+      <section className="admin-panel publication-list-panel">
+        <div className="admin-filter-bar"><div className="admin-search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cari artikel atau wartawan…" /></div><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Semua status</option>{Object.entries(articleStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
+        <div className="publication-list-head"><span>Artikel</span><span>Status & penempatan</span><span>Tindakan penerbitan</span></div>
+        <div className="publication-list">{filtered.map((article) => <article className="publication-row" key={article.id}><div className="publication-article-cell"><img src={article.heroImage} alt="" /><div><div><span className="publication-category">{getCategoryName(article.category)}</span>{article.demo && <span className="demo-tag">DEMO</span>}</div><h3>{article.title}</h3><p>{article.reporterName} · Kemas kini {formatDate(article.updatedAt, true)}</p>{article.scheduledAt && article.status === 'scheduled' && <small><Clock size={12} /> Jadual: {formatDate(article.scheduledAt, true)}</small>}{article.status === 'retracted' && article.reviewNote && <small className="retraction-reason">Alasan: {article.reviewNote}</small>}</div></div><div className="publication-state-cell"><span className={cx('status-badge', article.status)}>{articleStatusLabels[article.status]}</span>{article.status === 'published' && <div className="placement-toggles"><button className={cx(article.lead && 'active')} onClick={() => updateArticle(article.id, { lead: !article.lead }, article.lead ? 'Berita utama diturunkan.' : 'Ditetapkan sebagai berita utama.')}><Megaphone size={13} /> Utama</button><button className={cx(article.editorPick && 'active')} onClick={() => updateArticle(article.id, { editorPick: !article.editorPick }, 'Tetapan pilihan editor dikemas kini.')}><Star size={13} /> Pilihan</button></div>}</div><div className="publication-actions-cell">{['approved', 'scheduled'].includes(article.status) && <><button className="publish-now-button" onClick={() => openModal(article, 'now')}><Send size={14} /> Terbit</button><button onClick={() => openModal(article, 'schedule')}><CalendarClock size={14} /> Jadual</button></>}{article.status === 'published' && <><Link href={`/berita/${article.slug}`} target="_blank">Lihat <ArrowRight size={14} /></Link><button onClick={() => openModal(article, 'correct')}><FileEdit size={14} /> Pembetulan</button><button onClick={() => openModal(article, 'retract')} className="danger-action"><Undo2 size={14} /> Tarik balik</button></>}{['approved', 'scheduled', 'published'].includes(article.status) && <button onClick={() => openModal(article, 'archive')}><Archive size={14} /> Arkib</button>}{!['published', 'draft'].includes(article.status) && <button onClick={() => openModal(article, 'draft')}><Files size={14} /> Draf</button>}<button className="history-toggle" onClick={() => setExpanded(expanded === article.id ? undefined : article.id)}><History size={14} /> Sejarah {expanded === article.id ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button></div>{expanded === article.id && <div className="publication-history"><h4><History size={15} /> Rekod perubahan</h4>{reviews.filter((review) => review.articleId === article.id).map((review) => <div key={review.id}><span>{formatDate(review.createdAt, true)}</span><strong>{review.editorName}</strong><p>{review.note}</p><small>{review.action}</small></div>)}{!reviews.some((review) => review.articleId === article.id) && <p>Belum ada rekod tindakan. Artikel demonstrasi asal belum melalui tindakan editor dalam sesi ini.</p>}</div>}</article>)}</div>
+        {!filtered.length && <div className="admin-empty-state"><Files size={38} /><h3>Tiada artikel sepadan.</h3><p>Ubah carian atau penapis status.</p></div>}
+        <div className="admin-table-footer"><span>{filtered.length} daripada {articles.length} artikel</span><small>Hanya artikel berstatus diterbitkan dan melepasi masa penerbitan dipaparkan kepada pembaca.</small></div>
+      </section>
+
+      {/* PENGURUSAN ARKIB & PEMADAMAN — kawalan penuh editor ke atas kandungan demo */}
+      <section className="admin-panel archive-control-panel">
+        <div className="admin-panel-head">
+          <div>
+            <h3>Kawalan arkib & kandungan demo</h3>
+            <p>Artikel demo tidak dipadam secara automatik. Editor memutuskan bila hendak mengarkib, menggantikan atau memadamnya.</p>
+          </div>
+        </div>
+        <div className="archive-control-body">
+          <div className="archive-stat-row">
+            <div><span>Artikel aktif</span><strong>{articles.length}</strong></div>
+            <div><span>Berstatus arkib</span><strong>{articles.filter((item) => item.status === 'archived').length}</strong></div>
+            <div><span>Dipadam oleh editor</span><strong>{deletedArticleIds.length}</strong></div>
+            <div><span>Ditanda DEMO</span><strong>{articles.filter((item) => item.demo).length}</strong></div>
+          </div>
+          <div className="archive-actions">
+            <button type="button" className="button admin-secondary-button" onClick={() => { if (window.confirm('Pulihkan semua artikel yang telah dipadam? Artikel yang anda padam akan muncul semula dalam senarai.')) { restoreDeletedArticles(); setFeedback('Artikel yang dipadam telah dipulihkan.'); } }} disabled={deletedArticleIds.length === 0}>
+              <RotateCcw size={15} /> Pulihkan artikel dipadam
+            </button>
+            <small>Memulihkan artikel tidak mengubah status penerbitannya. Artikel kembali sebagai draf atau diterbitkan mengikut status asalnya.</small>
+          </div>
+          <div className="archive-guidance">
+            <strong>Panduan menggantikan kandungan demo</strong>
+            <ol>
+              <li>Buka artikel, kemudian gunakan <b>Tarik balik</b> atau <b>Arkib</b> untuk menghentikan paparan awam tanpa memadam rekod.</li>
+              <li>Terbitkan laporan sebenar sebagai artikel baharu, kemudian arkibkan artikel demo yang digantikan.</li>
+              <li>Gunakan <b>Padam</b> hanya apabila rekod benar-benar tidak diperlukan. Padam memadam artikel daripada senarai dan menghalangnya muncul semula selepas muat semula.</li>
+            </ol>
+          </div>
+          <div className="archive-delete-list">
+            <h4><Trash2 size={15} /> Artikel demo yang masih aktif</h4>
+            <div className="archive-delete-rows">
+              {articles.filter((item) => item.demo).map((item) => (
+                <div className="archive-delete-row" key={item.id}>
+                  <span>{item.title}</span>
+                  <span className={cx('status-badge', item.status)}>{articleStatusLabels[item.status]}</span>
+                  <button type="button" className="danger-action" onClick={() => { if (window.confirm(`Padam "${item.title}" secara kekal? Tindakan ini tidak boleh diundur, tetapi artikel boleh dipulihkan melalui butang di atas selagi ia berasal daripada seed demo.`)) { deleteArticle(item.id); setFeedback('Artikel dipadam daripada senarai.'); } }}>
+                    <Trash2 size={13} /> Padam
+                  </button>
+                </div>
+              ))}
+              {!articles.some((item) => item.demo) && <p className="archive-empty">Tiada artikel demo dalam senarai.</p>}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {modal && <div className="admin-modal-layer" role="dialog" aria-modal="true"><button className="admin-modal-backdrop" onClick={() => setModal(undefined)} /><div className="admin-modal publication-modal"><div className="admin-modal-head"><div><span className="eyebrow">PUBLICATION MANAGER</span><h2>{modalCopy[modal.action].title}</h2><p>{modalCopy[modal.action].description}</p></div><button onClick={() => setModal(undefined)}><X /></button></div><div className="publication-modal-article"><img src={modal.article.heroImage} alt="" /><div><strong>{modal.article.title}</strong><span>{modal.article.reporterName} · {articleStatusLabels[modal.article.status]}</span></div></div><div className="admin-modal-body">{error && <div className="form-inline-error"><AlertCircle size={16} />{error}</div>}{modal.action === 'schedule' && <label>Tarikh & masa penerbitan<input type="datetime-local" value={date} onChange={(event) => { setDate(event.target.value); setError(''); }} /></label>}{['retract', 'archive', 'draft', 'correct'].includes(modal.action) && <label>{modal.action === 'correct' ? 'Catatan pembetulan untuk pembaca' : modal.action === 'retract' ? 'Alasan penarikan balik (wajib)' : 'Catatan tindakan (pilihan)'}<textarea rows={5} value={reason} onChange={(event) => { setReason(event.target.value); setError(''); }} placeholder={modal.action === 'correct' ? 'Contoh: Tajuk dan perenggan kedua dibetulkan bagi memperjelas tarikh program…' : 'Masukkan catatan yang jelas untuk rekod audit…'} /></label>}{modal.action === 'now' && <div className="publish-confirmation-check"><CheckCircle2 size={22} /><p>Dengan menerbitkan, editor mengesahkan bahawa kandungan telah melalui semakan akhir dan sedia untuk paparan awam.</p></div>}</div><div className="admin-modal-footer"><button className="button admin-secondary-button" onClick={() => setModal(undefined)}>Batal</button><button className={cx('button', modal.action === 'retract' ? 'admin-danger-button' : 'admin-primary-button')} onClick={execute}>{modalCopy[modal.action].button}</button></div></div></div>}
+    </div>
+  );
+}

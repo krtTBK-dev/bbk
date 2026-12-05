@@ -1,0 +1,29 @@
+/* =====================================================================
+   20 KELUARGA FON MASTHEAD — fail sebenar, bukan nama fon sistem.
+   Setiap @font-face menunjuk kepada .woff2 dalam public/fonts/masthead/.
+   Berat 700 (BOLD). Fon satu-berat (Anton, Bebas Neue, Fjalla One,
+   Archivo Black, Abril Fatface) memang hanya ada satu berat tebal, jadi
+   ia dipetakan kepada 700 juga supaya kekal tebal apabila editor memilih
+   ketebalan bold.
+   ===================================================================== */
+
+@font-face { font-family:'BBK Anton'; src:url('/fonts/masthead/anton.woff2') format('woff2'); font-weight:100 900; font-display:swap; }
+@font-face { font-family:'BBK Archivo Black'; src:url('/fonts/masthead/archivo-black.woff2') format('woff2'); font-weight:100 900; font-display:swap; }
+@font-face { font-family:'BBK Fjalla One'; src:url('/fonts/masthead/fjalla-one.woff2') format('woff2'); font-weight:100 900; font-display:swap; }
+@font-face { font-family:'BBK Abril Fatface'; src:url('/fonts/masthead/abril-fatface.woff2') format('woff2'); font-weight:100 900; font-display:swap; }
+@font-face { font-family:'BBK Bebas Neue'; src:url('/fonts/masthead/bebas-neue.woff2') format('woff2'); font-weight:100 900; font-display:swap; }
+@font-face { font-family:'BBK Oswald'; src:url('/fonts/masthead/oswald.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Teko'; src:url('/fonts/masthead/teko.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Saira Condensed'; src:url('/fonts/masthead/saira-condensed.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Barlow Condensed'; src:url('/fonts/masthead/barlow-condensed.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Big Shoulders Display'; src:url('/fonts/masthead/big-shoulders-display.woff2') format('woff2'); font-weight:400 900; font-display:swap; }
+@font-face { font-family:'BBK Montserrat'; src:url('/fonts/masthead/montserrat.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Poppins'; src:url('/fonts/masthead/poppins.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Raleway'; src:url('/fonts/masthead/raleway.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Work Sans'; src:url('/fonts/masthead/work-sans.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK DM Sans'; src:url('/fonts/masthead/dm-sans.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Playfair Display'; src:url('/fonts/masthead/playfair-display.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Libre Baskerville'; src:url('/fonts/masthead/libre-baskerville.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Merriweather'; src:url('/fonts/masthead/merriweather.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Lora'; src:url('/fonts/masthead/lora.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
+@font-face { font-family:'BBK Cinzel'; src:url('/fonts/masthead/cinzel.woff2') format('woff2'); font-weight:400 700; font-display:swap; }
