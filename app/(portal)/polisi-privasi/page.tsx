@@ -1,0 +1,17 @@
+import type { Metadata } from 'next';
+import { PolicyPage } from '@/components/policy-page';
+
+export const metadata: Metadata = { title: 'Polisi Privasi', description: 'Maklumat tentang storan tempatan, analitik dan privasi versi pratonton Berita Bukit Kepayang.' };
+
+const sections = [
+  { title: 'Skop versi pratonton', paragraphs: ['Versi ini belum disambungkan kepada Supabase, pangkalan data awan atau sistem authentication. Data perubahan editorial, borang demo dan acara analitik disimpan dalam localStorage pelayar pada peranti yang digunakan. Ia tidak disegerakkan antara peranti dan bukan sistem penyimpanan produksi.'] },
+  { title: 'Data yang direkodkan', points: ['ID pembaca rawak yang dijana dalam pelayar untuk mengira pembaca unik tempatan.', 'Paparan artikel, klik perkongsian dan sumber rujukan asas.', 'Draf, tugasan, ulasan editor dan perubahan kandungan yang dibuat dalam newsroom demo.', 'Borang hubungi, pembetulan, direktori atau aduan yang disimpan sebagai rekod demo.', 'Gambar yang dimuat naik secara tempatan, jika pengguna memilihnya.'] },
+  { title: 'Apa yang tidak berlaku', points: ['Tiada maklumat borang dihantar secara automatik kepada editor.', 'Tiada artikel dihantar automatik ke kumpulan WhatsApp atau Facebook.', 'Tiada pembayaran, kutipan wang atau pemprosesan kad.', 'Tiada service role key atau kunci rahsia backend dalam frontend.', 'Tiada statistik pembaca rekaan yang disuntik ke dalam analitik.'] },
+  { title: 'Borang dan maklumat sensitif', paragraphs: ['Dalam versi demo, jangan masukkan maklumat peribadi sebenar, aduan sensitif, nombor pengenalan, alamat penuh, butiran kesihatan, kata laluan atau maklumat kewangan. localStorage tidak mempunyai kawalan akses pelayar yang setara dengan backend dan tidak sesuai untuk data aduan sebenar.'] },
+  { title: 'Perkongsian pihak ketiga', paragraphs: ['Butang WhatsApp dan Facebook membuka perkhidmatan masing-masing hanya selepas pengguna menekannya. URL dan tajuk artikel disertakan untuk perkongsian manual. Penggunaan perkhidmatan tersebut tertakluk pada dasar privasi penyedia berkenaan. Tiada kandungan dihantar tanpa tindakan pengguna.'] },
+  { title: 'Imej dan sumber luar', paragraphs: ['Imej demonstrasi disimpan bersama projek dan kredit sumber dinyatakan. Sebelum pelancaran, pentadbir perlu mengesahkan lesen, kebenaran penggunaan dan kesesuaian setiap gambar. Pautan sumber imej luar hanya dibuka atas tindakan pengguna.'] },
+  { title: 'Penyimpanan dan pemadaman', paragraphs: ['Data localStorage kekal pada pelayar sehingga dibersihkan oleh pengguna atau ditetapkan semula melalui newsroom. Menukar pelayar, peranti atau mod peribadi boleh menghasilkan set data yang berbeza. Pengguna boleh memadam data laman melalui tetapan pelayar mereka.'] },
+  { title: 'Keperluan sebelum pelancaran', points: ['Gunakan Supabase Auth dan Row Level Security untuk akaun serta peranan.', 'Aktifkan penyulitan dan kawalan akses untuk aduan serta maklumat peribadi.', 'Tetapkan tempoh penyimpanan, proses pemadaman dan akses eksport.', 'Lengkapkan penilaian privasi, persetujuan dan pendedahan perkhidmatan pihak ketiga.', 'Hadkan service role key kepada persekitaran pelayan yang selamat sahaja.'] },
+];
+
+export default function PrivacyPolicyPage() { return <PolicyPage eyebrow="DATA & PRIVASI" title="Polisi Privasi" intro="Penerangan telus tentang data versi pratonton, storan pelayar, perkongsian manual dan keperluan perlindungan sebelum pelancaran." sections={sections} type="privacy" />; }
