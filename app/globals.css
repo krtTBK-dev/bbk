@@ -24,7 +24,7 @@
   --forest-deep: #103B2C;
   --forest-soft: #1F6248;
   --gold: #D6B56D;
-  --logo-red: #8C0604;   /* merah logo rasmi BBK */
+  --logo-green: #00311E; /* teks logo rasmi BBK */
   --gold-deep: #B9964C;
   --gold-pale: #F5EBD8;
   --white: #FFFFFF;
@@ -321,7 +321,16 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 
 @media (max-width: 620px) {
-  .masthead-inner { grid-template-columns: auto 1fr auto; gap: 8px; padding: 10px 12px 14px; }
+  /* Keep the official dark-green wordmark legible over the hill artwork on phones. */
+  .masthead::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(90deg, rgba(255,255,255,.96) 0%, rgba(255,255,255,.86) 55%, rgba(255,255,255,.48) 82%, rgba(255,255,255,.12) 100%);
+  }
+  .masthead-inner { grid-template-columns: auto 1fr auto; gap: 8px; padding: 10px 12px 14px; z-index: 2; }
   .masthead-art { width: 100%; opacity: 1; background-position: 84% 40%; }
   .masthead-brand { gap: 8px; }
   .masthead-logo { height: 46px; }
@@ -2085,14 +2094,12 @@ input, select, textarea { font: inherit; color: inherit; }
 .brand-logo-plate { display: grid; place-items: center; padding: 26px 20px; background: var(--white); border-bottom: 1px solid var(--line); }
 .brand-logo-plate img { width: 100%; max-width: 320px; height: auto; }
 .brand-masthead-plate {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  padding: 30px 20px;
+  display: block;
+  padding: 0;
   background: var(--white);
   border-bottom: 1px solid var(--line);
-  text-align: center;
 }
+.brand-masthead-plate img { display: block; width: 100%; height: auto; }
 .brand-masthead-title {
   font-family: var(--font-brand);
   font-size: clamp(1.35rem, 5vw, 1.9rem);
@@ -2146,7 +2153,7 @@ input, select, textarea { font: inherit; color: inherit; }
   .brand-identity-section { padding: 40px 32px 12px; }
   .brand-identity-grid { grid-template-columns: 1fr 1fr; gap: 24px; }
   .brand-logo-plate { padding: 34px 26px; }
-  .brand-masthead-plate { padding: 38px 26px; }
+  .brand-masthead-plate { padding: 0; }
   .brand-card figcaption { padding: 20px 22px 24px; }
 }
 
@@ -2540,10 +2547,9 @@ input, select, textarea { font: inherit; color: inherit; }
   border-radius: 2px;
 }
 
-/* --- Logo rasmi merah (mengikut fail editor) ---------------------------
-   Nisbah asal 1456 × 870 dikekalkan (1.673). Logo diletakkan pada plat putih
-   kerana footer berlatar gelap — versi merah kekal jelas di atas putih.
-   max-width dinaikkan kerana logo baharu lebih lebar daripada ikon lama. */
+/* --- Logo rasmi hijau pada footer --------------------------------------
+   Nisbah asal 1406 × 827 dikekalkan; plat putih memastikan logo kontras
+   pada latar footer gelap. */
 .footer-brandmark-icon {
   height: 30px;
   width: auto;
@@ -3816,7 +3822,7 @@ input, select, textarea { font: inherit; color: inherit; }
   padding: 30px clamp(20px, 3vw, 32px) 26px;
 }
 .auth-card-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
-.auth-eyebrow { color: var(--logo-red); }
+.auth-eyebrow { color: var(--logo-green); }
 .auth-card-head h2 { margin: 0; font: 700 24px/1.2 var(--font-display); color: var(--ink); letter-spacing: -.01em; }
 .auth-card-head p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
 .auth-note { display: flex; gap: 9px; align-items: flex-start; border-radius: 4px; padding: 10px 12px; font-size: 12.5px; line-height: 1.55; margin-bottom: 16px; }

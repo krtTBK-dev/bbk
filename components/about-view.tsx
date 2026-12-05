@@ -39,29 +39,26 @@ export function AboutView() {
         <div className="brand-identity-grid">
           <figure className="brand-card brand-card-organisation">
             <div className="brand-logo-plate">
-              <img src="/brand/bbk-logo-merah-transparent.png" alt="BBK — Media Rasmi KRT Taman Bukit Kepayang" width={1456} height={870} />
+              <img src="/brand/bbk-logo-full-transparent.png" alt="BBK — Media Rasmi KRT Taman Bukit Kepayang" width={1406} height={827} />
             </div>
             <figcaption>
               <span className="brand-role">ORGANISASI MEDIA</span>
               <h3>BBK — Media Rasmi KRT Taman Bukit Kepayang</h3>
-              <p>Entiti media rasmi yang menerbitkan, menyunting dan bertanggungjawab terhadap kandungan. Logo ini digunakan pada dokumen rasmi, bahan penerbitan, imej profil dan watermark video. Versi merah menggantikan versi hijau pada seluruh portal.</p>
+              <p>Entiti media rasmi yang menerbitkan, menyunting dan bertanggungjawab terhadap kandungan. Logo rasmi BBK menggunakan kotak hitam, huruf putih dan teks hijau gelap. Versi telus ini digunakan pada portal dengan nisbah asal dikekalkan.</p>
               <dl className="brand-specs">
-                <div><dt>Warna</dt><dd>Hitam <code>#000000</code> · Putih <code>#FFFFFF</code> · Merah <code>#8C0604</code></dd></div>
-                <div><dt>Ikon ringkas</dt><dd>Tiga kotak huruf BBK (merah) untuk favicon dan saiz kecil</dd></div>
+                <div><dt>Warna</dt><dd>Hitam <code>#000000</code> · Putih <code>#FFFFFF</code> · Hijau gelap <code>#00311E</code></dd></div>
+                <div><dt>Ikon ringkas</dt><dd>Tiga kotak hitam berhuruf putih untuk favicon dan saiz kecil</dd></div>
               </dl>
             </figcaption>
           </figure>
           <figure className="brand-card brand-card-publication">
             <div className="brand-masthead-plate">
-              <span className="wordmark-kicker">BERITA</span>
-              <span className="brand-masthead-title">BUKIT KEPAYANG</span>
-              <span className="wordmark-rule"><i /></span>
-              <span className="wordmark-official">AKHBAR DIGITAL KOMUNITI</span>
+              <img src="/brand/bbk-official-masthead.jpg" alt="Masthead rasmi Berita Bukit Kepayang dengan logo BBK, slogan dan visual bukit" width={1672} height={225} />
             </div>
             <figcaption>
               <span className="brand-role">NAMA JENAMA AKHBAR</span>
               <h3>Berita Bukit Kepayang</h3>
-              <p>Nama penerbitan akhbar digital. Masthead ini ialah identiti utama muka hadapan portal dan tidak menggunakan logo BBK bagi menggantikannya.</p>
+              <p>Nama penerbitan akhbar digital. Imej masthead ini dipetik daripada bahan rasmi serahan BBK; logo organisasi dan nama akhbar kekal sebagai identiti yang berbeza.</p>
               <dl className="brand-specs">
                 <div><dt>Slogan</dt><dd>Berita Kita. Cerita Kita. Komuniti Kita.</dd></div>
                 <div><dt>Warna portal</dt><dd>Hijau hutan <code>#174D38</code> · Emas <code>#D6B56D</code> · Putih</dd></div>

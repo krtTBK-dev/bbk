@@ -116,13 +116,13 @@ export interface IdentityStore {
 }
 
 /** Logo rasmi projek — TIDAK dilukis semula, TIDAK diwarnakan semula. */
-export const OFFICIAL_LOGO_SRC = '/brand/bbk-logo-merah-transparent.png';
+export const OFFICIAL_LOGO_SRC = '/brand/bbk-logo-full-transparent.png';
 export const OFFICIAL_BANNER_SRC = '/brand/bukit-kepayang-masthead.jpg';
 
 export const DEFAULT_IDENTITY: IdentityConfig = {
   logo: {
     src: OFFICIAL_LOGO_SRC,
-    fileName: 'bbk-logo-merah-transparent.png',
+    fileName: 'bbk-logo-full-transparent.png',
     heightDesktop: 92,
     heightMobile: 56,
     gap: 12,

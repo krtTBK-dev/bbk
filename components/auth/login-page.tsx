@@ -82,7 +82,7 @@ export function LoginPage() {
         <div className="auth-brand-bg" aria-hidden="true" />
         <div className="auth-brand-inner">
           <Link href="/" className="auth-logo" aria-label="Berita Bukit Kepayang — laman utama">
-            <img src="/brand/bbk-logo-merah-transparent.png" alt="BBK — Media Rasmi KRT Taman Bukit Kepayang" width={1456} height={870} />
+            <img src="/brand/bbk-logo-full-transparent.png" alt="BBK — Media Rasmi KRT Taman Bukit Kepayang" width={1406} height={827} />
           </Link>
 
           <div className="auth-brand-copy">

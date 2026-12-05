@@ -215,7 +215,7 @@ export function IdentityManager() {
               <Upload size={15} /> {sibuk === 'logo' ? 'Memproses…' : 'Muat naik logo baharu'}
             </button>
             {draft.logo.src !== OFFICIAL_LOGO_SRC && (
-              <button className="button hpm-btn-outline idm-btn-sm" onClick={() => patchLogo({ src: OFFICIAL_LOGO_SRC, fileName: 'bbk-logo-merah-transparent.png' })}>
+              <button className="button hpm-btn-outline idm-btn-sm" onClick={() => patchLogo({ src: OFFICIAL_LOGO_SRC, fileName: 'bbk-logo-full-transparent.png' })}>
                 <RotateCcw size={14} /> Guna logo rasmi
               </button>
             )}

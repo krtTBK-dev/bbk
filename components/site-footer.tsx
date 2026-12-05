@@ -16,7 +16,7 @@ export function SiteFooter() {
           <p className="footer-description">Akhbar digital komuniti yang merakam kehidupan, perkembangan dan suara penduduk Taman Bukit Kepayang.</p>
           {/* Logo rasmi organisasi media — berasingan daripada masthead akhbar. */}
           <Link href="/tentang-kami#logo-rasmi" className="footer-brandmark" aria-label="BBK — Media Rasmi KRT Taman Bukit Kepayang. Lihat butiran logo rasmi.">
-            <img src="/brand/bbk-logo-merah-transparent.png" alt="" width={1456} height={870} className="footer-brandmark-icon" />
+            <img src="/brand/bbk-logo-full-transparent.png" alt="" width={1406} height={827} className="footer-brandmark-icon" />
             <span className="footer-brandmark-text">
               <strong>BBK</strong>
               <small>Media Rasmi KRT Taman Bukit Kepayang</small>
@@ -117,7 +117,7 @@ export function SiteFooter() {
         <div className="footer-publisher">
           {/* Logo rasmi BBK pada jalur penerbit — lokasi paling menonjol dalam footer. */}
           <Link href="/tentang-kami#logo-rasmi" className="footer-publisher-plate" aria-label="BBK — Media Rasmi KRT Taman Bukit Kepayang">
-            <img src="/brand/bbk-logo-merah-transparent.png" alt="BBK — Media Rasmi KRT Taman Bukit Kepayang" width={1456} height={870} />
+            <img src="/brand/bbk-logo-full-transparent.png" alt="BBK — Media Rasmi KRT Taman Bukit Kepayang" width={1406} height={827} />
           </Link>
           <div className="footer-publisher-text"><span className="eyebrow">TENTANG PENERBIT</span><strong>Kawasan Rukun Tetangga Taman Bukit Kepayang</strong></div>
         </div>
