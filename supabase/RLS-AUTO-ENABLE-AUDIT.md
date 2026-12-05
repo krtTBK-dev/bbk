@@ -40,32 +40,11 @@ Fungsi ini masih diperlukan **sebagai sasaran event trigger**: ia mengaktifkan R
 
 ## Remediation yang dicadangkan — belum dijalankan
 
-Ini mengekalkan function serta event trigger, tetapi membuang akses EXECUTE langsung daripada `PUBLIC` dan tiga API roles. Owner `postgres` kekal mempunyai hak sebagai owner. Semak output/backup dan dapatkan approval CTO khusus sebelum operator menjalankannya.
+The earlier grant-only SQL below was an incomplete proposal: it did not correct the swallowed RLS-operation errors and did not guard the function body/initial ACL. Do not execute that older snippet. The sole current SQL candidate is [`candidates/rls_auto_enable_fail_closed.sql`](candidates/rls_auto_enable_fail_closed.sql), with the current-checkout SHA-256 recorded in [`PRODUCTION-ACTIVATION-RUNBOOK.md`](PRODUCTION-ACTIVATION-RUNBOOK.md).
 
-```sql
-BEGIN;
-REVOKE EXECUTE ON FUNCTION public.rls_auto_enable()
-  FROM PUBLIC, anon, authenticated, service_role;
-DO $verify$
-BEGIN
-  IF pg_catalog.has_function_privilege('anon', 'public.rls_auto_enable()', 'EXECUTE')
-     OR pg_catalog.has_function_privilege('authenticated', 'public.rls_auto_enable()', 'EXECUTE')
-     OR pg_catalog.has_function_privilege('service_role', 'public.rls_auto_enable()', 'EXECUTE') THEN
-    RAISE EXCEPTION 'Direct API-role EXECUTE remains; abort remediation';
-  END IF;
-  IF NOT pg_catalog.has_function_privilege('postgres', 'public.rls_auto_enable()', 'EXECUTE')
-     OR NOT EXISTS (
-       SELECT 1 FROM pg_catalog.pg_event_trigger e
-       WHERE e.evtname = 'ensure_rls'
-         AND e.evtfoid = 'public.rls_auto_enable()'::regprocedure
-         AND e.evtenabled = 'O'
-     ) THEN
-    RAISE EXCEPTION 'Owner/event-trigger dependency changed; abort remediation';
-  END IF;
-END;
-$verify$;
-COMMIT;
-```
+That candidate preserves `public.rls_auto_enable()` and the enabled `ensure_rls` event trigger; preflights the audited body MD5, normalized initial ACL, owner, `SECURITY DEFINER`, fixed search path, overload count, and trigger metadata; replaces swallowed errors with strict catalog lookup, RLS enablement, and post-verification that propagate failures; and revokes EXECUTE from `PUBLIC`, `anon`, `authenticated`, and `service_role`, while retaining owner execution. Any mismatch or DDL failure aborts the transaction. This intentionally changes behavior: a public-table DDL event will now fail atomically if the trigger cannot identify/enable/verify RLS, potentially blocking legitimate schema changes until repaired. It does not disable or remove `ensure_rls`.
+
+This candidate is not approved or executed. CTO/operator must review the complete SQL and hash, confirm the exact live state and recovery path, and approve the change before execution.
 
 ### Status Security Advisor
 

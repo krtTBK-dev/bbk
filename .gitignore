@@ -2,6 +2,9 @@ node_modules/
 .next/
 .open-next/
 .wrangler/
+playwright-report/
+test-results/
+blob-report/
 tsconfig.tsbuildinfo
 out/
 .env

@@ -12,10 +12,11 @@ Tiada projek baharu/branch dicipta, tiada DDL/DML dijalankan, tiada akaun atau t
 
 Hash SHA-256 fail pada workspace semasa:
 
-- Migration `candidates/0004_editorial_baseline_hardened.sql`: `bea4c19cd13ca50be2af9051a014950035c6621b9e76c1348ec38c7727b3ab37`
-- Rollback `candidates/0004_rollback_empty_baseline.sql`: `e83c0c3ca044daaa33386fba6335ffd195f79d08815052efa2376fa281cee789`
+- Migration `candidates/0004_editorial_baseline_hardened.sql`: `1de446aceadf9bc63c9109977298db28e1fad0fb8850498daa6bf41c4ca25dc4`
+- Rollback `candidates/0004_rollback_empty_baseline.sql`: `3129c41b7196162b98d445963093539900e09c5c6e56abbc19469175f0867317`
+- Fail-closed remediation `candidates/rls_auto_enable_fail_closed.sql`: `63243cbcf2cda933ea08800d3e2a14a6d8d73472a6008d17fbafec095a25f493`
 
-Hash dihitung daripada byte calon semasa pada 2026-12-05. Kira semula sebelum sebarang staging/produksi; perubahan selepas hash ini membatalkan bukti terdahulu.
+Ini ialah SHA-256 byte calon checkout semasa untuk cross-reference sahaja, belum semakan/kelulusan atau bukti ujian staging. Kira semula sebelum sebarang staging/produksi; perubahan selepas hash ini membatalkan bukti terdahulu. Runbook produksi ialah source of truth untuk candidate dan gate; jangan pilih versi lama berdasarkan hash di dokumen lain.
 
 ## Pilihan terkawal jika staging khusus belum tersedia
 

@@ -11,7 +11,11 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:migration": "node scripts/test-editorial-migration.mjs",
-    "test:editorial-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs"
+    "test:editorial-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:public": "playwright test e2e/public-portal.spec.ts",
+    "test:api": "playwright test e2e/public-portal.spec.ts --grep=\"anonymous users\"",
+    "test:acceptance:local": "npm run test:migration && npm run test:e2e:public"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -24,6 +28,8 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.3.16",
     "@opennextjs/cloudflare": "^1.20.20",
+    "@playwright/test": "^1.65.2",
+    "@sparticuz/chromium": "^158.0.0",
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",

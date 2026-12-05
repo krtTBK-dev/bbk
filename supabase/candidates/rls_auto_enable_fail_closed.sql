@@ -34,8 +34,19 @@ BEGIN
     JOIN pg_catalog.pg_roles AS r ON r.oid = p.proowner
     WHERE p.oid = v_fn AND r.rolname = 'postgres' AND p.prosecdef
       AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+      AND pg_catalog.md5(p.prosrc) = 'c44fb229ea8a6b0afd04a0a33261c16c'
   ) THEN
-    RAISE EXCEPTION 'Function owner/security/search_path differs from audited state; stop';
+    RAISE EXCEPTION 'Function body/owner/security/search_path differs from audited state; stop';
+  END IF;
+  IF (SELECT pg_catalog.array_agg(a::text ORDER BY a::text)
+      FROM pg_catalog.pg_proc AS p,
+           LATERAL pg_catalog.unnest(p.proacl) AS acl(a)
+      WHERE p.oid = v_fn)
+     IS DISTINCT FROM ARRAY[
+       '=X/postgres', 'anon=X/postgres', 'authenticated=X/postgres',
+       'postgres=X/postgres', 'service_role=X/postgres'
+     ]::text[] THEN
+    RAISE EXCEPTION 'Function ACL differs from audited pre-remediation state; stop';
   END IF;
 
   IF (SELECT count(*) FROM pg_catalog.pg_event_trigger AS e

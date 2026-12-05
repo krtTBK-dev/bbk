@@ -12,6 +12,32 @@ const strangerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const officialClaims = { sub: officialId, email: 'krtbukitkepayang@gmail.com', role: 'authenticated' };
 const wrongEmailClaims = { sub: officialId, email: 'someone-else@example.test', role: 'authenticated' };
 const strangerClaims = { sub: strangerId, email: 'someone-else@example.test', role: 'authenticated' };
+const auditedRlsFunctionBody = `
+DECLARE
+  cmd record;
+  tbl name;
+BEGIN
+  FOR cmd IN
+    SELECT *
+    FROM pg_event_trigger_ddl_commands()
+    WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
+      AND object_type IN ('table','partitioned table')
+  LOOP
+     IF cmd.schema_name IS NOT NULL AND cmd.schema_name IN ('public') AND cmd.schema_name NOT IN ('pg_catalog','information_schema') AND cmd.schema_name NOT LIKE 'pg_toast%' AND cmd.schema_name NOT LIKE 'pg_temp%' THEN
+      BEGIN
+        SELECT c.relname INTO tbl FROM pg_catalog.pg_class c WHERE c.oid = cmd.objid;
+        EXECUTE format('alter table if exists %I.%I enable row level security', cmd.schema_name, tbl);
+        RAISE LOG 'rls_auto_enable: enabled RLS on %', cmd.object_identity;
+      EXCEPTION
+        WHEN OTHERS THEN
+          RAISE LOG 'rls_auto_enable: failed to enable RLS on %', cmd.object_identity;
+      END;
+     ELSE
+        RAISE LOG 'rls_auto_enable: skip % (either system schema or not in enforced list: %.)', cmd.object_identity, cmd.schema_name;
+     END IF;
+  END LOOP;
+END;
+`;
 
 async function asRole(role, claims, fn) {
   await db.exec(`SET ROLE ${role}`);
@@ -83,45 +109,24 @@ try {
     CREATE ROLE authenticated NOLOGIN;
     CREATE ROLE service_role NOLOGIN BYPASSRLS;
     CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger
-    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $function$
-    DECLARE cmd record; tbl name;
-    BEGIN
-      FOR cmd IN
-        SELECT * FROM pg_catalog.pg_event_trigger_ddl_commands()
-        WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
-          AND object_type IN ('table','partitioned table')
-      LOOP
-        IF cmd.schema_name = 'public' THEN
-          BEGIN
-            SELECT c.relname INTO tbl FROM pg_catalog.pg_class c WHERE c.oid = cmd.objid;
-            EXECUTE format('alter table if exists %I.%I enable row level security', cmd.schema_name, tbl);
-          EXCEPTION WHEN OTHERS THEN
-            RAISE LOG 'rls_auto_enable local rehearsal failure';
-          END;
-        END IF;
-      END LOOP;
-    END;
-    $function$;
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $function$${auditedRlsFunctionBody}$function$;
     CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
       WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO')
       EXECUTE FUNCTION public.rls_auto_enable();
     GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO PUBLIC, anon, authenticated, service_role;
     GRANT USAGE, CREATE ON SCHEMA public TO authenticated;
   `);
-  await rlsAutoDb.exec(rlsRemediation);
-  const remediatedAcl = (await rlsAutoDb.query(`
-    SELECT pg_catalog.has_function_privilege('postgres','public.rls_auto_enable()','EXECUTE') AS owner_exec,
-           pg_catalog.has_function_privilege('anon','public.rls_auto_enable()','EXECUTE') AS anon_exec,
-           pg_catalog.has_function_privilege('authenticated','public.rls_auto_enable()','EXECUTE') AS auth_exec,
-           pg_catalog.has_function_privilege('service_role','public.rls_auto_enable()','EXECUTE') AS service_exec
-  `)).rows[0];
-  assert.deepEqual(remediatedAcl, { owner_exec: true, anon_exec: false, auth_exec: false, service_exec: false });
-  await rlsAutoDb.exec('SET ROLE authenticated; CREATE TABLE public.rls_auto_enable_success_probe(id integer); RESET ROLE;');
-  assert.equal((await rlsAutoDb.query("SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.rls_auto_enable_success_probe'::regclass")).rows[0].relrowsecurity, true);
-  console.log('PASS: fail-closed rls_auto_enable remediation verifies ACL and enables RLS for a successful public table DDL');
+  const fixtureBodyHash = (await rlsAutoDb.query('SELECT pg_catalog.md5($1::text) AS hash', [auditedRlsFunctionBody])).rows[0].hash;
+  assert.equal(fixtureBodyHash, 'c44fb229ea8a6b0afd04a0a33261c16c', 'test fixture matches the audited live function body');
+  const alteredFunctionBody = auditedRlsFunctionBody.replace('enabled RLS on %', 'unexpected behavior on %');
+  await rlsAutoDb.exec(`CREATE OR REPLACE FUNCTION public.rls_auto_enable() RETURNS event_trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $function$${alteredFunctionBody}$function$;`);
+  await assert.rejects(rlsAutoDb.exec(rlsRemediation), /Function body\/owner\/security\/search_path differs/);
+  await rlsAutoDb.exec('ROLLBACK');
+  await rlsAutoDb.exec(`CREATE OR REPLACE FUNCTION public.rls_auto_enable() RETURNS event_trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $function$${auditedRlsFunctionBody}$function$;`);
 
-  // Fault-injection clone of the candidate body: force an internal operation
-  // error for one probe name, proving the exception propagates and DDL rolls back.
+  // Fault-inject the candidate replacement while its audited pre-state is still present.
   const failingProbeBody = rlsRemediation.replace(
     `      EXECUTE pg_catalog.format(
         'ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', v_relname
@@ -141,6 +146,22 @@ try {
   );
   assert.equal((await rlsAutoDb.query("SELECT pg_catalog.to_regclass('public.rls_auto_enable_fail_probe') IS NULL AS absent")).rows[0].absent, true);
   console.log('PASS: injected RLS-operation failure propagates and aborts creation of the public table');
+  await rlsAutoDb.exec(`CREATE OR REPLACE FUNCTION public.rls_auto_enable() RETURNS event_trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $function$${auditedRlsFunctionBody}$function$;
+    GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO PUBLIC, anon, authenticated, service_role;`);
+
+  await rlsAutoDb.exec(rlsRemediation);
+  const remediatedAcl = (await rlsAutoDb.query(`
+    SELECT pg_catalog.has_function_privilege('postgres','public.rls_auto_enable()','EXECUTE') AS owner_exec,
+           pg_catalog.has_function_privilege('anon','public.rls_auto_enable()','EXECUTE') AS anon_exec,
+           pg_catalog.has_function_privilege('authenticated','public.rls_auto_enable()','EXECUTE') AS auth_exec,
+           pg_catalog.has_function_privilege('service_role','public.rls_auto_enable()','EXECUTE') AS service_exec
+  `)).rows[0];
+  assert.deepEqual(remediatedAcl, { owner_exec: true, anon_exec: false, auth_exec: false, service_exec: false });
+  await rlsAutoDb.exec('SET ROLE authenticated; CREATE TABLE public.rls_auto_enable_success_probe(id integer); RESET ROLE;');
+  assert.equal((await rlsAutoDb.query("SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.rls_auto_enable_success_probe'::regclass")).rows[0].relrowsecurity, true);
+  console.log('PASS: fail-closed rls_auto_enable remediation verifies ACL and enables RLS for a successful public table DDL');
+
 } finally {
   await rlsAutoDb.close();
 }

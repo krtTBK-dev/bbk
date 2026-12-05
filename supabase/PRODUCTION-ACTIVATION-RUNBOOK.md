@@ -14,9 +14,9 @@ Domain produksi yang dikenal pasti oleh aplikasi ialah `bbk.krtbukitkepayang.wor
 
 Semua laluan relatif kepada root repo dan byte tepat mesti disalin ke change record yang dilindungi:
 
-- Migration editorial: `supabase/candidates/0004_editorial_baseline_hardened.sql` — SHA-256 `bea4c19cd13ca50be2af9051a014950035c6621b9e76c1348ec38c7727b3ab37`.
-- Rollback schema empty-baseline sahaja: `supabase/candidates/0004_rollback_empty_baseline.sql` — SHA-256 `e83c0c3ca044daaa33386fba6335ffd195f79d08815052efa2376fa281cee789`.
-- Remediation `rls_auto_enable`: `supabase/candidates/rls_auto_enable_fail_closed.sql` — SHA-256 `b4011710f07726086cad43b583c11dce14a3d240267f5d2ee27d202278a7f0ef`. Remediation belum dijalankan.
+- Migration editorial: `supabase/candidates/0004_editorial_baseline_hardened.sql` — SHA-256 `1de446aceadf9bc63c9109977298db28e1fad0fb8850498daa6bf41c4ca25dc4` (current checkout; candidate only, not approved).
+- Rollback schema empty-baseline sahaja: `supabase/candidates/0004_rollback_empty_baseline.sql` — SHA-256 `3129c41b7196162b98d445963093539900e09c5c6e56abbc19469175f0867317` (current checkout; schema-only empty-baseline rollback, not approved).
+- Remediation `rls_auto_enable`: `supabase/candidates/rls_auto_enable_fail_closed.sql` — SHA-256 `63243cbcf2cda933ea08800d3e2a14a6d8d73472a6008d17fbafec095a25f493` (current checkout; includes audited function-body and normalized ACL preconditions). Remediation belum dijalankan.
 
 Kira semula menggunakan `sha256sum` pada checkout/tag release yang diluluskan. Jika hash berbeza satu aksara, hentikan dan minta semakan baharu. Candidate migration **tidak** berada dalam `supabase/migrations`; jangan `db push` candidate yang tidak diluluskan atau salin candidate lain.
 
@@ -24,8 +24,10 @@ Kira semula menggunakan `sha256sum` pada checkout/tag release yang diluluskan. J
 
 1. CTO menamakan operator DB, operator Auth/Cloudflare, reviewer, tarikh/UTC window, had masa, saluran eskalasi, dan menyatakan keputusan eksplisit sama ada menerima aktivasi terus ke production tanpa staging.
 2. Bekukan semua editorial writes dan perubahan Auth/Cloudflare semasa window. Simpan hash/byte tepat tiga fail di atas, versi app yang akan digunakan, project ref, tarikh, operator, dan output setiap langkah dalam change record—bukan di Git/chat.
-3. Dalam Supabase Dashboard, sahkan project ref `mplzoqudbzrevhehghbc`; ambil backup/snapshot DB melalui kemudahan backup/PITR yang tersedia pada plan atau backup organisasi yang diluluskan. Catat ID/masa dan siapa boleh restore. **Jangan teruskan jika tiada restore path yang boleh digunakan.** Ambil juga backup/export Storage objek secara berasingan: backup DB tidak menjamin kandungan bytes dalam object storage pulih bersama DB. Catat Auth settings dan jumlah/identiti akaun melalui Dashboard tanpa menyimpan password, token, invite/recovery URL, atau secrets.
-4. Sebelum perubahan, jalankan SELECT berikut melalui SQL Editor read-only dan simpan hasilnya dalam change record. Query ini merekod state, bukan backup.
+3. **Bukti pemulihan database (bukan Storage):** di Dashboard project `mplzoqudbzrevhehghbc`, buka `Database → Backups` (dan `Point in Time Recovery` jika dipaparkan). Simpan dalam change record yang dilindungi: project ref; plan/feature availability; backup type; timestamp/UTC timezone dan ID bagi snapshot terkini yang mendahului perubahan; retention/earliest/latest restorable time; status/job result; restore target/region; siapa yang berhak menjalankan restore; serta bukti UI bahawa restore action/restore point tersedia. Sahkan dengan operator bahawa prosedur, downtime, DNS/app cutover dan kesan restore telah difahami. Jika restore target boleh disediakan tanpa menyentuh produksi, laksanakan rehearsal restore berasingan dan rekod hasilnya; jangan buat ujian restore yang menimpa DB produksi. Jika Dashboard tiada restore option yang boleh digunakan, jangan GO. **Status setakat review ini: tiada bukti Dashboard/snapshot ID atau restore rehearsal diterima; capability dan masa snapshot belum disahkan.** Connector baca sahaja tidak menyediakan pemeriksaan backup/PITR.
+4. **Bukti pemulihan Storage (asing daripada DB):** melalui Dashboard Storage, inventori semua bucket/object dan metadata; eksport/muat turun bytes objek yang perlu dipulihkan ke lokasi diluluskan di luar project, kekalkan path/bucket dan metadata ACL/content-type, kira checksum manifest dan sahkan fail boleh dibaca serta siapa boleh memulihkannya. Rekod tarikh/UTC, jumlah objek/bytes, destination/retention, checksum dan hasil semakan. Snapshot DB/PITR boleh memulihkan metadata rekod tetapi tidak boleh dianggap sebagai backup bytes object-storage. Jika belum ada eksport bytes yang boleh disahkan, nyatakan secara jelas sebagai gap dan jangan GO untuk kandungan/media sedia ada.
+5. Catat Auth settings dan jumlah/identiti akaun melalui Dashboard tanpa menyimpan password, token, invite/recovery URL, atau secrets. Snapshot DB dan SQL/Git exports hanya bukti tambahan, bukan pengganti restore path.
+6. Sebelum perubahan, jalankan SELECT berikut melalui SQL Editor read-only dan simpan hasilnya dalam change record. Query ini merekod state, bukan backup.
 
 ```sql
 SELECT pg_catalog.current_timestamp AS captured_at,
@@ -75,7 +77,7 @@ Pada checkout dengan dependencies tersedia, jalankan `npm run test:migration`. U
 
 ### 2b. Pelaksanaan produksi selepas approval sahaja
 
-Buka `supabase/candidates/rls_auto_enable_fail_closed.sql` yang hash-nya telah diluluskan dalam Supabase SQL Editor pada ref yang disahkan. Jalankan fail **sebagai satu transaksi lengkap**. SQL mengandungi preflight yang menolak jika role, overload, owner, security metadata atau event trigger telah berubah; `CREATE OR REPLACE`, ACL revocation dan postcondition semuanya rollback bersama jika mana-mana guard gagal. Jangan pecah kepada beberapa statement/transaksi.
+Buka `supabase/candidates/rls_auto_enable_fail_closed.sql` yang hash-nya telah diluluskan dalam Supabase SQL Editor pada ref yang disahkan. Jalankan fail **sebagai satu transaksi lengkap**. SQL mengandungi preflight yang menolak jika role, overload, function-body MD5, normalized ACL, owner, security metadata atau event trigger telah berubah; `CREATE OR REPLACE`, ACL revocation dan postcondition semuanya rollback bersama jika mana-mana guard gagal. Jangan pecah kepada beberapa statement/transaksi.
 
 Kejayaan yang dijangka: transaksi commit tanpa error. Selepas commit, jalankan query verifikasi:
 

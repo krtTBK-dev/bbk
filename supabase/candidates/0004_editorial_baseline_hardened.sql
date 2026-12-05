@@ -1,9 +1,11 @@
 -- REVIEW CANDIDATE ONLY. Keep outside supabase/migrations/ until release approval.
 -- Fresh baseline for the currently empty BBK public schema; never combine with
 -- the incompatible legacy 0001/0002 chain. Not executed on production.
--- Requires a reviewed staging run as postgres, signup disabled, and Auth URLs
--- configured before any account activation. Grant a role only after verifying
--- the one confirmed official account through a trusted operator process.
+-- Requires the isolated PGlite rehearsal, exact SQL review, and read-only
+-- production preflight. Staging is optional; direct production is only allowed
+-- after the approved backup, hash, security, and release gates all pass.
+-- Grant a role only after verifying the one confirmed official account through
+-- a trusted operator process.
 
 BEGIN;
 
