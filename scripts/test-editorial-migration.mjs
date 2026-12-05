@@ -51,6 +51,29 @@ async function rpcSiteContent(payload) {
   return db.query('SELECT public.save_editorial_site_content($1::jsonb) AS payload', [payload]);
 }
 
+// A matching pre-existing Storage bucket must not be adopted: rollback owns
+// only resources that the reviewed baseline created itself.
+const occupiedBucketDb = new PGlite();
+try {
+  await occupiedBucketDb.exec(`
+    CREATE ROLE anon NOLOGIN;
+    CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    CREATE SCHEMA storage;
+    CREATE TABLE storage.buckets (
+      id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL,
+      file_size_limit bigint, allowed_mime_types text[],
+      created_at timestamptz NOT NULL DEFAULT pg_catalog.now()
+    );
+    INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+    VALUES ('newsroom-media','newsroom-media',true,10485760,ARRAY['image/jpeg','image/png','image/webp','image/gif']);
+  `);
+  await assert.rejects(occupiedBucketDb.exec(migration), /newsroom-media bucket already exists/);
+  console.log('PASS: migration refuses to adopt a pre-existing newsroom-media bucket');
+} finally {
+  await occupiedBucketDb.close();
+}
+
 try {
   // Minimal Supabase-compatible auth surface; the test database is an isolated
   // PGlite WASM PostgreSQL instance and has no production network connection.
@@ -62,7 +85,8 @@ try {
     CREATE SCHEMA storage;
     CREATE TABLE storage.buckets (
       id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL,
-      file_size_limit bigint, allowed_mime_types text[]
+      file_size_limit bigint, allowed_mime_types text[],
+      created_at timestamptz NOT NULL DEFAULT pg_catalog.now()
     );
     CREATE TABLE storage.objects (
       id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
@@ -132,6 +156,7 @@ try {
   assert.deepEqual((await db.query("SELECT public, file_size_limit, allowed_mime_types FROM storage.buckets WHERE id='newsroom-media'")).rows[0], {
     public: true, file_size_limit: 10485760, allowed_mime_types: ['image/jpeg','image/png','image/webp','image/gif'],
   });
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_install_manifest WHERE storage_bucket_created_at = (SELECT created_at FROM storage.buckets WHERE id='newsroom-media')")).rows[0].n, 1);
 
   // Table ACL/RLS matrix: anon sees only the public view; authenticated is
   // default-deny until the exact email AND role both match.
@@ -147,6 +172,14 @@ try {
     anon_article_select: false, auth_article_select: true, auth_article_insert: false,
     auth_article_update: false, auth_review_insert: false, anon_view_select: true,
   });
+  const schemaAcl = await db.query(`
+    SELECT pg_catalog.has_schema_privilege('anon','public','USAGE') AS anon_usage,
+           pg_catalog.has_schema_privilege('anon','public','CREATE') AS anon_create,
+           pg_catalog.has_schema_privilege('authenticated','public','USAGE') AS auth_usage,
+           pg_catalog.has_schema_privilege('authenticated','public','CREATE') AS auth_create,
+           pg_catalog.has_schema_privilege('service_role','public','CREATE') AS service_create
+  `);
+  assert.deepEqual(schemaAcl.rows[0], { anon_usage: true, anon_create: false, auth_usage: true, auth_create: false, service_create: false });
   assert.equal((await db.query("SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.editorial_articles'::regclass")).rows[0].relrowsecurity, true);
   assert.equal((await db.query("SELECT relowner::regrole::text AS owner FROM pg_catalog.pg_class WHERE oid='public.public_editorial_articles'::regclass")).rows[0].owner, 'postgres');
 
@@ -292,7 +325,7 @@ try {
   });
 
   console.log('PASS: candidate migration applies in isolated PGlite PostgreSQL');
-  console.log('PASS: function owner/search_path/SECURITY DEFINER/EXECUTE ACL');
+  console.log('PASS: function owner/search_path/SECURITY DEFINER/EXECUTE ACL and public schema privileges');
   console.log('PASS: anon, authenticated-non-editor, email-mismatch, Chief Editor RLS/ACL');
   console.log('PASS: direct table writes denied; other authenticated user cannot alter editor article');
   console.log('PASS: article+review RPC is atomic on review failure');
@@ -307,10 +340,15 @@ try {
     settings: { editorName: 'Ketua Editor', organizationVerified: false, facebookUrl: 'https://www.facebook.com/krttbk', instagramUrl: '', whatsappUrl: '', contactEmail: 'krtbukitkepayang@gmail.com' },
     announcements: [],
   })]);
+  await db.exec("UPDATE storage.buckets SET created_at = created_at + interval '1 second' WHERE id='newsroom-media'");
+  await assert.rejects(db.exec(rollback), /Expected site-content\/bucket\/policy objects differ/);
+  await db.exec('ROLLBACK');
+  await db.exec("UPDATE storage.buckets SET created_at = created_at - interval '1 second' WHERE id='newsroom-media'");
   await db.exec(rollback);
   assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NULL AS gone")).rows[0].gone, true);
+  assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_install_manifest') IS NULL AS gone")).rows[0].gone, true);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM auth.users')).rows[0].n, 2);
-  console.log('PASS: rollback refuses when content exists; empty-baseline rollback retains Auth accounts');
+  console.log('PASS: rollback refuses populated/foreign bucket state; empty-baseline rollback retains Auth accounts');
 } finally {
   await db.close();
 }

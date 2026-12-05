@@ -2,9 +2,9 @@
 
 ## Status
 
-**Kod aplikasi + candidate backend dikemas kini; belum dipasang pada mana-mana Supabase. Jangan deploy, merge, pautkan CLI kepada produksi untuk `db push`, atau laksanakan SQL produksi tanpa kelulusan CTO.** Candidate `candidates/0004_editorial_baseline_hardened.sql` dan rollback `candidates/0004_rollback_empty_baseline.sql` kekal di luar `supabase/migrations/`. Pelan/keputusan staging berada di [`STAGING-VALIDATION-PLAN.md`](STAGING-VALIDATION-PLAN.md).
+**Kod aplikasi + candidate backend dikemas kini; belum dipasang pada mana-mana Supabase. Backend tidak aktif dan belum production-ready. Jangan deploy, merge, pautkan CLI kepada produksi untuk `db push`, atau laksanakan SQL produksi.** Candidate `candidates/0004_editorial_baseline_hardened.sql` dan rollback `candidates/0004_rollback_empty_baseline.sql` kekal di luar `supabase/migrations/`. Pelan staging berada di [`STAGING-VALIDATION-PLAN.md`](STAGING-VALIDATION-PLAN.md), pelan aktivasi tertangguh approval di [`PRODUCTION-ACTIVATION-PLAN.md`](PRODUCTION-ACTIVATION-PLAN.md), dan peta persistence/fungsi lokal di [`EDITORIAL-BACKEND-MAP.md`](EDITORIAL-BACKEND-MAP.md).
 
-Audit Supabase read-only yang telah direkodkan pada 2026-12-05: projek `mplzoqudbzrevhehghbc` sihat, sejarah migration kosong, tiada relasi dalam `public`, `auth.users` kosong, tiada bucket Storage, signup dimatikan, `site_url=http://localhost:3000`, dan `uri_allow_list` kosong. `public` memberi USAGE tetapi bukan CREATE kepada role API. Default ACL `postgres` untuk objek baharu meluaskan hak `anon`, `authenticated` dan `service_role`; migration ini revoke ACL setiap objek sebelum grant khusus. Tiada tetapan/Auth/DB/Cloudflare produksi diubah.
+Snapshot audit read-only bertarikh 2026-12-05 merekodkan projek `mplzoqudbzrevhehghbc` sihat, migration history kosong, tiada relasi dalam `public`, `auth.users` kosong, tiada bucket Storage, signup dimatikan, `site_url=http://localhost:3000`, dan `uri_allow_list` kosong. Integrasi Supabase semasa mengesahkan servis sihat, migration list masih kosong dan Auth config di atas; ia tidak membaca SQL/jadual/users/buckets. Anggap inventori objek lama sebagai snapshot sehingga operator mengesahkannya semula. `public` ketika snapshot memberi USAGE tetapi bukan CREATE kepada role API. Default ACL `postgres` untuk objek baharu meluaskan hak `anon`, `authenticated` dan `service_role`; migration ini revoke ACL setiap objek sebelum grant khusus. Tiada tetapan/Auth/DB/Cloudflare produksi diubah.
 
 Tiada projek staging muncul dalam senarai projek Supabase yang disambungkan. Oleh itu, keputusan di bawah ialah ujian pada PostgreSQL sementara PGlite — **bukan** validasi sebenar PostgREST/Supabase Auth dan bukan pensijilan keselamatan produksi. Projek staging sebenar masih wajib sebelum kelulusan pemasangan produksi.
 
@@ -21,7 +21,7 @@ npm run test:migration
 
 Keputusan yang diperoleh (PGlite PostgreSQL WASM, local only):
 
-- Candidate baseline, RLS/ACL, rollback fail-closed, view awam, RPC kandungan laman, soft-delete artikel dan polisi Storage bucket diuji pada DB sementara.
+- Candidate baseline, RLS/ACL, rollback fail-closed, view awam, RPC kandungan laman, soft-delete artikel, polisi Storage dan pemilikan bucket melalui manifest diuji pada DB sementara.
 - `anon`: boleh membaca view awam sahaja; tidak boleh membaca jadual editorial, memanggil helper/RPC, atau menulis.
 - `authenticated` tanpa role: RLS memulangkan 0 rekod; RPC ditolak.
 - UUID yang mempunyai role tetapi JWT email tidak sepadan tetap ditolak.
@@ -32,7 +32,9 @@ Keputusan yang diperoleh (PGlite PostgreSQL WASM, local only):
 - RPC simpan tetapan/pengumuman menolak panggilan bukan editor dan nilai organizationVerified yang diubah editor; public view hanya memulangkan pengumuman aktif.
 - Fungsi soft-delete menandakan artikel dipadam, menyembunyikannya daripada bacaan biasa dan mencipta review audit dalam transaksi yang sama.
 - Polisi mock Storage membenarkan bacaan objek awam bucket newsroom-media dan menolak penulisan anon/pengguna biasa.
-- Rollback ditolak apabila artikel/review/media, pengumuman/tetapan bukan default, atau objek Storage masih wujud; rollback empty-baseline mengekalkan baris `auth.users`.
+- Candidate tidak mencipta atau memanggil `public.rls_auto_enable()`; ujian tempatan mengesahkan fungsi itu tiada dalam candidate sahaja. Kehadiran/definisi/ACL pada DB sebenar belum diperiksa kerana SQL produksi tidak dijalankan.
+- Migration menolak bucket `newsroom-media` prasedia (walaupun konfigurasinya sama) supaya rollback tidak mengambil alih resource luar. Manifest dalaman mengikat timestamp bucket yang dicipta candidate; rollback ditolak jika bucket diganti/diubah.
+- Rollback ditolak apabila artikel/review/media, pengumuman/tetapan bukan default, objek Storage masih wujud, atau manifest/bucket/polisi tidak sepadan; rollback empty-baseline mengekalkan baris `auth.users`.
 
 Harness ini bukan emulator PostgREST: staging mesti mengesahkan penerbitan view/API, JWT Auth sebenar, grant schema/cache PostgREST, dan redirects Auth sebelum produksi.
 
@@ -67,7 +69,7 @@ Schema `public` sendiri tidak diberi CREATE kepada API roles; direct table write
 - `public.is_bbk_chief_editor()`, `save_editorial_change(jsonb,jsonb)`, `delete_editorial_article(text,text)`, dan `save_editorial_site_content(jsonb)` menggunakan `SECURITY DEFINER`, `SET search_path = pg_catalog`, nama objek qualified dan owner `postgres`.
 - Helper menyemak JWT email tepat bersama `auth.users.email_confirmed_at` dan role row. Editor API juga memeriksa e-mel sah dan baris peranan.
 - Save artikel+review, soft-delete+review dan site-content masing-masing menggunakan satu RPC transaksional. `PUBLIC`, `anon`, `service_role` tiada EXECUTE; `authenticated` sahaja diberi EXECUTE dan identiti disemak di dalam fungsi.
-- `rls_auto_enable()` tidak ditakrifkan atau dipanggil dalam candidate. RLS diaktifkan secara eksplisit pada setiap jadual editorial; polisi `storage.objects` juga dinyatakan eksplisit. Tiada trigger dinamik untuk menukar polisi RLS secara senyap.
+- `rls_auto_enable()` tidak ditakrifkan atau dipanggil dalam candidate. RLS diaktifkan secara eksplisit pada setiap jadual editorial; polisi `storage.objects` juga dinyatakan eksplisit. Tiada trigger dinamik dibuat oleh candidate. Kewujudan/ACL fungsi bernama sama pada DB sebenar tidak dapat disahkan tanpa SQL; pelan remediation berasaskan audit ada di [`PRODUCTION-ACTIVATION-PLAN.md`](PRODUCTION-ACTIVATION-PLAN.md).
 - `editorial_roles` hanya menerima `chief_editor`, unique index membenarkan paling banyak seorang. Tidak ada RPC/bootstrap awam.
 - API artikel menggunakan RPC tersebut. Endpoint sejarah hanya GET; POST memulangkan 405. Artikel tidak boleh ditulis melalui table REST secara terus.
 - Ujian sementara mengesahkan owner, `prosecdef`, `proconfig`, EXECUTE ACL, RLS, direct-write denial dan atomic rollback. Ujian owner `postgres` masih perlu diulang pada projek staging sebenar serta identiti role yang digunakan oleh CLI.
@@ -95,61 +97,15 @@ Schema `public` sendiri tidak diberi CREATE kepada API roles; direct table write
 
 PGlite telah menguji tingkah laku PostgreSQL fungsi/ACL/RLS dengan role/auth shim, tetapi belum menggantikan langkah 4–8.
 
-## Konfigurasi Auth produksi — prosedur sahaja, belum dilakukan
+## Auth produksi dan provisioning akaun — prosedur sahaja, belum dilakukan
 
-Selepas staging lulus dan ada kelulusan release:
+Konfigurasi Auth yang dibaca read-only semasa masih `site_url=http://localhost:3000`, redirect allow-list kosong, signup disabled, email enabled, auto-confirm disabled dan password minimum 6 aksara. Jangan ubah sekarang. Hostname Cloudflare kanonik belum disahkan; jangan anggap URL contoh/preview sebagai production. Urutan URL/redirect, password policy minimum 12, invite satu akaun rasmi, dan SQL grant role guarded diterangkan secara tunggal di [`PRODUCTION-ACTIVATION-PLAN.md`](PRODUCTION-ACTIVATION-PLAN.md). Tiada akaun dicipta, Auth diubah atau password disimpan oleh agent.
 
-1. Dalam Supabase Dashboard projek produksi, Auth → URL Configuration: set **Site URL** kepada `https://bbk.krtbukitkepayang.workers.dev` (tiada slash di hujung).
-2. Additional Redirect URLs: tambah laluan callback HTTPS tepat `https://bbk.krtbukitkepayang.workers.dev/auth/callback`. Jangan tambah wildcard atau preview origins. Aplikasi menghantar pemulihan ke callback itu dengan `next=/reset-password`; uji bahawa URL query ini diterima semasa staging. Jika Supabase memerlukan padanan query eksplisit, tambah hanya URI callback penuh yang diperhatikan dalam e-mel staging.
-3. Kekalkan public signup disabled. Pastikan Email provider aktif, confirmation/recovery email berfungsi, dan dasar kata laluan minimum sekurang-kurangnya 12 aksara selaras dengan UI. Jangan hidupkan auto-confirm atau anonymous sign-in.
-4. Tetapkan `NEXT_PUBLIC_SITE_URL=https://bbk.krtbukitkepayang.workers.dev` dalam persekitaran build Worker dan set URL projek + publishable/anon key yang betul selepas staging. Jangan letak service-role key pada klien. Tiada tetapan Cloudflare diubah sekarang; sebarang Worker env/deployment memerlukan kelulusan berasingan.
-5. Uji login email/password, sign-out, password recovery → `/auth/callback?next=/reset-password` → password update → `/admin`. Pastikan callback tidak menerima `next` luar allow-list dan role guard kekal menolak alamat lain.
+## Arahan pemasangan produksi berurutan — approval gate sahaja
 
-## Provisioning akaun rasmi tanpa password hardcoded
+**Jangan jalankan sekarang.** Prosedur berautoriti, hash, read-only preflight, remediation amaran `rls_auto_enable()`, backup, migration staging/produksi, provisioning role, Auth URLs, acceptance dan rollback berada di [`PRODUCTION-ACTIVATION-PLAN.md`](PRODUCTION-ACTIVATION-PLAN.md). Skrip acceptance staging ialah `npm run test:editorial-acceptance`; checklist browser sepuluh kes berada di [`STAGING-VALIDATION-PLAN.md`](STAGING-VALIDATION-PLAN.md).
 
-Selepas migration berada di staging/produksi dan Auth URL lulus semakan, gunakan Supabase Dashboard → Authentication → Users untuk **invite/create** `krtbukitkepayang@gmail.com` melalui aliran e-mel rasmi. Pemilik akaun menetapkan password sendiri melalui pautan recovery/activation. Jangan gunakan `create user` yang menetapkan password dalam SQL, jangan masukkan password dalam source code, dan jangan gunakan akaun demo.
-
-Selepas pengguna mengesahkan e-mel, operator yang dipercayai mengesahkan alamat/UUID dalam Dashboard. Barulah role diberikan melalui transaksi operator-only yang guarded berikut (tiada password terlibat). Jalankan hanya selepas semua staging gate dan release approval selesai:
-
-```sql
-BEGIN;
-DO $provision$
-DECLARE
-  v_user_id uuid;
-  v_count integer;
-BEGIN
-  SELECT count(*), min(id::text)::uuid
-    INTO v_count, v_user_id
-    FROM auth.users
-   WHERE lower(btrim(email)) = 'krtbukitkepayang@gmail.com'
-     AND email_confirmed_at IS NOT NULL;
-  IF v_count <> 1 OR v_user_id IS NULL THEN
-    RAISE EXCEPTION 'Perlu tepat satu akaun rasmi yang telah disahkan';
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.editorial_roles WHERE role = 'chief_editor') THEN
-    RAISE EXCEPTION 'Role Ketua Editor sudah diberikan; hentikan dan audit dahulu';
-  END IF;
-  INSERT INTO public.editorial_roles(user_id, role)
-  VALUES (v_user_id, 'chief_editor');
-END;
-$provision$;
-COMMIT;
-```
-
-Ini SQL provisioning candidate untuk transaksi admin selepas validasi, bukan arahan untuk dijalankan sekarang. Selepas itu, sahkan `user_id`, email confirmed, satu role row, dan login dengan akaun rasmi sahaja.
-
-## Arahan pemasangan produksi berurutan — release gate sahaja
-
-**Jangan jalankan sekarang.** Projek staging sebenar dan browser-level acceptance belum selesai.
-
-1. Lengkapkan keseluruhan prosedur staging; dapatkan semakan bebas migration/security dan kelulusan eksplisit untuk produksi.
-2. Buat backup/PITR checkpoint dan rekod baseline produksi. Ulang preflight read-only: migration history kosong, tiada relation `public`, tiada data/role, Auth signup off; jika keadaan berbeza daripada audit, berhenti dan reka migration baru (jangan guna baseline kosong ini).
-3. Dalam release branch yang diluluskan, buat timestamp migration: `supabase migration new bbk_editorial_baseline`. Salin **fail 0004 yang diuji tepat** ke fail timestamp itu dan bandingkan byte-for-byte. Pastikan folder migration tiada 0001/0002 legacy.
-4. Paut CLI ke ref produksi yang telah disahkan secara berasingan: `supabase link --project-ref mplzoqudbzrevhehghbc`. Jalankan `supabase migration list --linked` dan semak target/ref sebelum sebarang push.
-5. Jalankan `supabase db push --dry-run --linked`; semak hanya migration baseline yang dijangka. Jika tool meminta reset, perubahan tambahan, atau menunjukkan chain lain, batalkan.
-6. Selepas kelulusan kedua daripada operator/approver, jalankan `supabase db push --linked` melalui pipeline terkawal. Simpan output dan jalankan `supabase migration list --linked`; sahkan jadual/policies/grants/view/function owners di produksi.
-7. Tetapkan Site URL/redirect Auth mengikut bahagian di atas (signup kekal disabled), kemudian invite akaun rasmi dan beri role menggunakan provisioning transaction yang guarded. Jangan deploy Worker pada langkah ini.
-8. Uji login, read/write atomik, role deny, public URL, Auth recovery dan browser kedua pada konfigurasi calon tanpa membuka portal umum lebih awal. Deployment Worker ialah release berasingan dengan kelulusan tersendiri.
+Arahan CTO terkini melarang SQL produksi, perubahan Auth, provisioning akaun dan Cloudflare/deployment tanpa approval berasingan. Jangan guna kaedah schema scratch produksi. Backend kekal **BELUM AKTIF** sehingga migrasi, akaun rasmi dan acceptance Supabase sebenar selesai.
 
 ## Rollback dan pemulihan
 

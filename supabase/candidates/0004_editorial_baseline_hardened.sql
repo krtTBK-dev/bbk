@@ -7,6 +7,21 @@
 
 BEGIN;
 
+-- Public API roles need schema lookup for the explicitly granted views/RPCs,
+-- but must never create objects that bypass this reviewed baseline.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC, anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+
+-- Never adopt an existing object in Storage. The rollback is allowed to remove
+-- only the bucket this baseline created itself.
+DO $bucket_preflight$
+BEGIN
+  IF EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'newsroom-media') THEN
+    RAISE EXCEPTION 'newsroom-media bucket already exists; stop and inspect ownership';
+  END IF;
+END;
+$bucket_preflight$;
+
 CREATE TABLE public.editorial_roles (
   user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   role text NOT NULL CHECK (role = 'chief_editor'),
@@ -77,17 +92,26 @@ VALUES ('global', pg_catalog.jsonb_build_object(
   'announcements', '[]'::jsonb
 ));
 
+-- Internal ownership record lets rollback prove that the bucket it would drop
+-- is the same bucket created by this exact baseline, not a later replacement.
+CREATE TABLE public.editorial_install_manifest (
+  id text PRIMARY KEY CHECK (id = '0004_editorial_baseline_hardened'),
+  storage_bucket_created_at timestamptz NOT NULL
+);
+
 ALTER TABLE public.editorial_roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_articles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_media ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_reviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_site_content ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.editorial_install_manifest ENABLE ROW LEVEL SECURITY;
 
 -- The live project's observed default ACLs grant API roles broad rights on
 -- postgres-created objects. Revoke on every object before applying least grants.
 REVOKE ALL PRIVILEGES ON TABLE
   public.editorial_roles, public.editorial_articles,
-  public.editorial_media, public.editorial_reviews, public.editorial_site_content
+  public.editorial_media, public.editorial_reviews, public.editorial_site_content,
+  public.editorial_install_manifest
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE FUNCTION public.is_bbk_chief_editor()
@@ -456,8 +480,7 @@ GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
 -- Public reads are intentional for published image assets; only the one
 -- authenticated Chief Editor may create, update, or remove objects in this bucket.
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES ('newsroom-media', 'newsroom-media', true, 10485760, ARRAY['image/jpeg','image/png','image/webp','image/gif'])
-ON CONFLICT (id) DO NOTHING;
+VALUES ('newsroom-media', 'newsroom-media', true, 10485760, ARRAY['image/jpeg','image/png','image/webp','image/gif']);
 DO $storage_preflight$
 BEGIN
   IF NOT EXISTS (
@@ -470,6 +493,9 @@ BEGIN
   END IF;
 END;
 $storage_preflight$;
+INSERT INTO public.editorial_install_manifest (id, storage_bucket_created_at)
+SELECT '0004_editorial_baseline_hardened', created_at
+  FROM storage.buckets WHERE id = 'newsroom-media';
 CREATE POLICY newsroom_media_public_read
   ON storage.objects FOR SELECT TO anon, authenticated
   USING (bucket_id = 'newsroom-media');

@@ -1596,6 +1596,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .media-storage-note span { font-size: .6875rem; color: var(--muted); }
 .media-local-warning { display: flex; gap: 8px; padding: 10px 12px; background: #FFF9EC; border: 1px solid var(--gold); font-size: .75rem; color: #6B5A2E; line-height: 1.5; }
 .media-local-warning svg { flex: 0 0 auto; margin-top: 1px; }
+.media-local-warning.media-storage-ready { background: #EEF7F1; border-color: #9AC7A8; color: #28543A; }
 .media-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--line); }
 .media-card { display: grid; align-content: start; background: var(--white); }
 .media-thumbnail { position: relative; background: var(--pale-deep); }

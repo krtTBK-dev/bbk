@@ -10,7 +10,8 @@
     "start": "next start -H 0.0.0.0",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:migration": "node scripts/test-editorial-migration.mjs"
+    "test:migration": "node scripts/test-editorial-migration.mjs",
+    "test:editorial-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

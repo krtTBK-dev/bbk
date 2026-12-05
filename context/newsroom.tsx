@@ -45,6 +45,7 @@ type PublishAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract';
 interface NewsroomContextValue extends NewsroomState {
   hydrated: boolean;
   storageError: string;
+  storageConfigured: boolean | null;
   publishedArticles: Article[];
   activeRole: 'editor' | 'reporter';
   activeReporterId: string;
@@ -89,6 +90,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<NewsroomState>(initialNewsroomState);
   const [hydrated, setHydrated] = useState(!backendEnabled);
   const [storageError, setStorageError] = useState(backendEnabled ? '' : 'Pangkalan data editorial belum dikonfigurasi. Perubahan newsroom tidak akan disimpan.');
+  const [storageConfigured, setStorageConfigured] = useState<boolean | null>(backendEnabled ? null : false);
   const [activeRole, setActiveRoleState] = useState<'editor' | 'reporter'>('editor');
   const [activeReporterId, setActiveReporterIdState] = useState('reporter-1');
 
@@ -112,8 +114,13 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
             fetch('/api/editorial/reviews', { cache: 'no-store' }),
           ]);
           if (mediaResponse.ok) {
-            const { media } = await mediaResponse.json();
-            if (!cancelled) setState((current) => ({ ...current, media }));
+            const { media, storageConfigured: configured } = await mediaResponse.json();
+            if (!cancelled) {
+              setState((current) => ({ ...current, media }));
+              setStorageConfigured(configured === true);
+            }
+          } else if (!cancelled) {
+            setStorageConfigured(false);
           }
           if (reviewResponse.ok) {
             const { reviews } = await reviewResponse.json();
@@ -124,6 +131,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (!cancelled) {
           setState((current) => ({ ...current, articles: [] }));
+          if (window.location.pathname.startsWith('/admin')) setStorageConfigured(false);
           setStorageError(error instanceof Error ? error.message : 'Supabase tidak dapat dicapai.');
         }
       } finally {
@@ -374,7 +382,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const publishedArticles = useMemo(() => state.articles.filter((article) => isPublicArticle(article)).sort((a, b) => new Date(b.publishedAt!).getTime() - new Date(a.publishedAt!).getTime()), [state.articles]);
 
   const value: NewsroomContextValue = {
-    ...state, hydrated, storageError, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
+    ...state, hydrated, storageError, storageConfigured, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
     createAssignment, updateAssignmentStatus, saveReport, updateArticle, reviewArticle, publishArticle, deleteArticle,
     addAnnouncement, toggleAnnouncement, deleteAnnouncement, addMedia, uploadMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
     updateSettings, updateReporter, addReporter, removeReporter, verifyBureauInformation,

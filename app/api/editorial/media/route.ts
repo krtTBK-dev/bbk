@@ -4,18 +4,24 @@ import { categories } from '@/lib/data';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 import type { MediaAsset } from '@/lib/types';
 
-export async function GET() {
-  const editor = await getVerifiedEditor();
-  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
-  const { data, error } = await editor.supabase.from('editorial_media').select('payload').is('deleted_at', null).order('created_at', { ascending: false });
-  if (error) return NextResponse.json({ error: 'Media tidak dapat dimuat.' }, { status: 503 });
-  return NextResponse.json({ media: (data ?? []).map((row) => row.payload) }, { headers: { 'Cache-Control': 'no-store' } });
-}
-
 const mediaBucket = 'newsroom-media';
 const uploadTypes: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
 };
+
+export async function GET() {
+  const editor = await getVerifiedEditor();
+  if (!editor) return NextResponse.json({ error: 'Akses Ketua Editor diperlukan.' }, { status: 403 });
+  const [{ data, error }, storageProbe] = await Promise.all([
+    editor.supabase.from('editorial_media').select('payload').is('deleted_at', null).order('created_at', { ascending: false }),
+    editor.supabase.storage.from(mediaBucket).list('editorial', { limit: 1 }),
+  ]);
+  if (error) return NextResponse.json({ error: 'Media tidak dapat dimuat.' }, { status: 503 });
+  return NextResponse.json({
+    media: (data ?? []).map((row) => row.payload),
+    storageConfigured: !storageProbe.error,
+  }, { headers: { 'Cache-Control': 'no-store' } });
+}
 
 /** Authenticated server-side upload: the user's JWT is used, never a service key. */
 export async function POST(request: Request) {
