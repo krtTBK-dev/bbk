@@ -74,6 +74,55 @@ try {
   await occupiedBucketDb.close();
 }
 
+// Local rehearsal of the live event-trigger ACL remediation. Direct API-role
+// EXECUTE is revoked while the postgres-owned event trigger still enforces RLS.
+const rlsAutoDb = new PGlite();
+try {
+  await rlsAutoDb.exec(`
+    CREATE ROLE anon NOLOGIN;
+    CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $function$
+    DECLARE cmd record; tbl name;
+    BEGIN
+      FOR cmd IN
+        SELECT * FROM pg_event_trigger_ddl_commands()
+        WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
+          AND object_type IN ('table','partitioned table')
+      LOOP
+        IF cmd.schema_name = 'public' THEN
+          BEGIN
+            SELECT c.relname INTO tbl FROM pg_catalog.pg_class c WHERE c.oid = cmd.objid;
+            EXECUTE format('alter table if exists %I.%I enable row level security', cmd.schema_name, tbl);
+          EXCEPTION WHEN OTHERS THEN
+            RAISE LOG 'rls_auto_enable local rehearsal failure';
+          END;
+        END IF;
+      END LOOP;
+    END;
+    $function$;
+    CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
+      WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO')
+      EXECUTE FUNCTION public.rls_auto_enable();
+    GRANT EXECUTE ON FUNCTION public.rls_auto_enable() TO PUBLIC, anon, authenticated, service_role;
+    REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated, service_role;
+    GRANT USAGE, CREATE ON SCHEMA public TO authenticated;
+  `);
+  const liveRoleAcl = (await rlsAutoDb.query(`
+    SELECT pg_catalog.has_function_privilege('postgres','public.rls_auto_enable()','EXECUTE') AS owner_exec,
+           pg_catalog.has_function_privilege('anon','public.rls_auto_enable()','EXECUTE') AS anon_exec,
+           pg_catalog.has_function_privilege('authenticated','public.rls_auto_enable()','EXECUTE') AS auth_exec,
+           pg_catalog.has_function_privilege('service_role','public.rls_auto_enable()','EXECUTE') AS service_exec
+  `)).rows[0];
+  assert.deepEqual(liveRoleAcl, { owner_exec: true, anon_exec: false, auth_exec: false, service_exec: false });
+  await rlsAutoDb.exec('SET ROLE authenticated; CREATE TABLE public.rls_auto_enable_revoke_probe(id integer); RESET ROLE;');
+  assert.equal((await rlsAutoDb.query("SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.rls_auto_enable_revoke_probe'::regclass")).rows[0].relrowsecurity, true);
+  console.log('PASS: local event-trigger rehearsal works after revoking API-role EXECUTE; postgres owner remains authorized');
+} finally {
+  await rlsAutoDb.close();
+}
+
 try {
   // Minimal Supabase-compatible auth surface; the test database is an isolated
   // PGlite WASM PostgreSQL instance and has no production network connection.
@@ -340,15 +389,52 @@ try {
     settings: { editorName: 'Ketua Editor', organizationVerified: false, facebookUrl: 'https://www.facebook.com/krttbk', instagramUrl: '', whatsappUrl: '', contactEmail: 'krtbukitkepayang@gmail.com' },
     announcements: [],
   })]);
-  await db.exec("UPDATE storage.buckets SET created_at = created_at + interval '1 second' WHERE id='newsroom-media'");
-  await assert.rejects(db.exec(rollback), /Expected site-content\/bucket\/policy objects differ/);
-  await db.exec('ROLLBACK');
-  await db.exec("UPDATE storage.buckets SET created_at = created_at - interval '1 second' WHERE id='newsroom-media'");
   await db.exec(rollback);
   assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NULL AS gone")).rows[0].gone, true);
   assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_install_manifest') IS NULL AS gone")).rows[0].gone, true);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM auth.users')).rows[0].n, 2);
-  console.log('PASS: rollback refuses populated/foreign bucket state; empty-baseline rollback retains Auth accounts');
+  console.log('PASS: rollback succeeds with original Storage policy definitions and retains Auth accounts');
+
+  // Reinstall in the isolated PGlite instance to exercise rollback refusal paths.
+  await db.exec(migration);
+  await db.exec(`INSERT INTO public.editorial_roles(user_id, role) VALUES ('${officialId}','chief_editor')`);
+
+  await db.exec("ALTER POLICY newsroom_media_public_read ON storage.objects USING (bucket_id = 'changed-bucket')");
+  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
+  await db.exec('ROLLBACK');
+  console.log('PASS: rollback refuses a changed USING expression');
+  await db.exec("ALTER POLICY newsroom_media_public_read ON storage.objects USING (bucket_id = 'newsroom-media')");
+
+  await db.exec("ALTER POLICY newsroom_media_chief_editor_insert ON storage.objects WITH CHECK (bucket_id = 'newsroom-media')");
+  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
+  await db.exec('ROLLBACK');
+  console.log('PASS: rollback refuses a changed WITH CHECK expression');
+  await db.exec("ALTER POLICY newsroom_media_chief_editor_insert ON storage.objects WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())");
+
+  await db.exec('ALTER POLICY newsroom_media_chief_editor_insert ON storage.objects TO anon, authenticated');
+  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
+  await db.exec('ROLLBACK');
+  console.log('PASS: rollback refuses a changed policy role grant');
+  await db.exec('ALTER POLICY newsroom_media_chief_editor_insert ON storage.objects TO authenticated');
+
+  const ownedBucketCreatedAt = (await db.query("SELECT storage_bucket_created_at FROM public.editorial_install_manifest WHERE id='0004_editorial_baseline_hardened'")).rows[0].storage_bucket_created_at;
+  await db.query("DELETE FROM storage.buckets WHERE id='newsroom-media'");
+  await db.query(`INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types,created_at)
+    VALUES ('newsroom-media','newsroom-media',true,10485760,ARRAY['image/jpeg','image/png','image/webp','image/gif'], $1::timestamptz + interval '1 second')`, [ownedBucketCreatedAt]);
+  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
+  await db.exec('ROLLBACK');
+  console.log('PASS: rollback refuses a replacement bucket not created by 0004');
+  await db.query("DELETE FROM storage.buckets WHERE id='newsroom-media'");
+  await db.query(`INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types,created_at)
+    VALUES ('newsroom-media','newsroom-media',true,10485760,ARRAY['image/jpeg','image/png','image/webp','image/gif'], $1::timestamptz)`, [ownedBucketCreatedAt]);
+
+  // Dropping/recreating a byte-for-byte identical policy makes a new pg_policy
+  // catalog object. The manifest OID check must still refuse to drop that row.
+  await db.exec('DROP POLICY newsroom_media_public_read ON storage.objects');
+  await db.exec("CREATE POLICY newsroom_media_public_read ON storage.objects FOR SELECT TO anon, authenticated USING (bucket_id = 'newsroom-media')");
+  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
+  await db.exec('ROLLBACK');
+  console.log('PASS: rollback refuses a same-definition policy replaced by a foreign catalog object');
 } finally {
   await db.close();
 }

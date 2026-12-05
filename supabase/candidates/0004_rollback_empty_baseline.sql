@@ -21,19 +21,87 @@ BEGIN
      OR pg_catalog.to_regclass('storage.objects') IS NULL THEN
     RAISE EXCEPTION 'Expected 0004 objects are incomplete; stop and inspect manually';
   END IF;
+
+  -- Refuse changed/replaced buckets or policies. Policy OIDs in the manifest
+  -- prove the four current rows are the exact catalog objects created by 0004;
+  -- pg_policies comparisons verify their complete effective definitions.
   IF (SELECT count(*) FROM public.editorial_site_content) <> 1
+     OR (SELECT count(*) FROM public.editorial_install_manifest) <> 1
      OR NOT EXISTS (
-       SELECT 1 FROM storage.buckets AS b
+       SELECT 1
+       FROM storage.buckets AS b
        JOIN public.editorial_install_manifest AS m
          ON m.id = '0004_editorial_baseline_hardened'
         AND m.storage_bucket_created_at = b.created_at
-        WHERE b.id = 'newsroom-media' AND b.public IS TRUE
-          AND b.file_size_limit = 10485760
-          AND b.allowed_mime_types = ARRAY['image/jpeg','image/png','image/webp','image/gif']::text[]
+        AND m.storage_policy_oids = ARRAY(
+          SELECT p.oid
+          FROM pg_catalog.pg_policy AS p
+          WHERE p.polrelid = 'storage.objects'::regclass
+            AND p.polname::text = ANY (ARRAY[
+              'newsroom_media_public_read',
+              'newsroom_media_chief_editor_insert',
+              'newsroom_media_chief_editor_update',
+              'newsroom_media_chief_editor_delete'
+            ])
+          ORDER BY p.polname
+        )
+       WHERE b.id = 'newsroom-media'
+         AND b.name = 'newsroom-media'
+         AND b.public IS TRUE
+         AND b.file_size_limit = 10485760
+         AND b.allowed_mime_types = ARRAY['image/jpeg','image/png','image/webp','image/gif']::text[]
      )
-     OR (SELECT count(*) FROM pg_catalog.pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname LIKE 'newsroom_media_%') <> 4 THEN
-    RAISE EXCEPTION 'Expected site-content/bucket/policy objects differ; stop and inspect manually';
+     OR (SELECT count(*) FROM pg_catalog.pg_policies
+          WHERE schemaname = 'storage' AND tablename = 'objects'
+            AND policyname LIKE 'newsroom_media_%') <> 4
+     OR EXISTS (
+       WITH expected(policyname, schemaname, tablename, permissive, cmd, roles, using_expr, check_expr) AS (
+         VALUES
+           ('newsroom_media_public_read'::text, 'storage'::text, 'objects'::text, 'PERMISSIVE'::text,
+            'SELECT'::text, ARRAY['anon','authenticated']::text[],
+            'bucket_id=''newsroom-media''::text'::text, ''::text),
+           ('newsroom_media_chief_editor_insert'::text, 'storage'::text, 'objects'::text, 'PERMISSIVE'::text,
+            'INSERT'::text, ARRAY['authenticated']::text[], ''::text,
+            'bucket_id=''newsroom-media''::textandis_bbk_chief_editor'::text),
+           ('newsroom_media_chief_editor_update'::text, 'storage'::text, 'objects'::text, 'PERMISSIVE'::text,
+            'UPDATE'::text, ARRAY['authenticated']::text[],
+            'bucket_id=''newsroom-media''::textandis_bbk_chief_editor'::text,
+            'bucket_id=''newsroom-media''::textandis_bbk_chief_editor'::text),
+           ('newsroom_media_chief_editor_delete'::text, 'storage'::text, 'objects'::text, 'PERMISSIVE'::text,
+            'DELETE'::text, ARRAY['authenticated']::text[],
+            'bucket_id=''newsroom-media''::textandis_bbk_chief_editor'::text, ''::text)
+       ), actual AS (
+         SELECT policyname::text AS policyname,
+                schemaname::text AS schemaname,
+                tablename::text AS tablename,
+                permissive::text AS permissive,
+                cmd::text AS cmd,
+                ARRAY(SELECT r::text FROM pg_catalog.unnest(roles) AS r ORDER BY r::text) AS roles,
+                pg_catalog.lower(pg_catalog.regexp_replace(
+                  pg_catalog.replace(COALESCE(qual, ''), 'public.', ''), '[[:space:]()]', '', 'g'
+                )) AS using_expr,
+                pg_catalog.lower(pg_catalog.regexp_replace(
+                  pg_catalog.replace(COALESCE(with_check, ''), 'public.', ''), '[[:space:]()]', '', 'g'
+                )) AS check_expr
+         FROM pg_catalog.pg_policies
+         WHERE schemaname = 'storage' AND tablename = 'objects'
+           AND policyname LIKE 'newsroom_media_%'
+       )
+       SELECT 1
+       FROM expected AS e
+       FULL OUTER JOIN actual AS a USING (policyname)
+       WHERE e.policyname IS NULL OR a.policyname IS NULL
+          OR e.schemaname IS DISTINCT FROM a.schemaname
+          OR e.tablename IS DISTINCT FROM a.tablename
+          OR e.permissive IS DISTINCT FROM a.permissive
+          OR e.cmd IS DISTINCT FROM a.cmd
+          OR e.roles IS DISTINCT FROM a.roles
+          OR e.using_expr IS DISTINCT FROM a.using_expr
+          OR e.check_expr IS DISTINCT FROM a.check_expr
+     ) THEN
+    RAISE EXCEPTION 'Storage bucket ownership or policy definition changed; rollback refused';
   END IF;
+
   IF EXISTS (SELECT 1 FROM public.editorial_articles)
      OR EXISTS (SELECT 1 FROM public.editorial_reviews)
      OR EXISTS (SELECT 1 FROM public.editorial_media)

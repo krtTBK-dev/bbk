@@ -4,14 +4,14 @@
 
 Pemeriksaan senarai projek Supabase yang boleh dicapai pada 2026-12-05 memulangkan **satu projek sahaja**: `mplzoqudbzrevhehghbc` (`krtTBK-dev's Project`, `ap-northeast-2`, ACTIVE_HEALTHY). Itu projek produksi yang dilarang untuk fasa ini. Tiada projek staging berasingan ditemui.
 
-Tiada projek baharu/branch dicipta, tiada SQL dijalankan, tiada akaun atau tetapan Auth diubah, dan tiada deploy dibuat. Jangan gunakan `create_project`, `create_branch`, `create_migration`, `execute_query`, atau `push_branch` sehingga prasyarat dan kebenaran pemilik projek jelas. Khususnya, jika staging memerlukan pelan berbayar, dapatkan kelulusan pemilik dahulu; jangan cuba bypass sekatan pelan melalui branch/projek lain.
+Tiada projek baharu/branch dicipta, tiada DDL/DML dijalankan, tiada akaun atau tetapan Auth diubah, dan tiada deploy dibuat. Satu `SELECT` katalog read-only dijalankan khusus untuk audit `public.rls_auto_enable()`; hasil ada di [`RLS-AUTO-ENABLE-AUDIT.md`](RLS-AUTO-ENABLE-AUDIT.md). Tiada tool perubahan projek/migration digunakan. Khususnya, jika staging memerlukan pelan berbayar, dapatkan kelulusan pemilik dahulu; jangan cuba bypass sekatan pelan melalui branch/projek lain.
 
 ## Hash calon yang akan diuji
 
 Hash SHA-256 fail pada workspace semasa:
 
-- Migration `candidates/0004_editorial_baseline_hardened.sql`: `b3d55c936146d49e0da370421db46d4fede2f1326fc92a5652bf82302a8bfcb4`
-- Rollback `candidates/0004_rollback_empty_baseline.sql`: `d91fd78a15cd132a3613fc60e70c55e115319763fa40e98807ed54eb6fb7ebb1`
+- Migration `candidates/0004_editorial_baseline_hardened.sql`: `bea4c19cd13ca50be2af9051a014950035c6621b9e76c1348ec38c7727b3ab37`
+- Rollback `candidates/0004_rollback_empty_baseline.sql`: `e83c0c3ca044daaa33386fba6335ffd195f79d08815052efa2376fa281cee789`
 
 Hash dihitung daripada byte calon semasa pada 2026-12-05. Kira semula sebelum sebarang staging/produksi; perubahan selepas hash ini membatalkan bukti terdahulu.
 
@@ -51,7 +51,7 @@ Tiada pilihan dijalankan. Di bawah arahan CTO semasa, **jangan jalankan apa-apa 
 
 Kumpul hasil query read-only dan bandingkan dengan SQL calon:
 
-- Objek: lima jadual operasi `editorial_*` + `editorial_install_manifest`, dua public views, empat fungsi definer, bucket `newsroom-media`, empat Storage policies dan semua indeks yang dijangka. Manifest mengikat timestamp bucket kepada baseline untuk rollback.
+- Objek: lima jadual operasi `editorial_*` + `editorial_install_manifest`, dua public views, empat fungsi definer, bucket `newsroom-media`, empat Storage policies dan semua indeks yang dijangka. Manifest mengikat timestamp bucket dan OID polisi kepada baseline untuk rollback; rollback membandingkan target, permissive mode, operasi, roles, USING dan WITH CHECK.
 - Constraints/FK/check: role hanya `chief_editor`, satu role maksimum, identiti payload artikel/review, status, published timestamp, FK `auth.users`, article-review FK dan singleton site-content row.
 - RLS enabled setiap jadual; senaraikan policies/perintah/grantee/qual termasuk storage.objects; tiada policy tersirat atau grant tidak dijangka.
 - `pg_proc`: owner `postgres`, `prosecdef=true`, `proconfig` menetapkan `search_path=pg_catalog`; semak body, `EXECUTE` ACL dan schema privileges.
@@ -121,12 +121,12 @@ Reviewer bebas mesti menyemak hash SQL final sebelum/selepas staging. Tutup seti
 | RPC melalui aplikasi staging | **BLOCKED / belum diuji** | Tiada staging URL/keys dan tiada staging Worker |
 | Draft/edit/publish/unpublish/public view | **BLOCKED / belum diuji** | Perlu aplikasi tersambung ke staging sebenar |
 | Dua sesi/peranti | **BLOCKED / belum diuji** | Tiada deployment/browser staging dengan shared backend |
-| Kegagalan transaksi, unauthorized, rollback di Supabase | **BLOCKED / belum diuji** | Sudah diuji pada PGlite sahaja; bukti itu bukan hasil Supabase |
+| Kegagalan transaksi, unauthorized, rollback di Supabase | **BLOCKED / belum diuji** | PGlite menguji rollback asal serta refusal untuk expression/role/bucket/policy diganti; itu tetap bukan hasil Supabase |
 | Redirect Auth Cloudflare BBK | **BLOCKED / belum diuji** | Domain produksi tidak boleh menerima token ujian tanpa bukti ia memetakan aplikasi staging; tiada staging hostname dikonfigurasi |
 | Semakan keselamatan SQL bebas | **BLOCKED / belum dilakukan** | Perlukan reviewer bebas; parse SQL dan ujian penulis bukan pengganti |
 | PGlite regression suite | **PASS — local only** | `npm run test:migration`; tidak dikira sebagai staging pass |
 | Acceptance runner syntax | **PASS — local only** | `node --check scripts/test-editorial-supabase-acceptance.mjs`; runner live belum dijalankan |
-| `public.rls_auto_enable()` sebenar / dua Security Advisor warning | **BLOCKED / belum diperiksa** | Tiada query SQL produksi dijalankan; dapatkan function definition/ACL/dependencies dalam change review yang diluluskan, kemudian pakai remediation bersyarat |
+| `public.rls_auto_enable()` sebenar / dua Security Advisor warning | **SELECT audit PASS; remediation BLOCKED** | Definisi, owner, SECURITY DEFINER, search_path, ACL efektif dan event-trigger dependency dibaca. EXECUTE `anon`/`authenticated` disahkan; perubahan SQL belum diluluskan/dijalankan dan Advisor belum di-refresh. Lihat `RLS-AUTO-ENABLE-AUDIT.md` |
 | Media UI runtime / actual Storage bucket | **BLOCKED / belum diuji** | Kod menyemak metadata Storage melalui sesi editor; tiada app deployment/bucket staging untuk probe sebenar |
 
 ## Keputusan akhir

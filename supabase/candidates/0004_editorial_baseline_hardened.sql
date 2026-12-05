@@ -96,7 +96,8 @@ VALUES ('global', pg_catalog.jsonb_build_object(
 -- is the same bucket created by this exact baseline, not a later replacement.
 CREATE TABLE public.editorial_install_manifest (
   id text PRIMARY KEY CHECK (id = '0004_editorial_baseline_hardened'),
-  storage_bucket_created_at timestamptz NOT NULL
+  storage_bucket_created_at timestamptz NOT NULL,
+  storage_policy_oids oid[] NOT NULL CHECK (pg_catalog.cardinality(storage_policy_oids) = 4)
 );
 
 ALTER TABLE public.editorial_roles ENABLE ROW LEVEL SECURITY;
@@ -493,9 +494,6 @@ BEGIN
   END IF;
 END;
 $storage_preflight$;
-INSERT INTO public.editorial_install_manifest (id, storage_bucket_created_at)
-SELECT '0004_editorial_baseline_hardened', created_at
-  FROM storage.buckets WHERE id = 'newsroom-media';
 CREATE POLICY newsroom_media_public_read
   ON storage.objects FOR SELECT TO anon, authenticated
   USING (bucket_id = 'newsroom-media');
@@ -509,5 +507,24 @@ CREATE POLICY newsroom_media_chief_editor_update
 CREATE POLICY newsroom_media_chief_editor_delete
   ON storage.objects FOR DELETE TO authenticated
   USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+
+-- Save the catalog OIDs after creation. Rollback uses these to distinguish the
+-- four policies installed here from later dropped/recreated lookalikes.
+INSERT INTO public.editorial_install_manifest (id, storage_bucket_created_at, storage_policy_oids)
+SELECT '0004_editorial_baseline_hardened', b.created_at,
+       ARRAY(
+         SELECT p.oid
+         FROM pg_catalog.pg_policy AS p
+         WHERE p.polrelid = 'storage.objects'::regclass
+           AND p.polname::text = ANY (ARRAY[
+             'newsroom_media_public_read',
+             'newsroom_media_chief_editor_insert',
+             'newsroom_media_chief_editor_update',
+             'newsroom_media_chief_editor_delete'
+           ])
+         ORDER BY p.polname
+       )
+FROM storage.buckets AS b
+WHERE b.id = 'newsroom-media';
 
 COMMIT;

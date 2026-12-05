@@ -1,18 +1,18 @@
 # BBK Editorial — pelan pra-aktivasi produksi (approval gate)
 
-**Status: BELUM AKTIF dan belum layak dipasang terus ke produksi.** Dokumen ini urutan kerja sahaja; tiada langkah di bawah telah dilaksanakan. Jangan jalankan SQL, ubah Auth, wujudkan akaun, deploy Worker atau ubah Cloudflare tanpa kelulusan CTO yang berasingan.
+**Status: BELUM AKTIF dan belum layak dipasang terus ke produksi.** Dokumen ini urutan kerja sahaja; tiada perubahan produksi dilakukan. Satu SELECT katalog read-only dibuat hanya untuk audit `rls_auto_enable()` atas arahan CTO. Jangan jalankan SQL perubahan, ubah Auth, wujudkan akaun, deploy Worker atau ubah Cloudflare tanpa kelulusan CTO yang berasingan.
 
 ## Keadaan projek yang disahkan setakat 2026-12-05
 
-Pemeriksaan read-only melalui integrasi Supabase menunjukkan satu projek yang boleh diakses, ref `mplzoqudbzrevhehghbc`, status projek aktif sihat; servis Auth, DB, REST dan Storage semuanya melaporkan sihat. Sejarah migration yang disenaraikan kosong. Konfigurasi Auth semasa melaporkan signup disabled, email provider enabled, phone disabled, auto-confirm disabled, `site_url=http://localhost:3000`, redirect allow-list kosong dan password minimum 6 aksara.
+Pemeriksaan metadata read-only melalui integrasi Supabase menunjukkan satu projek yang boleh diakses, ref `mplzoqudbzrevhehghbc`, status projek aktif sihat; servis Auth, DB, REST dan Storage semuanya melaporkan sihat. Migration list kosong. Auth config menunjukkan signup disabled, email provider enabled, phone disabled, auto-confirm disabled, `site_url=http://localhost:3000`, redirect allow-list kosong dan password minimum 6 aksara.
 
-Pemeriksaan tersebut **tidak** menjalankan SQL dan tidak mengesahkan fungsi/jadual/polisi semasa, kewujudan `public.rls_auto_enable()`, isi bucket, akaun Auth atau amaran Security Advisor. Butiran itu mesti disahkan pada gate di bawah menggunakan prosedur/operator yang diluluskan. Health Storage tidak membuktikan bucket newsroom-media wujud. Tiada projek staging berasingan disahkan.
+Pada arahan CTO, satu audit katalog **SELECT sahaja** dijalankan pada `mplzoqudbzrevhehghbc` untuk `public.rls_auto_enable()`; tiada DDL/DML dijalankan. Hasil dan remediation terkawal ada di [`RLS-AUTO-ENABLE-AUDIT.md`](RLS-AUTO-ENABLE-AUDIT.md). Jadual editorial, Auth users dan bucket newsroom-media tidak diubah/dipasang. Health Storage tidak membuktikan bucket BBK wujud. Tiada projek staging berasingan disahkan.
 
 ## Gate 0 — syarat sebelum menyentuh produksi
 
 1. CTO meluluskan secara bertulis hash tepat candidate migration, arahan pemasangan, operator, tetingkap penyelenggaraan dan pelan pemulihan.
 2. Sediakan projek staging **berasingan** dengan Auth, REST dan Storage sebenar. Jalankan seluruh `STAGING-VALIDATION-PLAN.md` dan `npm run test:editorial-acceptance` di sana. PGlite sahaja bukan kelulusan produksi.
-3. Selesaikan dan rekod semakan bebas Security Advisor serta semakan function ACL; khususnya dapatkan definisi/ACL/dependency sebenar `public.rls_auto_enable()` dalam konteks semakan SQL yang diluluskan. Prosedur aman di seksyen 4 ialah remediation yang dicadangkan, bukan bukti function itu telah diperiksa atau dibaiki.
+3. Semakan definisi/ACL/dependency `public.rls_auto_enable()` telah dibuat melalui SELECT read-only dan remediation dicadangkan dalam [`RLS-AUTO-ENABLE-AUDIT.md`](RLS-AUTO-ENABLE-AUDIT.md). Dapatkan approval CTO sebelum menjalankan REVOKE dan refresh Security Advisor; sehingga itu dua finding berasaskan ACL masih terbuka.
 4. Sahkan hostname Cloudflare BBK kanonik dan Worker build/env yang akan menerima callback. Nilai `bbk.krtbukitkepayang.workers.dev` pernah dicadangkan dalam README, tetapi pemetaan aktif belum disahkan dalam kerja ini.
 5. Pastikan application release yang akan diaktifkan sudah diluluskan secara berasingan. Tiada perubahan Cloudflare dibuat oleh pelan ini.
 
@@ -58,6 +58,14 @@ WHERE NOT t.tgisinternal AND t.tgfoid IN (
   JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.proname = 'rls_auto_enable'
 );
+SELECT e.evtname, e.evtevent, e.evtowner::regrole, e.evtenabled, e.evttags,
+       e.evtfoid::regprocedure
+FROM pg_catalog.pg_event_trigger e
+WHERE e.evtfoid IN (
+  SELECT p.oid FROM pg_catalog.pg_proc p
+  JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.proname = 'rls_auto_enable'
+);
 
 -- Auth count, Storage bucket collision, dan role rows.
 SELECT count(*) AS auth_users FROM auth.users;
@@ -72,26 +80,51 @@ Sahkan tiada legacy migration `0001`/`0002` pernah digunakan; candidate 0004 ini
 
 ## Gate 3 — keputusan Security Advisor dan remediation fungsi
 
-Candidate `0004_editorial_baseline_hardened.sql` **tidak mencipta, memanggil atau memberi ACL** kepada `public.rls_auto_enable()`. Ia mengaktifkan RLS secara eksplisit pada jadual sendiri. Pada test PGlite, fungsi itu tidak wujud. Ini bukan pemeriksaan database sebenar.
+Audit katalog read-only sebenar direkod dalam [`RLS-AUTO-ENABLE-AUDIT.md`](RLS-AUTO-ENABLE-AUDIT.md). `public.rls_auto_enable()` ialah event-trigger function yang masih diperlukan oleh event trigger `ensure_rls`; jangan drop function atau event trigger. Ia berfungsi bagi `ddl_command_end` dengan tags `CREATE TABLE`, `CREATE TABLE AS`, `SELECT INTO` untuk mengaktifkan RLS pada table baru di `public`.
 
-Jika preflight mendapati `public.rls_auto_enable()` dan pengesahan function body/dependency menunjukkan ia hanya digunakan dalaman (contohnya trigger DDL) dan aplikasi tidak memanggilnya melalui RPC, remediation yang dicadangkan untuk menutup EXECUTE oleh `PUBLIC` (yang diwarisi anon/authenticated) dan grant terus kepada `anon`/`authenticated` ialah:
+ACL semasa memberi EXECUTE kepada `PUBLIC`, `anon`, `authenticated`, `service_role` dan owner `postgres`. Maka underlying ACL conditions untuk `anon_security_definer_function_executable` serta `authenticated_security_definer_function_executable` disahkan masih wujud. Dashboard Security Advisor tidak di-refresh/diakses, jadi status paparan terkini belum disahkan. Function owner `postgres`; `SECURITY DEFINER`; `search_path=pg_catalog`; event trigger `ensure_rls` enabled (`O`), milik `postgres`; tiada table triggers atau fungsi lain yang merujuk function dalam body ditemui. Trigger event ialah catalog dependency.
+
+SQL cadangan untuk semakan CTO sahaja—**belum dijalankan**:
 
 ```sql
-REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated;
+BEGIN;
+REVOKE EXECUTE ON FUNCTION public.rls_auto_enable()
+  FROM PUBLIC, anon, authenticated, service_role;
+DO $verify$
+BEGIN
+  IF pg_catalog.has_function_privilege('anon', 'public.rls_auto_enable()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'public.rls_auto_enable()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'public.rls_auto_enable()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'Direct API-role EXECUTE remains; abort remediation';
+  END IF;
+  IF NOT pg_catalog.has_function_privilege('postgres', 'public.rls_auto_enable()', 'EXECUTE')
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_catalog.pg_event_trigger e
+       WHERE e.evtname = 'ensure_rls'
+         AND e.evtfoid = 'public.rls_auto_enable()'::regprocedure
+         AND e.evtenabled = 'O'
+     ) THEN
+    RAISE EXCEPTION 'Owner/event-trigger dependency changed; abort remediation';
+  END IF;
+END;
+$verify$;
+COMMIT;
 ```
 
-Jangan jalankan arahan ini sebelum mengesahkan signature tepat, trigger/dependency dan semua pemanggil. Trigger/event-trigger lazimnya tidak memerlukan grant EXECUTE API kepada setiap pemanggil runtime; operator perlu mengesahkan mekanisme sebenar. Jangan grant semula kepada `authenticated`/`anon`. Jangan tambah grant `service_role` kecuali bukti penggunaan aplikasi yang diluluskan memerlukannya. Kekalkan owner/EXECUTE owner supaya operasi dalaman yang sah tidak terputus. Jika fungsi itu tidak wujud, jangan cipta. Jika definisi mempunyai kesan selain automasi RLS, asingkan dan semak semula; jangan guna REVOKE secara membuta tuli.
+Owner `postgres` kekal mempunyai EXECUTE; tiada role API diperlukan untuk memanggil event-trigger function secara terus. Event-trigger dependency terus menunjuk fungsi yang sama. Ujian PGlite lokal mensimulasikan REVOKE ini dan menunjukkan event trigger masih mengaktifkan RLS apabila DDL dilaksanakan sebagai role lain; ia simulasi lokal, bukan ujian produksi. Jangan jalankan transaksi ini tanpa kelulusan change khusus CTO. **Jangan DROP FUNCTION atau DROP EVENT TRIGGER**; dependency itu masih diperlukan. Jika selepas itu Security Advisor kekal memberi finding, audit ACL efektif semula dan jangan ubah code/trigger secara membuta tuli.
 
-Empat `SECURITY DEFINER` dalam candidate ialah `is_bbk_chief_editor()`, `save_editorial_change(jsonb,jsonb)`, `delete_editorial_article(text,text)` dan `save_editorial_site_content(jsonb)`. Semua `OWNER TO postgres`, `SET search_path = pg_catalog`, rujuk objek dengan schema penuh, dan menyemak email Auth yang disahkan + role. Candidate revoke EXECUTE daripada `PUBLIC`, `anon`, `authenticated`, `service_role`, kemudian grant semula kepada `authenticated` sahaja kerana app memerlukannya (termasuk helper policy). Fungsi mutasi wajib kekal boleh dipanggil Chief Editor melalui JWT Auth; jangan tutup EXECUTE authenticated pada tiga RPC atau helper tanpa menggantikan aliran akses yang diuji. `anon` dan `service_role` tiada EXECUTE BBK eksplisit.
+Body semasa menangkap `WHEN OTHERS` ketika ALTER TABLE lalu hanya `RAISE LOG`, bukan menggagalkan DDL. Itu risiko operasi yang dicatat untuk review berasingan; tidak diubah dalam remediation akses EXECUTE ini.
+
+Empat `SECURITY DEFINER` dalam candidate migration 0004 ialah fungsi berasingan: semua `OWNER TO postgres`, `SET search_path = pg_catalog`; helper + 3 RPC di-revoke daripada `PUBLIC`, `anon`, `authenticated`, `service_role`, kemudian EXECUTE diberi kepada `authenticated` kerana app memerlukannya. Pastikan grant itu kekal selepas migration dan jangan mencampur-adukkan ia dengan function event-trigger produksi di atas.
 
 ## Gate 4 — migrasi 0004 yang tepat
 
 Fail yang diluluskan sebagai sumber SQL:
 
 - `supabase/candidates/0004_editorial_baseline_hardened.sql`
-- SHA-256 semasa: `b3d55c936146d49e0da370421db46d4fede2f1326fc92a5652bf82302a8bfcb4`
+- SHA-256 semasa: `bea4c19cd13ca50be2af9051a014950035c6621b9e76c1348ec38c7727b3ab37`
 - Rollback terasing: `supabase/candidates/0004_rollback_empty_baseline.sql`
-- SHA-256 rollback semasa: `d91fd78a15cd132a3613fc60e70c55e115319763fa40e98807ed54eb6fb7ebb1`
+- SHA-256 rollback semasa: `e83c0c3ca044daaa33386fba6335ffd195f79d08815052efa2376fa281cee789`
 
 Selepas staging lulus dan CTO memberi approval:
 
@@ -106,7 +139,7 @@ Candidate membina lima jadual editorial/site-content dan satu manifest dalaman, 
 
 Semua pemeriksaan ini perlu dibuat sebelum provisioning pengguna atau membuka aplikasi:
 
-1. Migration list hanya menunjukkan baseline tepat. Sahkan enam jadual (termasuk `editorial_install_manifest`), dua views, indeks yang dijangka, bucket dan empat polisi Storage.
+1. Migration list hanya menunjukkan baseline tepat. Sahkan enam jadual (termasuk `editorial_install_manifest`), dua views, indeks yang dijangka, bucket dan empat polisi Storage termasuk OID manifest, target table, permissive mode, operasi, roles, USING dan WITH CHECK.
 2. Sahkan RLS enabled pada semua jadual editorial/manifest. API roles tidak boleh `CREATE` dalam `public`; `anon` tidak boleh membaca jadual private atau `EXECUTE` helper/RPC; authenticated tanpa peranan tidak boleh membaca payload private; tiada direct INSERT/UPDATE/DELETE artikel/review/site-content.
 3. Sahkan owner `postgres`, `prosecdef=true`, `search_path=pg_catalog`, ACL function tepat. `authenticated` boleh EXECUTE helper dan tiga RPC yang diperlukan; `anon`, `PUBLIC` serta `service_role` tidak boleh EXECUTE.
 4. Sahkan view awam hanya artikel published/due/non-deleted dan projection allow-list; settings dan announcement inactive ditapis betul. Uji REST sebenar sebagai anon dan authenticated.
@@ -161,7 +194,7 @@ Selepas aplikasi production dilepaskan dengan approval berasingan, ulang checkli
 
 1. Hentikan penulisan aplikasi dan lindungi backup.
 2. Utamakan restore snapshot/PITR yang telah diluluskan atau migration forward-fix jika ada data editorial sebenar.
-3. `0004_rollback_empty_baseline.sql` hanya untuk keadaan empty/default: tiada artikel/reviews/media, site-content tepat nilai awal, bucket kosong dan timestamp bucket sepadan dengan `editorial_install_manifest`, empat Storage policies tepat. Ia menolak state lain. Selepas acceptance tests, rollback sewajarnya ditolak kerana review/content test pernah ditulis; gunakan staging disposable/reset.
+3. `0004_rollback_empty_baseline.sql` hanya untuk keadaan empty/default: tiada artikel/reviews/media, site-content tepat nilai awal, bucket kosong, timestamp bucket dan OID policy sepadan manifest, serta nama/target/permissive mode/operasi/roles/USING/WITH CHECK empat policies tepat. Ia menolak state lain. Selepas acceptance tests, rollback sewajarnya ditolak kerana review/content test pernah ditulis; gunakan staging disposable/reset.
 4. Rollback memadam row editorial role, objek milik baseline, manifest, views/functions/tables dan bucket yang dibuat baseline sahaja. Ia **tidak** memadam `auth.users`. Ia tidak boleh memadam bucket prasedia kerana migration menolak bucket itu dan rollback mengikat pemilikan melalui manifest.
 5. Jika preflight rollback gagal, jangan ubah data supaya skrip “lulus”. Kekalkan snapshot, rujuk reviewer DBA dan pilih forward repair.
 
