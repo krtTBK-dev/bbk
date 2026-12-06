@@ -1,8 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
 const port = 3100;
-const baseURL = process.env.BBK_E2E_LOCAL_URL || `http://127.0.0.1:${port}`;
+const baseURL = process.env.BBK_E2E_APP_URL || process.env.BBK_E2E_LOCAL_URL || `http://127.0.0.1:${port}`;
 const localEditorTarget = process.env.BBK_E2E_TARGET === 'local';
+const stagingEditorTarget = process.env.BBK_E2E_TARGET === 'staging';
 const mockBackend = process.env.BBK_E2E_MOCK_BACKEND === '1';
 if (mockBackend && localEditorTarget) throw new Error('Mock backend mode cannot be combined with local-editor E2E.');
 
@@ -51,7 +52,7 @@ export default defineConfig({
     screenshot: 'off',
     video: 'off',
   },
-  webServer: process.env.BBK_E2E_NO_LOCAL_SERVER ? undefined : {
+  webServer: stagingEditorTarget || process.env.BBK_E2E_NO_LOCAL_SERVER ? undefined : {
     command: `npm run dev -- --port ${port}`,
     url: baseURL,
     reuseExistingServer: !localEditorTarget && !process.env.CI,

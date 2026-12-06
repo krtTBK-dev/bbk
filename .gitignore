@@ -6,6 +6,7 @@ playwright-report/
 test-results/
 blob-report/
 .local-bbk-e2e-*/
+.bbk-editorial-staging-recovery.json
 .local-e2e-inspect/
 supabase/.temp/
 tsconfig.tsbuildinfo

@@ -167,7 +167,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const announcementShow = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
     await announcementRow.getByRole('button', { name: 'Aktifkan' }).click();
     expect((await announcementShow).ok()).toBeTruthy();
-    await expect(announcementRow.getByText(/Aktif/)).toBeVisible();
+    await expect(announcementRow.locator('p').filter({ hasText: 'Aktif' })).toBeVisible();
     const announcementDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
     await announcementRow.getByRole('button', { name: 'Padam pengumuman' }).click();
     expect((await announcementDelete).ok()).toBeTruthy();
@@ -366,6 +366,16 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
         body: JSON.stringify({ p_payload: originalSiteContent }),
       }).catch(() => null);
       if (!restored?.ok) throw new Error(`Acceptance cleanup could not restore original portal settings (${restored?.status ?? 'request failed'}).`);
+
+      // Verify the persisted row after cleanup; do not infer restoration from RPC success.
+      const verification = await fetch(`${targetSupabaseUrl}/rest/v1/editorial_site_content?select=payload&id=eq.global`, {
+        headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
+      }).catch(() => null);
+      if (!verification?.ok) throw new Error(`Acceptance cleanup could not verify portal settings (${verification?.status ?? 'request failed'}).`);
+      const rows = await verification.json() as Array<{ payload: unknown }>;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].payload).toEqual(originalSiteContent);
     }
     if (mediaId && accessToken) {
       await fetch(`${targetSupabaseUrl}/rest/v1/editorial_media?id=eq.${encodeURIComponent(mediaId)}`, {
