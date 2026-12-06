@@ -113,6 +113,10 @@ race_pair() {
   if [[ $successes -ne 1 || $failures -ne 1 ]]; then
     cat "$dir"/*.out "$dir"/*.err >&2
     rm -rf "$dir"
+    if [[ "$label" == 'unique Assistant office reservation' ]]; then
+      psqlx -c "SELECT indexname||'='||indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='editorial_invitations' AND indexname LIKE '%pending_office%'"
+      psqlx -c "SELECT target_role||':'||email||':'||status FROM public.editorial_invitations WHERE status='pending' ORDER BY target_role,email"
+    fi
     echo "FAIL: $label expected exactly one commit and one SQL refusal; got success=$successes failure=$failures" >&2
     return 1
   fi
