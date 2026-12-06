@@ -14,17 +14,43 @@ function ReviewEditor({ article, onNavigate }: { article: Article; onNavigate: (
   const [note, setNote] = useState('');
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<'edit' | 'history'>('edit');
   const articleHistory = reviews.filter((review) => review.articleId === article.id);
 
-  function update(key: string, value: string | boolean) { setForm((current) => ({ ...current, [key]: value })); setFeedback(''); setError(''); }
+  function update(key: string, value: string | boolean) { if (saving) return; setForm((current) => ({ ...current, [key]: value })); setFeedback(''); setError(''); }
   function patch() { return { ...form, additionalImages: form.additionalImages.split('\n').map((item) => item.trim()).filter(Boolean) }; }
-  async function save() { if (await updateArticle(article.id, patch(), 'Penyuntingan tajuk, kandungan atau metadata disimpan oleh editor.')) setFeedback('Suntingan disimpan dan direkodkan dalam sejarah editorial.'); else setError('Suntingan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); }
+  async function save() {
+    if (saving) return;
+    setSaving(true); setError(''); setFeedback('');
+    try {
+      if (await updateArticle(article.id, patch(), 'Penyuntingan tajuk, kandungan atau metadata disimpan oleh editor.')) {
+        setFeedback('Suntingan disimpan dan direkodkan dalam sejarah editorial.');
+      } else {
+        setError('Suntingan tidak disimpan. Semak mesej backend di bahagian atas halaman.');
+      }
+    } catch {
+      setError('Backend gagal menyimpan suntingan. Tiada kejayaan disahkan.');
+    } finally {
+      setSaving(false);
+    }
+  }
   async function decide(action: 'revision_requested' | 'approved' | 'rejected') {
+    if (saving) return;
     if (action !== 'approved' && !note.trim()) { setError('Nyatakan arahan pembetulan atau alasan penolakan.'); return; }
-    if (!await reviewArticle(article.id, action, note.trim() || 'Laporan diluluskan untuk pengurusan penerbitan.', patch())) { setError('Keputusan atau kandungan semakan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); return; }
-    setNote(''); setError('');
-    setFeedback(action === 'approved' ? 'Laporan diluluskan. Ia kini boleh diurus dalam Publication Manager.' : action === 'rejected' ? 'Laporan ditolak dan dipulangkan dengan alasan.' : 'Permintaan pembetulan dihantar kepada wartawan.');
+    setSaving(true); setError(''); setFeedback('');
+    try {
+      if (!await reviewArticle(article.id, action, note.trim() || 'Laporan diluluskan untuk pengurusan penerbitan.', patch())) {
+        setError('Keputusan atau kandungan semakan tidak disimpan. Semak mesej backend di bahagian atas halaman.');
+        return;
+      }
+      setNote('');
+      setFeedback(action === 'approved' ? 'Laporan diluluskan. Ia kini boleh diurus dalam Publication Manager.' : action === 'rejected' ? 'Laporan ditolak dan dipulangkan dengan alasan.' : 'Permintaan pembetulan dihantar kepada wartawan.');
+    } catch {
+      setError('Backend gagal menyimpan keputusan semakan. Tiada kejayaan disahkan.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -40,7 +66,7 @@ function ReviewEditor({ article, onNavigate }: { article: Article; onNavigate: (
             <label>Subheadline / ringkasan<textarea rows={3} value={form.summary} onChange={(event) => update('summary', event.target.value)} maxLength={320} /></label>
             <label>Kandungan laporan<textarea className="review-body-input" rows={20} value={form.body} onChange={(event) => update('body', event.target.value)} /><small>{form.body.trim().split(/\s+/).length} patah perkataan</small></label>
             <label>Nota sumber dalaman / temu bual<textarea rows={4} value={form.sources} onChange={(event) => update('sources', event.target.value)} /><small>Nota dalaman. Tidak akan dipaparkan kepada pembaca.</small></label><label>Atribusi sumber awam<textarea rows={3} value={form.publicSources} onChange={(event) => update('publicSources', event.target.value)} placeholder="Masukkan rujukan yang telah diluluskan untuk paparan awam sahaja" /></label>
-            <div className="review-decision-note"><MessageSquareWarning size={20} /><div><label>Nota semakan / arahan pembetulan<textarea rows={4} value={note} onChange={(event) => { setNote(event.target.value); setError(''); }} placeholder="Wajib untuk meminta pembetulan atau menolak laporan…" /></label><small>Nota ini dipaparkan kepada wartawan dan disimpan dalam sejarah.</small></div></div>
+            <div className="review-decision-note"><MessageSquareWarning size={20} /><div><label>Nota semakan / arahan pembetulan<textarea rows={4} value={note} disabled={saving} onChange={(event) => { if (!saving) { setNote(event.target.value); setError(''); } }} placeholder="Wajib untuk meminta pembetulan atau menolak laporan…" /></label><small>Nota ini dipaparkan kepada wartawan dan disimpan dalam sejarah.</small></div></div>
           </div>
           <aside className="review-settings-rail">
             <section><h3>Penerbitan</h3><label>Kategori<select value={form.category} onChange={(event) => update('category', event.target.value)}>{categories.filter((category) => category.active !== false || category.slug === form.category).map((category) => <option key={category.id} value={category.slug}>{category.name}</option>)}</select></label><label className="toggle-field"><input type="checkbox" checked={form.lead} onChange={(event) => update('lead', event.target.checked)} /><span>Berita utama</span></label><label className="toggle-field"><input type="checkbox" checked={form.editorPick} onChange={(event) => update('editorPick', event.target.checked)} /><span>Pilihan editor</span></label><label className="toggle-field"><input type="checkbox" checked={form.specialReport} onChange={(event) => update('specialReport', event.target.checked)} /><span>Laporan khas</span></label><label className="toggle-field"><input type="checkbox" checked={form.photoStory} onChange={(event) => update('photoStory', event.target.checked)} /><span>Cerita foto</span></label><label className="toggle-field sponsored-toggle"><input type="checkbox" checked={form.sponsored} onChange={(event) => update('sponsored', event.target.checked)} /><span>Kandungan tajaan</span></label>{form.sponsored && <p className="sponsored-warning">Label tajaan akan dipaparkan pada artikel. Pastikan hubungan komersial telah disahkan.</p>}</section>
@@ -48,7 +74,7 @@ function ReviewEditor({ article, onNavigate }: { article: Article; onNavigate: (
             <section className="editor-checklist"><h3><ShieldCheck size={16} /> Semakan akhir</h3><p>Fakta & nama disahkan</p><p>Hak jawapan dipertimbangkan</p><p>Privasi & gambar disemak</p><p>Kredit serta sumber lengkap</p></section>
           </aside>
         </div>
-        <div className="review-action-bar"><button className="button admin-secondary-button" onClick={save}><Save size={16} /> Simpan suntingan</button><div className="review-decision-buttons">{!['approved', 'published', 'scheduled'].includes(article.status) && <><button className="button review-reject-button" onClick={() => decide('rejected')}><XCircle size={16} /> Tolak dengan alasan</button><button className="button review-revision-button" onClick={() => decide('revision_requested')}><RotateCcw size={16} /> Minta pembetulan</button><button className="button review-approve-button" onClick={() => decide('approved')}><Check size={16} /> Luluskan</button></>}{['approved', 'scheduled'].includes(article.status) && <button className="button review-approve-button" onClick={() => onNavigate('publications')}>Urus penerbitan <ArrowRight size={16} /></button>}{article.status === 'published' && <Link className="button admin-secondary-button" href={`/berita/${article.slug}`} target="_blank">Lihat artikel <ArrowRight size={16} /></Link>}</div></div>
+        <div className="review-action-bar"><button className="button admin-secondary-button" onClick={save} disabled={saving}><Save size={16} />{saving ? 'Menyimpan…' : 'Simpan suntingan'}</button><div className="review-decision-buttons">{!['approved', 'published', 'scheduled'].includes(article.status) && <><button className="button review-reject-button" onClick={() => decide('rejected')} disabled={saving}><XCircle size={16} /> Tolak dengan alasan</button><button className="button review-revision-button" onClick={() => decide('revision_requested')} disabled={saving}><RotateCcw size={16} /> Minta pembetulan</button><button className="button review-approve-button" onClick={() => decide('approved')} disabled={saving}><Check size={16} /> Luluskan</button></>}{['approved', 'scheduled'].includes(article.status) && <button className="button review-approve-button" onClick={() => onNavigate('publications')}>Urus penerbitan <ArrowRight size={16} /></button>}{article.status === 'published' && <Link className="button admin-secondary-button" href={`/berita/${article.slug}`} target="_blank">Lihat artikel <ArrowRight size={16} /></Link>}</div></div>
         <p className="review-decision-help">Meluluskan tidak menerbitkan artikel secara automatik. Editor perlu memilih “Terbitkan sekarang” atau menetapkan jadual dalam Publication Manager.</p>
       </>}
     </section>

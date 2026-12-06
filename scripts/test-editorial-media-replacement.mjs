@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { replaceEditorialMedia } from '../lib/editorial/media-replacement.ts';
 
-async function makeReplacement({ failRead = false, failStorage = false, failMetadata = false, throwMetadata = false, failRestore = false } = {}) {
+async function makeReplacement({ failRead = false, failStorage = false, failMetadata = false, throwMetadata = false, failRestore = false, failMetadataRestore = false } = {}) {
   const original = new Blob(['original image bytes'], { type: 'image/png' });
   const state = { object: original, metadata: { name: 'original', credit: 'old credit' } };
   const outcome = await replaceEditorialMedia({
@@ -25,6 +25,7 @@ async function makeReplacement({ failRead = false, failStorage = false, failMeta
       return { data: null, error: null };
     },
     restoreMetadata: async () => {
+      if (failMetadataRestore) return { data: null, error: { message: 'metadata rollback failed' } };
       state.metadata = { name: 'original', credit: 'old credit' };
       return { data: { id: 'media_test' }, error: null };
     },
@@ -65,6 +66,14 @@ test('thrown metadata request also rolls back the Storage object and metadata', 
   assert.equal(outcome.stage, 'metadata_write');
   assert.equal(outcome.storageRestored, true);
   assert.equal(outcome.metadataRestored, true);
+  assert.equal(await state.object.text(), await original.text());
+});
+
+test('reports metadata rollback failure while preserving a successfully restored original file', async () => {
+  const { outcome, state, original } = await makeReplacement({ failMetadata: true, failMetadataRestore: true });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.storageRestored, true);
+  assert.equal(outcome.metadataRestored, false);
   assert.equal(await state.object.text(), await original.text());
 });
 
