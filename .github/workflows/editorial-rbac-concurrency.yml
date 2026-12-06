@@ -117,6 +117,15 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$test_rc" -ne 0 ]]; then
+            while IFS= read -r line; do
+              line="${line//'%'/'%25'}"
+              line="${line//$'\\r'/'%0D'}"
+              line="${line//':'/'%3A'}"
+              line="${line//','/'%2C'}"
+              echo "::error title=RBAC PostgreSQL test diagnostic::$line"
+            done < <(tail -n 25 "$log")
+          fi
           exit "$test_rc"
 
       - name: Run controlled Auth outbox provider mock (no emails sent)
