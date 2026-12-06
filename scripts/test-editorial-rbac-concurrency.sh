@@ -334,7 +334,6 @@ echo 'PASS: database state is exactly one active Chief, one Assistant, three Jou
 
 # The partial unique office index and per-user primary key are last-line integrity
 # guards even if a privileged operator bypasses the RPC/advisory-lock path.
-psqlx -c "INSERT INTO auth.users(id,email,email_confirmed_at) VALUES('$extra','extra-${run}@${email_domain}',now())" >/dev/null
 expect_unique_violation() {
   local label="$1" sql="$2" error_file state
   error_file="$(mktemp)"
