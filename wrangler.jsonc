@@ -13,5 +13,20 @@
       "binding": "WORKER_SELF_REFERENCE",
       "service": "bbk"
     }
-  ]
+  ],
+  "env": {
+    "staging": {
+      "name": "bbk-editorial-staging",
+      "services": [
+        {
+          "binding": "WORKER_SELF_REFERENCE",
+          "service": "bbk-editorial-staging"
+        }
+      ],
+      "vars": {
+        "BBK_DEPLOYMENT_ENVIRONMENT": "staging",
+        "SUPABASE_MEDIA_BUCKET": "newsroom-media"
+      }
+    }
+  }
 }
