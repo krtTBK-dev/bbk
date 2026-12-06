@@ -49,8 +49,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$SUPABASE_ACCESS_TOKEN"
-          test -n "$STAGING_DB_PASSWORD"
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo 'Missing GitHub environment secret: BBK_STAGING_SUPABASE_ACCESS_TOKEN' >&2; exit 2; fi
+          if [ -z "$STAGING_DB_PASSWORD" ]; then echo 'Missing GitHub environment secret: BBK_STAGING_DB_PASSWORD' >&2; exit 2; fi
           test "$STAGING_PROJECT_REF" = 'xoilwpfffnhzemvftwxs'
           workdir="$(mktemp -d)"
           trap 'rm -rf "$workdir"' EXIT
@@ -58,7 +58,7 @@ jobs:
           sed -i 's/"project_id": ".*"/"project_id": "bbk-staging"/' "$workdir/supabase/config.jsonc"
           mkdir -p "$workdir/supabase/migrations"
           cp supabase/staging/0001_editorial_bootstrap.sql "$workdir/supabase/migrations/20261206130000_bbk_editorial_staging_bootstrap.sql"
-          npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes --log-level error
+          npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   deploy-and-e2e:
     if: inputs.operation == 'deploy-and-e2e'
