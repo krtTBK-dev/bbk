@@ -230,9 +230,13 @@ auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status(
 chief_status_acl="$(psqlx -c "SELECT (NOT has_function_privilege('authenticated','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE') AND has_function_privilege('service_role','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE'))::text")"
 [[ "$chief_status_acl" == true ]] || { echo 'FAIL: Chief suspension RPC is not service_role-only' >&2; exit 1; }
 expect_auth_sqlstate 'authenticated editor cannot suspend Chief' "$chief" "$chief_email" "SELECT public.bbk_set_chief_editor_status('$chief','suspended','denial test')" '42501'
-service_call "SELECT public.bbk_set_chief_editor_status('$chief','suspended','operator suspension test')" >/dev/null
-chief_access="$(auth_call "$chief" "$chief_email" "SELECT public.is_bbk_chief_editor()" 2>/dev/null | grep -E '^[tf]$' | tail -n 1)"
-[[ "$chief_access" == f ]] || { echo 'FAIL: suspended Chief retained editor authorization' >&2; exit 1; }
+chief_suspend_output="$(service_call "SELECT public.bbk_set_chief_editor_status('$chief','suspended','operator suspension test')")"
+echo "EVIDENCE CHIEF SUSPEND RPC: ${chief_suspend_output//$'\n'/;}"
+chief_status_after_suspend="$(psqlx -c "SELECT role||':'||status FROM public.editorial_roles WHERE user_id='$chief'")"
+chief_access_probe="$(auth_call "$chief" "$chief_email" "SELECT (SELECT status FROM public.editorial_roles WHERE user_id=auth.uid())||'|'||public.is_bbk_chief_editor()" 2>/dev/null)"
+chief_access="$(printf '%s\n' "$chief_access_probe" | grep '|' | tail -n 1 | awk -F'|' '{print $2}')"
+echo "EVIDENCE CHIEF ACCESS PROBE: status=${chief_status_after_suspend:-NONE}; transcript=${chief_access_probe//$'\n'/;}"
+[[ "$chief_status_after_suspend" == 'chief_editor:suspended' && "$chief_access" == false ]] || { echo 'FAIL: suspended Chief retained editor authorization' >&2; exit 1; }
 service_call "SELECT public.bbk_set_chief_editor_status('$chief','active','operator reactivation test')" >/dev/null
 echo 'PASS: Assistant suspension/reactivation and service-role-only Chief suspension queue Auth changes; DB role predicates deny suspended sessions immediately'
 expect_auth_sqlstate 'existing Auth identity with editorial role cannot be reinvited' "$chief" "$chief_email" "SELECT public.bbk_invite_journalist('$j1_email')" '55000'
