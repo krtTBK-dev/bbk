@@ -1,0 +1,141 @@
+name: Editorial RBAC native PostgreSQL concurrency
+
+on:
+  push:
+    branches:
+      - main
+      - 'arena/**'
+    paths:
+      - '.github/workflows/editorial-rbac-concurrency.yml'
+      - 'scripts/test-editorial-rbac-concurrency.sh'
+      - 'scripts/test-editorial-auth-outbox.mjs'
+      - 'lib/editorial/auth-outbox-operation.ts'
+      - 'scripts/ci/supabase-postgres-test-fixture.sql'
+      - 'supabase/staging/0001_editorial_bootstrap.sql'
+      - 'supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql'
+      - 'supabase/staging/0003_editorial_rbac_onboarding_succession_DRAFT.sql'
+  pull_request:
+    paths:
+      - '.github/workflows/editorial-rbac-concurrency.yml'
+      - 'scripts/test-editorial-rbac-concurrency.sh'
+      - 'scripts/test-editorial-auth-outbox.mjs'
+      - 'lib/editorial/auth-outbox-operation.ts'
+      - 'scripts/ci/supabase-postgres-test-fixture.sql'
+      - 'supabase/staging/0001_editorial_bootstrap.sql'
+      - 'supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql'
+      - 'supabase/staging/0003_editorial_rbac_onboarding_succession_DRAFT.sql'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editorial-rbac-postgres-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  postgres-concurrency:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_DB: bbk_rbac_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bbk_rbac_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    env:
+      BBK_RBAC_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/bbk_rbac_test
+    steps:
+      - name: Checkout tested branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install PostgreSQL client
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client
+          psql --version
+
+      - name: Set up Node.js for the controlled Auth provider mock
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.22.0
+
+      - name: Verify the disposable native PostgreSQL service
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT version();'
+
+      - name: Create local Auth and Storage platform-shaped fixtures
+        shell: bash
+        run: psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/ci/supabase-postgres-test-fixture.sql
+
+      - name: Apply exact staging SQL sequence to disposable PostgreSQL only
+        shell: bash
+        run: |
+          set -euo pipefail
+          for migration in \
+            supabase/staging/0001_editorial_bootstrap.sql \
+            supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql \
+            supabase/staging/0003_editorial_rbac_onboarding_succession_DRAFT.sql; do
+            printf '\nApplying disposable test SQL: %s\n' "$migration"
+            sha256sum "$migration"
+            psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "$migration"
+          done
+
+      - name: Run simultaneous native PostgreSQL capacity and rollback cases
+        id: concurrency
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/editorial-rbac-concurrency.log"
+          set +e
+          bash scripts/test-editorial-rbac-concurrency.sh 2>&1 | tee "$log"
+          test_rc=${PIPESTATUS[0]}
+          set -e
+          printf 'exit_code=%s\n' "$test_rc" | tee "$RUNNER_TEMP/editorial-rbac-concurrency.exit"
+          {
+            echo '### Native PostgreSQL RBAC concurrency result'
+            echo "Exit code: $test_rc"
+            echo 'The test log artifact contains SQLSTATE evidence for expected rejected transactions and final invariant queries.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$test_rc"
+
+      - name: Run controlled Auth outbox provider mock (no emails sent)
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/editorial-auth-outbox-mock.log"
+          set +e
+          node --experimental-strip-types scripts/test-editorial-auth-outbox.mjs 2>&1 | tee "$log"
+          test_rc=${PIPESTATUS[0]}
+          set -e
+          printf 'exit_code=%s\n' "$test_rc" | tee "$RUNNER_TEMP/editorial-auth-outbox-mock.exit"
+          echo "Auth mock exit code: $test_rc" >> "$GITHUB_STEP_SUMMARY"
+          exit "$test_rc"
+
+      - name: Upload PostgreSQL and Auth mock evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: editorial-rbac-postgres-evidence-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/editorial-rbac-concurrency.log
+            ${{ runner.temp }}/editorial-rbac-concurrency.exit
+            ${{ runner.temp }}/editorial-auth-outbox-mock.log
+            ${{ runner.temp }}/editorial-auth-outbox-mock.exit
+          if-no-files-found: warn
+          retention-days: 14
