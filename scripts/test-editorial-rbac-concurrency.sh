@@ -154,7 +154,26 @@ if [[ -z "$assistant_email" ]]; then
 fi
 assistant_invite="$(psqlx -c "SELECT id FROM public.editorial_invitations WHERE email='$assistant_email' AND status='pending'")"
 psqlx -c "INSERT INTO auth.users(id,email,email_confirmed_at) VALUES('$asst','$assistant_email',now())" >/dev/null
-auth_call "$asst" "$assistant_email" "SELECT public.bbk_complete_editorial_onboarding('$assistant_invite','$assistant_email'::text,34::smallint,'prefer_not_to_say',NULL,'+60123456789')" >/dev/null
+assistant_onboarding_log="$(mktemp)"
+assistant_onboarding_rc=0
+psqlx >"$assistant_onboarding_log" 2>&1 <<SQL || assistant_onboarding_rc=$?
+\set VERBOSITY verbose
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+SELECT set_config('request.jwt.claim.sub','$asst',true);
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"$asst","email":"$assistant_email"}',true);
+SELECT public.bbk_complete_editorial_onboarding('$assistant_invite','$assistant_email'::text,34::smallint,'prefer_not_to_say',NULL,'+60123456789');
+COMMIT;
+\echo TRANSACTION_RESULT=COMMIT
+SQL
+assistant_onboarding_output="$(tr '\n' ';' <"$assistant_onboarding_log")"
+echo "EVIDENCE ASSISTANT ONBOARDING EXIT=${assistant_onboarding_rc} TRANSCRIPT=${assistant_onboarding_output}"
+rm -f "$assistant_onboarding_log"
+[[ "$assistant_onboarding_rc" -eq 0 ]] || { echo 'FAIL: Assistant onboarding RPC transaction failed' >&2; exit 1; }
+assistant_role_state="$(psqlx -c "SELECT role||':'||status FROM public.editorial_roles WHERE user_id='$asst'")"
+echo "EVIDENCE SQL: assistant role after explicit onboarding commit -> ${assistant_role_state:-NONE}"
+[[ "$assistant_role_state" == 'assistant_chief_editor:active' ]] || { echo 'FAIL: Assistant onboarding did not persist the active role' >&2; exit 1; }
 auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status('$asst','suspended','native suspension test')" >/dev/null
 assistant_suspended="$(auth_call "$asst" "$assistant_email" "SELECT public.is_bbk_editor()" 2>/dev/null | tail -n 1)"
 [[ "$assistant_suspended" == f ]] || { echo 'FAIL: suspended Assistant retained editor access' >&2; exit 1; }
