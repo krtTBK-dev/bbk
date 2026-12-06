@@ -91,7 +91,9 @@ auth_call() {
     printf "%s\n" "SELECT set_config('request.jwt.claim.role','authenticated',true);"
     printf "SELECT set_config('request.jwt.claim.sub','%s',true);\n" "$uid"
     printf "SELECT set_config('request.jwt.claims','{\"role\":\"authenticated\",\"sub\":\"%s\",\"email\":\"%s\"}',true);\n" "$uid" "$email"
-    printf '%s\n' "$query" 'COMMIT;' '\echo TRANSACTION_RESULT=COMMIT'
+    printf '%s\n' "$query"
+    [[ "$query" == *';' ]] || printf '%s\n' ';'
+    printf '%s\n' 'COMMIT;' '\echo TRANSACTION_RESULT=COMMIT'
   } >"$input"
   if psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -A -t -f "$input"; then
     rc=0
@@ -109,7 +111,9 @@ service_call() {
     printf '%s\n' "SELECT set_config('request.jwt.claim.role','service_role',true);"
     printf '%s\n' "SELECT set_config('request.jwt.claim.sub','',true);"
     printf '%s\n' "SELECT set_config('request.jwt.claims','{\"role\":\"service_role\",\"sub\":\"\"}',true);"
-    printf '%s\n' "$query" 'COMMIT;' '\echo TRANSACTION_RESULT=COMMIT'
+    printf '%s\n' "$query"
+    [[ "$query" == *';' ]] || printf '%s\n' ';'
+    printf '%s\n' 'COMMIT;' '\echo TRANSACTION_RESULT=COMMIT'
   } >"$input"
   if psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -A -t -f "$input"; then
     rc=0
