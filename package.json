@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:migration": "node scripts/test-editorial-migration.mjs",
+    "test:editorial-timeout": "node --experimental-strip-types scripts/test-editorial-fetch-timeout.mjs",
     "import:public-snapshot": "node --experimental-strip-types scripts/import-public-snapshot.mjs",
     "test:public-snapshot-import": "node --experimental-strip-types scripts/test-public-snapshot-import.mjs",
     "test:editorial-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs",

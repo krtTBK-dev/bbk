@@ -27,8 +27,8 @@ export async function GET() {
     const result = editor
       ? await supabase.from('editorial_categories').select('id,name,slug,bureau_id,description,active,sort_order').order('sort_order').order('name')
       : await supabase.from('public_editorial_categories').select('id,name,slug,bureau_id,description,active,sort_order').order('sort_order').order('name');
-    if (result.error || !Array.isArray(result.data) || result.data.length === 0) {
-      return NextResponse.json({ error: 'Kategori belum tersedia daripada backend editorial.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    if (result.error || !Array.isArray(result.data)) {
+      return NextResponse.json({ error: 'Kategori tidak dapat dimuat daripada backend editorial.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
     }
     return NextResponse.json({ categories: result.data.map((row) => mapCategory(row as Record<string, unknown>)) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {

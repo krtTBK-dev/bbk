@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures';
 import { categories, initialNewsroomState } from '../lib/data';
 import { publicFallbackArticles } from '../lib/public-fallback';
+import { EDITORIAL_INITIAL_FETCH_TIMEOUT_MS } from '../lib/editorial-fetch-timeout';
 
 const publicRoutes = [
   '/', '/carian', '/arkib', '/galeri', '/kalendar',
@@ -8,12 +9,62 @@ const publicRoutes = [
   '/hubungi-editor', '/laporan-khas', '/polisi-editorial', '/polisi-privasi',
 ];
 
-test('a successful empty Supabase response replaces the temporary snapshot', async ({ page }) => {
+test('successful empty Supabase responses replace the snapshot, including categories', async ({ page }) => {
   test.skip(process.env.BBK_E2E_MOCK_BACKEND !== '1', 'Run this case with BBK_E2E_MOCK_BACKEND=1.');
   await page.route('**/api/editorial/articles', (route) => route.fulfill({ json: { articles: [] } }));
   await page.route('**/api/editorial/site-content', (route) => route.fulfill({ json: { settings: initialNewsroomState.settings, announcements: [] } }));
-  await page.route('**/api/editorial/categories', (route) => route.fulfill({ json: { categories } }));
+  await page.route('**/api/editorial/categories', (route) => route.fulfill({ json: { categories: [] } }));
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toBeVisible();
+  await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false })).toHaveCount(0);
+  await expect(page.locator('.main-nav').getByRole('link', { name: 'Ekonomi' })).toHaveCount(0);
+  await page.goto('/berita/bukit-kepayang-khazanah-hijau-di-tengah-pembangunan');
+  await expect(page.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible();
+});
+
+test('configured backend failure hides snapshots and recovers on retry', async ({ page }) => {
+  test.skip(process.env.BBK_E2E_MOCK_BACKEND !== '1', 'Run this case with BBK_E2E_MOCK_BACKEND=1.');
+  let articleAttempts = 0;
+  const recoveredArticle = {
+    ...publicFallbackArticles[0],
+    id: 'e2e-backend-recovered',
+    slug: 'backend-recovered',
+    title: 'Kandungan Supabase selepas pemulihan',
+    status: 'published' as const,
+    publishedAt: new Date(Date.now() - 1_000).toISOString(),
+  };
+  await page.route('**/api/editorial/articles', (route) => {
+    articleAttempts += 1;
+    return route.fulfill(articleAttempts === 1
+      ? { status: 503, json: { error: 'unavailable' } }
+      : { json: { articles: [recoveredArticle] } });
+  });
+  await page.route('**/api/editorial/site-content', (route) => route.fulfill({ json: { settings: initialNewsroomState.settings, announcements: [] } }));
+  await page.route('**/api/editorial/categories', (route) => route.fulfill({ json: { categories: [] } }));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toBeVisible();
+  await expect(page.locator('.public-source-status')).toContainText('Backend Supabase tidak tersedia');
+  await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cuba semula' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Kandungan Supabase selepas pemulihan' })).toBeVisible();
+  await expect(page.locator('.public-source-status')).toHaveCount(0);
+  await page.goto('/berita/bukit-kepayang-khazanah-hijau-di-tengah-pembangunan');
+  await expect(page.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible();
+  await page.goto('/kategori/ekonomi');
+  await expect(page.getByRole('heading', { name: 'Kategori tidak ditemui' })).toBeVisible();
+});
+
+test('slow configured backend is aborted at the initial fetch deadline', async ({ page }) => {
+  test.skip(process.env.BBK_E2E_MOCK_BACKEND !== '1', 'Run this case with BBK_E2E_MOCK_BACKEND=1.');
+  await page.route('**/api/editorial/articles', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, EDITORIAL_INITIAL_FETCH_TIMEOUT_MS + 250));
+    try { await route.fulfill({ json: { articles: [] } }); } catch { /* client timeout already aborted this request */ }
+  });
+  await page.route('**/api/editorial/site-content', (route) => route.fulfill({ json: { settings: initialNewsroomState.settings, announcements: [] } }));
+  await page.route('**/api/editorial/categories', (route) => route.fulfill({ json: { categories: [] } }));
+  await page.goto('/');
+  await expect(page.locator('.public-source-status')).toContainText('Backend Supabase tidak tersedia', { timeout: EDITORIAL_INITIAL_FETCH_TIMEOUT_MS + 5_000 });
+  await expect(page.locator('.public-source-status')).toContainText(`tidak memberi respons dalam ${Math.ceil(EDITORIAL_INITIAL_FETCH_TIMEOUT_MS / 1_000)} saat`);
   await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toBeVisible();
   await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false })).toHaveCount(0);
 });

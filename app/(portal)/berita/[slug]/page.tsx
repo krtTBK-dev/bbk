@@ -32,7 +32,11 @@ async function getPublicArticle(slug: string): Promise<Article | null> {
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const article = await getPublicArticle(slug) ?? publicFallbackArticles.find((item) => item.slug === slug) ?? null;
+  // Snapshot metadata is only for the explicitly unconfigured compatibility
+  // mode. Once Supabase is configured, missing/unavailable rows stay missing.
+  const article = supabaseConfigured()
+    ? await getPublicArticle(slug)
+    : publicFallbackArticles.find((item) => item.slug === slug) ?? null;
   if (!article) return {
     title: 'Laporan Komuniti',
     description: 'Laporan komuniti Berita Bukit Kepayang.',

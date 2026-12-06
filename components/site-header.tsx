@@ -33,7 +33,7 @@ export function SiteHeader() {
    */
   const isHomePage = pathname === '/' || pathname === '';
   const router = useRouter();
-  const { announcements, publishedArticles, settings, categories, backendAvailability, publicContentSource } = useNewsroom();
+  const { announcements, publishedArticles, settings, categories, backendAvailability, publicContentSource, storageError, retryBackend } = useNewsroom();
   const navItems: TickerItem[] = [
     ...categories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
     { href: '/laporan-khas', label: 'Laporan Khas' },
@@ -51,10 +51,12 @@ export function SiteHeader() {
   const safeSettings = settings;
   const currentAnnouncement = activeAnnouncements[announcementIndex % Math.max(activeAnnouncements.length, 1)];
   const publicStatusMessage = backendAvailability === 'ready' ? null
-    : backendAvailability === 'loading' ? 'Menyemak kandungan Supabase. Tiada artikel contoh dipaparkan.'
-      : backendAvailability === 'disabled' ? 'Backend Supabase belum dikonfigurasi. Tiada kandungan editorial dipaparkan; artikel, penerbitan dan muat naik memerlukan backend.'
+    : backendAvailability === 'loading' ? 'Menyemak kandungan Supabase. Kandungan setempat tidak dipaparkan sementara backend sedang disahkan.'
+      : backendAvailability === 'disabled' ? 'Backend Supabase belum dikonfigurasi. Paparan snapshot awam baca sahaja digunakan; pengurusan artikel dan media memerlukan backend.'
         : publicContentSource === 'supabase' ? 'Backend tidak tersedia. Kandungan Supabase terakhir yang berjaya dimuatkan dikekalkan; perubahan mungkin tertangguh.'
-          : 'Backend Supabase tidak tersedia. Kandungan editorial tidak dapat dimuatkan dan tiada artikel contoh akan dipaparkan.';
+          : storageError
+            ? `Backend Supabase tidak tersedia. ${storageError}`
+            : 'Backend Supabase tidak tersedia. Tiada kandungan editorial setempat dipaparkan sehingga sambungan backend pulih.';
   const results = query.trim().length > 1 ? publishedArticles.filter((article) => `${article.title} ${article.summary}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5) : [];
 
   useEffect(() => {
@@ -71,7 +73,7 @@ export function SiteHeader() {
 
   return (
     <>
-      {publicStatusMessage && <div className="public-source-status" role="status" aria-live="polite"><AlertTriangle size={15} /><span>{publicStatusMessage}</span></div>}
+      {publicStatusMessage && <div className="public-source-status" role="status" aria-live="polite"><AlertTriangle size={15} /><span>{publicStatusMessage}</span>{backendAvailability === 'unavailable' && <button type="button" className="public-source-retry" onClick={retryBackend}>Cuba semula</button>}</div>}
       <div className="utility-bar">
         <div className="container utility-inner">
           {/* Nilai bergantung pada jam sebenar — React dibenarkan memaafkan perbezaan teks di sini sahaja. */}

@@ -19,11 +19,10 @@ async function getCategory(slug: string): Promise<NewsCategory | undefined> {
           bureauId: data.bureau_id ?? undefined, active: data.active, sortOrder: data.sort_order,
         };
       }
-      if (!error && !data) return defaultCategories.find((category) => category.slug === slug);
     } catch {
-      // Metadata can still use the built-in taxonomy while the public page
-      // reports backend availability and does not substitute sample articles.
+      // Configured-backend failures do not silently substitute a local category.
     }
+    return undefined;
   }
   return defaultCategories.find((category) => category.slug === slug);
 }
