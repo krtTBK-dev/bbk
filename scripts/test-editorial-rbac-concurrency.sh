@@ -15,7 +15,7 @@ if u.scheme not in ('postgres','postgresql') or u.hostname not in ('localhost','
     raise SystemExit('REFUSED: only a loopback PostgreSQL URL is allowed; staging/production are forbidden')
 PY
 
-psqlx() { psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -A -t "$@"; }
+psqlx() { psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -A -t "$@"; }
 
 # Both preflight assertions protect existing data. Do not relax these for a live DB.
 preflight="$(psqlx -c "SELECT (to_regprocedure('public.bbk_invite_journalist(text)') IS NOT NULL AND to_regprocedure('public.bbk_complete_editorial_onboarding(uuid,text,smallint,text,text,text)') IS NOT NULL AND to_regprocedure('public.bbk_resign_chief_editor(text)') IS NOT NULL AND to_regclass('public.editorial_roles') IS NOT NULL)::text")"
