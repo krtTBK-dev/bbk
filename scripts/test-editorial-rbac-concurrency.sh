@@ -36,6 +36,7 @@ j2="$(cat /proc/sys/kernel/random/uuid)"
 asst="$(cat /proc/sys/kernel/random/uuid)"
 j3a="$(cat /proc/sys/kernel/random/uuid)"
 j3b="$(cat /proc/sys/kernel/random/uuid)"
+j4="$(cat /proc/sys/kernel/random/uuid)"
 extra="$(cat /proc/sys/kernel/random/uuid)"
 expired_user="$(cat /proc/sys/kernel/random/uuid)"
 chief_email="chief-${run}@${email_domain}"
@@ -44,20 +45,21 @@ j2_email="j2-${run}@${email_domain}"
 asst_email="assistant-${run}@${email_domain}"
 j3a_email="j3a-${run}@${email_domain}"
 j3b_email="j3b-${run}@${email_domain}"
+j4_email="j4-${run}@${email_domain}"
 expired_email="expired-${run}@${email_domain}"
 seeded=0
 cleanup() {
   if [[ "$seeded" == 1 ]]; then
     psqlx >/dev/null 2>&1 <<SQL || true
 BEGIN;
-DELETE FROM public.editorial_auth_outbox WHERE user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$extra','$expired_user')
+DELETE FROM public.editorial_auth_outbox WHERE user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$j4','$extra','$expired_user')
    OR invitation_id IN (SELECT id FROM public.editorial_invitations WHERE email LIKE '%-${run}@${email_domain}');
-DELETE FROM public.editorial_role_audit WHERE actor_user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$extra','$expired_user')
-   OR subject_user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$extra','$expired_user');
-DELETE FROM public.editorial_profiles WHERE user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$extra','$expired_user');
+DELETE FROM public.editorial_role_audit WHERE actor_user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$j4','$extra','$expired_user')
+   OR subject_user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$j4','$extra','$expired_user');
+DELETE FROM public.editorial_profiles WHERE user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$j4','$extra','$expired_user');
 DELETE FROM public.editorial_invitations WHERE email LIKE '%-${run}@${email_domain}';
-DELETE FROM public.editorial_roles WHERE user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$extra','$expired_user');
-DELETE FROM auth.users WHERE id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$extra','$expired_user');
+DELETE FROM public.editorial_roles WHERE user_id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$j4','$extra','$expired_user');
+DELETE FROM auth.users WHERE id IN ('$chief','$j1','$j2','$asst','$j3a','$j3b','$j4','$extra','$expired_user');
 COMMIT;
 SQL
   fi
@@ -322,8 +324,17 @@ if [[ "$winning_uid" == "$j3a" ]]; then loser_uid="$j3b"; loser_email="$j3b_emai
 race_pair 'competing onboarding requests for the last journalist seat (one invitation, two identities)' \
   "$winning_uid" "$winning_email" "$claim" "$loser_uid" "$loser_email" "$claim" '42501|55000|23505'
 expect_auth_sqlstate 'accepted invitation cannot be claimed a second time' "$winning_uid" "$winning_email" "$claim" '42501'
-auth_call "$chief" "$chief_email" "SELECT public.bbk_approve_journalist('$winning_uid')" >/dev/null
+auth_call "$chief" "$chief_email" "SELECT public.bbk_reject_journalist('$winning_uid','native rejection acceptance test')" >/dev/null
+rejection_state="$(psqlx -c "SELECT r.status||'|'||(SELECT event FROM public.editorial_role_audit a WHERE a.subject_user_id=r.user_id ORDER BY a.id DESC LIMIT 1)||'|'||(SELECT operation FROM public.editorial_auth_outbox o WHERE o.user_id=r.user_id ORDER BY o.id DESC LIMIT 1)||'|'||(SELECT count(*) FROM public.editorial_journalist_slots s WHERE s.user_id=r.user_id) FROM public.editorial_roles r WHERE r.user_id='$winning_uid'")"
+[[ "$rejection_state" == 'terminated|journalist_rejected|disable_login|0' ]] || { echo "FAIL: journalist rejection did not audit, ban, and release the slot: $rejection_state" >&2; exit 1; }
+auth_call "$chief" "$chief_email" "SELECT public.bbk_invite_journalist('$j4_email')" >/dev/null
+replacement_invite="$(psqlx -c "SELECT id FROM public.editorial_invitations WHERE email='$j4_email' AND status='pending'")"
+psqlx -c "INSERT INTO auth.users(id,email,email_confirmed_at) VALUES('$j4','$j4_email',now())" >/dev/null
+replacement_claim="SELECT public.bbk_complete_editorial_onboarding('$replacement_invite','Replacement journalist'::text,34::smallint,'prefer_not_to_say',NULL,'+60123456789')"
+auth_call "$j4" "$j4_email" "$replacement_claim" >/dev/null
+auth_call "$chief" "$chief_email" "SELECT public.bbk_approve_journalist('$j4')" >/dev/null
 
+echo 'PASS: editor rejection is audited, disables the rejected identity and atomically releases capacity for a replacement invite'
 counts="$(psqlx -c "SELECT (SELECT count(*) FROM public.editorial_roles WHERE role='chief_editor' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE role='assistant_chief_editor' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE role='journalist' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE status='active')")"
 [[ "$counts" == '1,1,3,5' ]] || { echo "FAIL: active role counts are $counts, expected 1,1,3,5" >&2; exit 1; }
 echo "EVIDENCE SQL: active count by invariant (Chief,Assistant,Journalists,total) -> $counts"

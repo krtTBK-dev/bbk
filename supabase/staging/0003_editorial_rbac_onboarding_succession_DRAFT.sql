@@ -127,7 +127,7 @@ CREATE TABLE public.editorial_role_audit (
   invitation_id uuid REFERENCES public.editorial_invitations(id) ON DELETE SET NULL,
   event text NOT NULL CHECK (event IN (
     'chief_invited','assistant_invited','journalist_invited','onboarding_completed',
-    'journalist_approved','journalist_suspended','journalist_terminated',
+    'journalist_approved','journalist_rejected','journalist_suspended','journalist_terminated',
     'assistant_suspended','assistant_reactivated','assistant_terminated',
     'chief_suspended','chief_reactivated','chief_resigned','succession_promoted'
   )),
@@ -246,6 +246,22 @@ CREATE POLICY editorial_categories_editor_read ON public.editorial_categories FO
 DROP POLICY IF EXISTS editorial_site_content_chief_editor_read ON public.editorial_site_content;
 CREATE POLICY editorial_site_content_editor_read ON public.editorial_site_content FOR SELECT TO authenticated
   USING (public.is_bbk_editor());
+
+-- Supabase Storage owns storage.objects policies and its policy catalog cannot
+-- be migrated by this SQL role. After this draft is approved/installed, the
+-- Dashboard > Storage > Policies setup must use public.is_bbk_editor() (not the
+-- legacy Chief-only predicate) for all editor upload/update/delete operations:
+--   newsroom_media_public_read: SELECT TO anon, authenticated;
+--     USING (bucket_id = 'newsroom-media')
+--   newsroom_media_editor_insert: INSERT TO authenticated;
+--     WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_editor())
+--   newsroom_media_editor_update: UPDATE TO authenticated;
+--     USING and WITH CHECK both require bucket_id = 'newsroom-media'
+--       AND public.is_bbk_editor()
+--   newsroom_media_editor_delete: DELETE TO authenticated;
+--     USING (bucket_id = 'newsroom-media' AND public.is_bbk_editor())
+-- Until those platform-managed policies are installed and verified with real
+-- Auth sessions, all writes remain default-denied. Do not create them as postgres.
 
 -- All helper functions are database-owned and service/API roles cannot write
 -- their tables directly. Invitation RPCs serialize capacity checks with one
@@ -433,6 +449,30 @@ BEGIN
 END;
 $function$;
 
+CREATE FUNCTION public.bbk_reject_journalist(p_user_id uuid,p_note text)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE v_old text;
+BEGIN
+  IF NOT public.is_bbk_editor() THEN RAISE EXCEPTION 'Active editor required' USING ERRCODE='42501'; END IF;
+  IF p_user_id IS NULL OR NULLIF(pg_catalog.btrim(p_note),'') IS NULL OR pg_catalog.length(p_note)>1000 THEN
+    RAISE EXCEPTION 'Journalist rejection request invalid' USING ERRCODE='22023';
+  END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
+  SELECT status INTO v_old FROM public.editorial_roles
+   WHERE user_id=p_user_id AND role='journalist' FOR UPDATE;
+  IF NOT FOUND OR v_old<>'pending_approval' THEN
+    RAISE EXCEPTION 'Journalist is not awaiting approval' USING ERRCODE='55000';
+  END IF;
+  UPDATE public.editorial_roles SET status='terminated' WHERE user_id=p_user_id;
+  UPDATE public.editorial_journalist_slots SET user_id=NULL WHERE user_id=p_user_id;
+  INSERT INTO public.editorial_role_audit(actor_user_id,subject_user_id,event,old_role,old_status,new_role,new_status,note)
+  VALUES(auth.uid(),p_user_id,'journalist_rejected','journalist','pending_approval','journalist','terminated',pg_catalog.btrim(p_note));
+  INSERT INTO public.editorial_auth_outbox(user_id,operation) VALUES(p_user_id,'disable_login');
+  RETURN pg_catalog.jsonb_build_object('userId',p_user_id,'role','journalist','status','terminated');
+END;
+$function$;
+
 CREATE FUNCTION public.bbk_set_journalist_status(p_user_id uuid,p_status text,p_note text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
@@ -554,6 +594,34 @@ BEGIN
   VALUES(v_chief,v_assistant,'succession_promoted','assistant_chief_editor','active','chief_editor','active',pg_catalog.btrim(p_note));
   INSERT INTO public.editorial_auth_outbox(user_id,operation) VALUES(v_chief,'disable_login');
   RETURN pg_catalog.jsonb_build_object('chiefEditorId',v_assistant,'assistantVacant',true);
+END;
+$function$;
+
+CREATE FUNCTION public.bbk_delete_journalist_article(p_article_id text,p_note text)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $function$
+DECLARE v_article public.editorial_articles%ROWTYPE; v_now timestamptz:=pg_catalog.now(); v_review_id text;
+BEGIN
+  IF NOT public.is_bbk_journalist() THEN RAISE EXCEPTION 'Active Journalist required' USING ERRCODE='42501'; END IF;
+  IF p_article_id IS NULL OR p_article_id !~ '^[A-Za-z0-9_-]{1,120}$'
+     OR NULLIF(pg_catalog.btrim(p_note),'') IS NULL OR pg_catalog.length(p_note)>1000 THEN
+    RAISE EXCEPTION 'Article ID or deletion reason invalid' USING ERRCODE='22023';
+  END IF;
+  SELECT * INTO v_article FROM public.editorial_articles WHERE id=p_article_id FOR UPDATE;
+  IF NOT FOUND OR v_article.author_user_id IS DISTINCT FROM auth.uid()
+     OR v_article.deleted_at IS NOT NULL OR v_article.status NOT IN ('draft','revision') THEN
+    RAISE EXCEPTION 'Journalist may only delete their own active draft/revision' USING ERRCODE='42501';
+  END IF;
+  UPDATE public.editorial_articles SET status='archived', deleted_at=v_now, updated_at=v_now,
+    payload=payload || pg_catalog.jsonb_build_object('status','archived','deletedAt',v_now,'updatedAt',v_now)
+   WHERE id=p_article_id;
+  v_review_id:=pg_catalog.gen_random_uuid()::text;
+  INSERT INTO public.editorial_reviews(id,article_id,editor_user_id,payload,created_at)
+  VALUES(v_review_id,p_article_id,auth.uid(),pg_catalog.jsonb_build_object(
+    'id',v_review_id,'articleId',p_article_id,'actorRole','journalist',
+    'action','journalist_deleted','note',pg_catalog.btrim(p_note),'createdAt',v_now
+  ),v_now);
+  RETURN true;
 END;
 $function$;
 
@@ -966,9 +1034,9 @@ BEGIN
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
    WHERE n.nspname='public' AND p.proname IN (
     'bbk_invite_initial_chief','bbk_invite_assistant_chief','bbk_invite_journalist',
-    'bbk_complete_editorial_onboarding','bbk_approve_journalist','bbk_set_journalist_status',
+    'bbk_complete_editorial_onboarding','bbk_approve_journalist','bbk_reject_journalist','bbk_set_journalist_status',
     'bbk_set_assistant_chief_status','bbk_set_chief_editor_status',
-    'bbk_dismiss_assistant_chief','bbk_resign_chief_editor','bbk_save_journalist_article'
+    'bbk_dismiss_assistant_chief','bbk_resign_chief_editor','bbk_save_journalist_article','bbk_delete_journalist_article'
    )
   LOOP
     EXECUTE pg_catalog.format('ALTER FUNCTION %s OWNER TO postgres',r.signature);

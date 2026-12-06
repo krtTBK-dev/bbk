@@ -10,6 +10,7 @@ on:
       - 'scripts/test-editorial-rbac-concurrency.sh'
       - 'scripts/test-editorial-rbac-assistant-forensics.sh'
       - 'scripts/test-editorial-auth-outbox.mjs'
+      - 'scripts/test-editorial-rbac-migration.mjs'
       - 'lib/editorial/auth-outbox-operation.ts'
       - 'scripts/ci/supabase-postgres-test-fixture.sql'
       - 'supabase/staging/0001_editorial_bootstrap.sql'
@@ -21,6 +22,7 @@ on:
       - 'scripts/test-editorial-rbac-concurrency.sh'
       - 'scripts/test-editorial-rbac-assistant-forensics.sh'
       - 'scripts/test-editorial-auth-outbox.mjs'
+      - 'scripts/test-editorial-rbac-migration.mjs'
       - 'lib/editorial/auth-outbox-operation.ts'
       - 'scripts/ci/supabase-postgres-test-fixture.sql'
       - 'supabase/staging/0001_editorial_bootstrap.sql'
@@ -73,6 +75,14 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.22.0
+
+      - name: Install locked dependencies for disposable RBAC migration test
+        shell: bash
+        run: npm ci --ignore-scripts
+
+      - name: Run disposable RBAC migration and authorization acceptance test
+        shell: bash
+        run: npm run test:editorial:rbac:migration
 
       - name: Verify the disposable native PostgreSQL service
         shell: bash

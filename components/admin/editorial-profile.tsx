@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Save, ShieldCheck } from 'lucide-react';
 import { formatEditorialApiError } from '@/lib/editorial/client-errors';
 
-type EditorialProfile = { displayName: string; email: string; role: 'chief_editor' };
+type EditorialProfile = { displayName: string; email: string; role: 'chief_editor' | 'assistant_chief_editor' };
 
 export function EditorialProfileManager({
   initialProfile,
@@ -66,8 +66,8 @@ export function EditorialProfileManager({
       <form className="settings-page" onSubmit={save}>
         <label>Nama paparan<input required minLength={1} maxLength={120} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
         <label>E-mel akaun (disahkan)<input value={profile.email} readOnly /></label>
-        <label>Role editorial<input value={profile.role === 'chief_editor' ? 'Ketua Editor' : profile.role} readOnly /></label>
-        <p className="settings-footnote">Role Ketua Editor disahkan di server melalui Supabase Auth dan jadual editorial_roles. Ia tidak boleh ditukar daripada profil sendiri; pendaftaran role memerlukan tindakan pemilik pangkalan data supaya pengguna tidak boleh menaikkan hak aksesnya sendiri.</p>
+        <label>Role editorial<input value={profile.role === 'chief_editor' ? 'Ketua Editor' : 'Penolong Ketua Editor'} readOnly /></label>
+        <p className="settings-footnote">Role editor disahkan di server melalui Supabase Auth dan jadual editorial_roles. Ia tidak boleh ditukar daripada profil sendiri; perubahan hierarchy hanya melalui RPC berkuasa pangkalan data.</p>
         {error && <div className="form-inline-error" role="alert">{error}</div>}
         {notice && <div className="form-inline-success" role="status"><CheckCircle2 size={16} />{notice}</div>}
         <button className="button admin-primary-button" disabled={busy || loading} type="submit"><Save size={16} />{busy ? 'Menyimpan…' : 'Simpan profil'}</button>

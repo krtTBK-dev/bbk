@@ -1293,6 +1293,36 @@ input, select, textarea { font: inherit; color: inherit; }
 .admin-empty-small { display: grid; gap: 5px; justify-items: center; text-align: center; padding: 22px 12px; color: var(--muted); font-size: .8125rem; }
 .admin-empty-small svg { color: var(--line-strong); }
 .admin-form-grid { display: grid; gap: 11px; }
+.admin-module-stack { display: grid; gap: 14px; min-width: 0; }
+.team-invite-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, .55fr) auto; align-items: end; gap: 10px; padding: 14px; }
+.team-invite-form label { display: grid; gap: 5px; color: var(--muted); font-size: .72rem; font-weight: 700; }
+.team-invite-form input, .team-invite-form select { min-width: 0; padding: 8px 9px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--white); color: var(--ink); font: inherit; }
+.team-member-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border-top: 1px solid var(--line); }
+.team-member-row strong { font-size: .8rem; overflow-wrap: anywhere; }
+.team-member-row p { margin-top: 3px; color: var(--muted); font-size: .7rem; }
+.team-member-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.journalist-workspace { display: grid; gap: 14px; width: min(100% - 28px, 1050px); margin: 28px auto; }
+.journalist-workspace-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; padding: 18px; background: var(--forest-deep); color: var(--white); border-radius: var(--radius-sm); }
+.journalist-workspace-head h1, .journalist-pending h1 { margin: 5px 0; font-family: var(--font-serif); font-size: clamp(1.5rem, 3vw, 2.25rem); }
+.journalist-workspace-head p, .journalist-pending p { max-width: 70ch; color: var(--muted); font-size: .82rem; line-height: 1.55; }
+.journalist-workspace-head p { color: rgba(255,255,255,.8); }
+.journalist-article-form { display: grid; gap: 10px; padding: 16px; }
+.journalist-article-form h2 { font-size: 1.05rem; }
+.journalist-article-form label { display: grid; gap: 5px; font-size: .75rem; font-weight: 700; color: var(--muted); }
+.journalist-article-form input, .journalist-article-form select, .journalist-article-form textarea { width: 100%; padding: 8px 9px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--white); color: var(--ink); font: inherit; }
+.journalist-form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.journalist-pending { min-height: 60vh; align-content: center; max-width: 720px; }
+.journalist-pending .admin-panel { padding: 22px; }
+.editorial-onboarding-page { min-height: 100vh; display: grid; place-items: center; padding: 20px; background: var(--pale); }
+.editorial-onboarding-card { width: min(100%, 520px); display: grid; gap: 12px; padding: 24px; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 12px 38px rgba(20,40,28,.08); }
+.editorial-onboarding-card h1 { font-family: var(--font-serif); font-size: 1.8rem; }
+.editorial-onboarding-card > p { color: var(--muted); font-size: .82rem; line-height: 1.55; }
+.editorial-onboarding-card form { display: grid; gap: 10px; }
+.editorial-onboarding-card label { display: grid; gap: 5px; color: var(--muted); font-size: .75rem; font-weight: 700; }
+.editorial-onboarding-card input, .editorial-onboarding-card select { min-width: 0; padding: 9px; border: 1px solid var(--line-strong); border-radius: 3px; font: inherit; }
+.editorial-onboarding-card > a { color: var(--forest); font-size: .8rem; }
+.admin-panel .form-inline-error, .admin-panel .form-inline-success { margin: 12px 14px 0; }
+@media (max-width: 640px) { .team-invite-form { grid-template-columns: 1fr; } .team-member-row { align-items: flex-start; flex-direction: column; } .team-member-actions { justify-content: flex-start; } }
 .admin-filter-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 .admin-search-field { display: flex; align-items: center; gap: 7px; flex: 1 1 200px; padding: 7px 10px; background: var(--pale); border: 1px solid var(--line); border-radius: 3px; color: var(--muted); }
 .admin-search-field input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: .8125rem; }

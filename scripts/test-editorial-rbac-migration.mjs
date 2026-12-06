@@ -102,10 +102,12 @@ try {
     'public.bbk_invite_journalist(text)',
     'public.bbk_complete_editorial_onboarding(uuid,text,smallint,text,text,text)',
     'public.bbk_approve_journalist(uuid)',
+    'public.bbk_reject_journalist(uuid,text)',
     'public.bbk_set_journalist_status(uuid,text,text)',
     'public.bbk_dismiss_assistant_chief(uuid,text)',
     'public.bbk_resign_chief_editor(text)',
     'public.bbk_save_journalist_article(jsonb,text)',
+    'public.bbk_delete_journalist_article(text,text)',
   ];
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon',$1,'EXECUTE') AS allowed", ['public.bbk_invite_initial_chief(text)'])).rows[0].allowed, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated',$1,'EXECUTE') AS allowed", ['public.bbk_invite_initial_chief(text)'])).rows[0].allowed, false);
@@ -218,7 +220,6 @@ try {
     assert.deepEqual(result.rows[0].result, { role: 'journalist', status: 'pending_approval' });
   }
   await expectState(() => inviteJournalist('assistant1', emails.journalist4), '54000', 'fourth journalist invite rejected while three places are reserved');
-  await insertAuthUser('journalist4');
   await expectState(() => completeInvite('journalist4', randomUUID()), '42501', 'uninvited journalist cannot register');
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_roles WHERE role='journalist' AND status='pending_approval'")).rows[0].n, 3);
   const pendingCanWrite = await session('authenticated', users.journalist1, emails.journalist1, () => db.query(
@@ -228,9 +229,19 @@ try {
   await expectState(() => session('authenticated', users.journalist1, emails.journalist1, () => db.query(
     "SELECT public.bbk_save_journalist_article('{}'::jsonb,'save_draft')",
   )), '42501', 'pending journalist cannot write');
-  console.log('PASS journalist onboarding: editor invitation creates pending_approval; pending user sees no editorial rows and cannot write; fourth reservation rejected');
+  await session('authenticated', users.chief0, emails.chief0, () => db.query(
+    "SELECT public.bbk_reject_journalist($1::uuid,'profile verification failed')", [users.journalist3],
+  ));
+  assert.equal((await db.query('SELECT status FROM public.editorial_roles WHERE user_id=$1', [users.journalist3])).rows[0].status, 'terminated');
+  assert.equal((await db.query("SELECT event FROM public.editorial_role_audit WHERE subject_user_id=$1 ORDER BY id DESC LIMIT 1", [users.journalist3])).rows[0].event, 'journalist_rejected');
+  assert.equal((await db.query("SELECT operation FROM public.editorial_auth_outbox WHERE user_id=$1 ORDER BY id DESC LIMIT 1", [users.journalist3])).rows[0].operation, 'disable_login');
+  const journalistReplacementInvite = await inviteJournalist('assistant1', emails.journalist4);
+  await insertAuthUser('journalist4');
+  assert.deepEqual((await completeInvite('journalist4', journalistReplacementInvite.rows[0].id)).rows[0].result, { role: 'journalist', status: 'pending_approval' });
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_roles WHERE role='journalist' AND status='pending_approval'")).rows[0].n, 3);
+  console.log('PASS journalist onboarding/rejection: pending users have no article access; editor rejection is audited, disables login and releases one slot for replacement invite');
 
-  for (const key of ['journalist1','journalist2','journalist3']) {
+  for (const key of ['journalist1','journalist2','journalist4']) {
     await session('authenticated', users.chief0, emails.chief0, () => db.query(
       'SELECT public.bbk_approve_journalist($1::uuid)', [users[key]],
     ));
@@ -249,6 +260,19 @@ try {
   assert.equal(draftResult.rows[0].payload.status, 'draft', 'client cannot set published status');
   assert.equal(draftResult.rows[0].payload.reporterId, users.journalist1, 'reporter identity comes from auth.uid, not request JSON');
   assert.equal(draftResult.rows[0].payload.reporterName, `Full Name journalist1`, 'reporter name comes from protected profile');
+  const deleteArticleId = `journalist-delete-${run}`;
+  await session('authenticated', users.journalist1, emails.journalist1, () => db.query(
+    'SELECT public.bbk_save_journalist_article($1::jsonb,$2::text)',
+    [JSON.stringify(articlePayload(deleteArticleId, `${journalistSlug}-delete`)), 'save_draft'],
+  ));
+  await session('authenticated', users.journalist1, emails.journalist1, () => db.query(
+    "SELECT public.bbk_delete_journalist_article($1::text,'duplicate draft')", [deleteArticleId],
+  ));
+  assert.equal((await db.query('SELECT deleted_at IS NOT NULL AS deleted FROM public.editorial_articles WHERE id=$1', [deleteArticleId])).rows[0].deleted, true);
+  assert.equal((await db.query("SELECT payload->>'action' AS action FROM public.editorial_reviews WHERE article_id=$1 ORDER BY created_at DESC LIMIT 1", [deleteArticleId])).rows[0].action, 'journalist_deleted');
+  await expectState(() => session('authenticated', users.journalist2, emails.journalist2, () => db.query(
+    "SELECT public.bbk_delete_journalist_article($1::text,'other author draft')", [journalistArticleId],
+  )), '42501', 'journalist cannot delete another journalist article');
   await expectState(() => session('authenticated', users.journalist2, emails.journalist2, () => db.query(
     'SELECT public.bbk_save_journalist_article($1::jsonb,$2::text)',
     [JSON.stringify(articlePayload(journalistArticleId, journalistSlug)), 'save_draft'],
@@ -263,6 +287,9 @@ try {
   ));
   assert.equal(submitted.rows[0].payload.status, 'pending_review');
   await expectState(() => session('authenticated', users.journalist1, emails.journalist1, () => db.query(
+    "SELECT public.bbk_delete_journalist_article($1::text,'submitted article')", [journalistArticleId],
+  )), '42501', 'journalist cannot delete an article already submitted for review');
+  await expectState(() => session('authenticated', users.journalist1, emails.journalist1, () => db.query(
     'SELECT public.bbk_save_journalist_article($1::jsonb,$2::text)',
     [JSON.stringify(articlePayload(journalistArticleId, journalistSlug)), 'publish'],
   )), '22023', 'journalist cannot publish');
@@ -272,13 +299,13 @@ try {
   await expectState(() => session('authenticated', users.journalist1, emails.journalist1, () => db.query(
     "INSERT INTO public.editorial_media(id,payload) VALUES('journalist-media-denied','{}'::jsonb)",
   )), '42501', 'journalist cannot mutate shared editorial media');
-  console.log('PASS journalist ownership/workflow: own drafts only, server assigns author, submit becomes pending_review, no publish/approval/shared media write');
+  console.log('PASS journalist article CRUD/workflow: own drafts only, audited own-draft deletion, submit becomes pending_review, no cross-owner write/delete or publish/approval/shared media write');
 
   await session('authenticated', users.assistant1, emails.assistant1, () => db.query(
-    "SELECT public.bbk_set_journalist_status($1::uuid,'suspended','policy test')", [users.journalist3],
+    "SELECT public.bbk_set_journalist_status($1::uuid,'suspended','policy test')", [users.journalist4],
   ));
-  assert.equal((await db.query("SELECT operation FROM public.editorial_auth_outbox WHERE user_id=$1 ORDER BY id DESC LIMIT 1", [users.journalist3])).rows[0].operation, 'disable_login');
-  const suspendedCanRead = await session('authenticated', users.journalist3, emails.journalist3, () => db.query('SELECT public.is_bbk_journalist() AS active'));
+  assert.equal((await db.query("SELECT operation FROM public.editorial_auth_outbox WHERE user_id=$1 ORDER BY id DESC LIMIT 1", [users.journalist4])).rows[0].operation, 'disable_login');
+  const suspendedCanRead = await session('authenticated', users.journalist4, emails.journalist4, () => db.query('SELECT public.is_bbk_journalist() AS active'));
   assert.equal(suspendedCanRead.rows[0].active, false, 'role status blocks an existing session at database policy checks');
   console.log('PASS suspension: role status denies editorial session immediately and atomically queues Auth disable/revoke event');
 
@@ -303,6 +330,23 @@ try {
   assert.deepEqual(nextAssistantOnboarding.rows[0].result, { role: 'assistant_chief_editor', status: 'active' });
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_roles WHERE role IN ('chief_editor','assistant_chief_editor') AND status='active'")).rows[0].n, 2);
   console.log('PASS succession: resignation promotes Assistant atomically, writes two audit events, disables former Chief and permits filling vacant Assistant slot');
+
+  await expectState(() => session('authenticated', users.assistant2, emails.assistant2, () => db.query(
+    "SELECT public.bbk_set_chief_editor_status($1::uuid,'suspended','unauthorized session attempt')", [users.assistant1],
+  )), '42501', 'authenticated editors cannot invoke operator-only Chief suspension');
+  await session('service_role', null, null, () => db.query(
+    "SELECT public.bbk_set_chief_editor_status($1::uuid,'suspended','operator incident response')", [users.assistant1],
+  ));
+  const suspendedChiefSession = await session('authenticated', users.assistant1, emails.assistant1, () => db.query('SELECT public.is_bbk_editor() AS active'));
+  assert.equal(suspendedChiefSession.rows[0].active, false, 'database status denies existing Chief JWT immediately');
+  assert.equal((await db.query("SELECT event FROM public.editorial_role_audit WHERE subject_user_id=$1 ORDER BY id DESC LIMIT 1", [users.assistant1])).rows[0].event, 'chief_suspended');
+  await session('service_role', null, null, () => db.query(
+    "SELECT public.bbk_set_chief_editor_status($1::uuid,'active','operator review completed')", [users.assistant1],
+  ));
+  const reactivatedChiefSession = await session('authenticated', users.assistant1, emails.assistant1, () => db.query('SELECT public.is_bbk_chief_editor() AS active'));
+  assert.equal(reactivatedChiefSession.rows[0].active, true);
+  assert.equal((await db.query("SELECT event FROM public.editorial_role_audit WHERE subject_user_id=$1 ORDER BY id DESC LIMIT 1", [users.assistant1])).rows[0].event, 'chief_reactivated');
+  console.log('PASS Chief suspension: operator-only RPC denies authenticated callers, existing JWT loses DB access immediately, audit and Auth-ban outbox events persist, reactivation restores access');
 
   const roleFunctionSecurity = await db.query(`
     SELECT p.proname, pg_catalog.pg_get_userbyid(p.proowner) AS owner, p.prosecdef, p.proconfig

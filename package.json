@@ -26,6 +26,9 @@
     "test:e2e:local-editor": "node scripts/run-local-editor-e2e.mjs",
     "test:e2e:staging-editor": "node scripts/run-editorial-staging-e2e.mjs",
     "test:editorial:storage-integration": "node scripts/test-editorial-storage-integration.mjs",
+    "test:editorial:rbac:concurrency": "bash scripts/test-editorial-rbac-concurrency.sh",
+    "test:editorial:rbac:migration": "node scripts/test-editorial-rbac-migration.mjs",
+    "test:editorial:auth-outbox": "node --experimental-strip-types scripts/test-editorial-auth-outbox.mjs",
     "test:acceptance:local": "npm run test:migration && npm run test:e2e:public"
   },
   "dependencies": {

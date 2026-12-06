@@ -24,7 +24,7 @@ export async function requireEditorialApiEditor(resource: string): Promise<Edito
     if (!editor) {
       return {
         response: NextResponse.json(
-          { error: 'Akses Ketua Editor diperlukan.' },
+          { error: 'Akses editor editorial yang aktif diperlukan.' },
           { status: 403, headers: { 'Cache-Control': 'no-store' } },
         ),
       };

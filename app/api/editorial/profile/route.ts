@@ -3,7 +3,7 @@ import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 import { runEditorialRpc } from '@/lib/editorial/rpc';
 
-function profilePayload(user: { email?: string; user_metadata?: Record<string, unknown> }) {
+function profilePayload(user: { email?: string; user_metadata?: Record<string, unknown> }, role: 'chief_editor' | 'assistant_chief_editor') {
   const metadataName = user.user_metadata?.display_name;
   const fullName = user.user_metadata?.full_name;
   const displayName = typeof metadataName === 'string' && metadataName.trim()
@@ -12,14 +12,14 @@ function profilePayload(user: { email?: string; user_metadata?: Record<string, u
   return {
     displayName: displayName.slice(0, 120),
     email: user.email ?? '',
-    role: 'chief_editor' as const,
+    role,
   };
 }
 
 export async function GET() {
   const auth = await requireEditorialApiEditor('profil editorial');
   if (auth.response) return auth.response;
-  return NextResponse.json({ profile: profilePayload(auth.editor.user) }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ profile: profilePayload(auth.editor.user, auth.editor.role) }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PUT(request: Request) {
@@ -47,5 +47,5 @@ export async function PUT(request: Request) {
   if (!savedUser) {
     return NextResponse.json({ error: 'Pangkalan data profil Supabase gagal menyimpan perubahan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
-  return NextResponse.json({ profile: profilePayload(savedUser), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ profile: profilePayload(savedUser, auth.editor.role), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }

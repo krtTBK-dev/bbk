@@ -13,7 +13,7 @@ export default async function ResetPasswordPage({ searchParams }: { searchParams
     const supabase = await createSupabaseServerClient();
     const { data: { user }, error } = await supabase.auth.getUser();
     unavailable = Boolean(error);
-    authorized = !error && user?.email?.toLowerCase() === 'krtbukitkepayang@gmail.com';
+    authorized = !error && Boolean(user?.email_confirmed_at);
   } catch {
     unavailable = true;
   }
