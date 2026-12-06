@@ -128,6 +128,10 @@ test('anonymous users cannot enter the newsroom or mutate editorial data', async
   await expect(page).toHaveURL(/\/login\?error=configuration/);
   await expect(page.getByRole('heading', { name: 'Log masuk newsroom' })).toBeVisible();
   await expect(page.getByText('Pendaftaran awam tidak tersedia.')).toBeVisible();
+  await page.goto('/login');
+  await expect(page.getByRole('status')).toContainText('Newsroom belum diaktifkan');
+  await expect(page.getByRole('button', { name: 'Log Masuk' })).toHaveCount(0);
+  await expect(page.getByText('Lupa kata laluan?')).toHaveCount(0);
 
   const publicApi = await page.request.get('/api/editorial/articles');
   expect(publicApi.status()).toBe(503);

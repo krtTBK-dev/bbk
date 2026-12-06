@@ -2,11 +2,12 @@ import Link from 'next/link';
 import { AlertTriangle, ArrowLeft, ArrowRight, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { requestPasswordRecovery, signInAction } from '@/app/auth/actions';
 
-export function LoginPage({ error, recovery }: { error?: string; recovery?: string }) {
+export function LoginPage({ error, recovery, backendReady }: { error?: string; recovery?: string; backendReady: boolean }) {
   const messages: Record<string, string> = {
     invalid: 'E-mel atau kata laluan tidak sah, atau akaun belum disahkan.',
     unauthorized: 'Akses ini terhad kepada akaun Ketua Editor rasmi.',
-    configuration: 'Pemulihan kata laluan belum dikonfigurasi untuk domain portal ini.',
+    configuration: 'Backend Supabase belum dikonfigurasi untuk newsroom ini.',
+    unavailable: 'Perkhidmatan log masuk tidak tersedia buat sementara. Cuba lagi kemudian.',
     'no-role': 'Akaun ini belum diberikan peranan editorial yang dibenarkan.',
   };
   return <div className="auth-page">
@@ -17,14 +18,18 @@ export function LoginPage({ error, recovery }: { error?: string; recovery?: stri
     </div></aside>
     <main className="auth-main"><div className="auth-card">
       <header className="auth-card-head"><span className="auth-eyebrow">AKSES TERHAD</span><h2>Log masuk newsroom</h2><p>Hanya akaun rasmi Ketua Editor boleh masuk. Pendaftaran awam tidak tersedia.</p></header>
-      {error && <div className="auth-error" role="alert"><AlertTriangle size={16} /><span>{messages[error] ?? 'Permintaan tidak dapat diproses. Cuba semula atau hubungi sokongan.'}</span></div>}
-      {recovery === 'sent' && <div className="auth-note info" role="status">Jika akaun rasmi wujud, pautan pemulihan akan dihantar ke e-mel berdaftar.</div>}
-      <form className="auth-form" action={signInAction}>
-        <label className="auth-field"><span className="auth-label">E-mel rasmi</span><span className="auth-input-wrap"><Mail size={16} /><input type="email" name="email" autoComplete="username" required defaultValue="krtbukitkepayang@gmail.com" /></span></label>
-        <label className="auth-field"><span className="auth-label">Kata laluan</span><span className="auth-input-wrap"><Lock size={16} /><input type="password" name="password" autoComplete="current-password" required /></span></label>
-        <button type="submit" className="auth-submit">Log Masuk <ArrowRight size={16} /></button>
-      </form>
-      <details className="auth-recovery-note"><summary>Lupa kata laluan?</summary><p>Hantar pautan pemulihan selamat ke e-mel rasmi. Tiada pautan akan dihantar untuk alamat lain.</p><form action={requestPasswordRecovery}><input type="hidden" name="email" value="krtbukitkepayang@gmail.com" /><button className="button admin-secondary-button" type="submit">Hantar pautan pemulihan</button></form></details>
+      {error && (backendReady || error !== 'configuration') && <div className="auth-error" role="alert"><AlertTriangle size={16} /><span>{messages[error] ?? 'Permintaan tidak dapat diproses. Cuba semula atau hubungi sokongan.'}</span></div>}
+      {!backendReady ? (
+        <div className="auth-note info" role="status">Newsroom belum diaktifkan. Log masuk dan pemulihan kata laluan tidak akan dihantar sehingga sambungan Supabase dikonfigurasi.</div>
+      ) : <>
+        {recovery === 'sent' && <div className="auth-note info" role="status">Jika akaun rasmi wujud, pautan pemulihan akan dihantar ke e-mel berdaftar.</div>}
+        <form className="auth-form" action={signInAction}>
+          <label className="auth-field"><span className="auth-label">E-mel rasmi</span><span className="auth-input-wrap"><Mail size={16} /><input type="email" name="email" autoComplete="username" required defaultValue="krtbukitkepayang@gmail.com" /></span></label>
+          <label className="auth-field"><span className="auth-label">Kata laluan</span><span className="auth-input-wrap"><Lock size={16} /><input type="password" name="password" autoComplete="current-password" required /></span></label>
+          <button type="submit" className="auth-submit">Log Masuk <ArrowRight size={16} /></button>
+        </form>
+        <details className="auth-recovery-note"><summary>Lupa kata laluan?</summary><p>Hantar pautan pemulihan selamat ke e-mel rasmi. Tiada pautan akan dihantar untuk alamat lain.</p><form action={requestPasswordRecovery}><input type="hidden" name="email" value="krtbukitkepayang@gmail.com" /><button className="button admin-secondary-button" type="submit">Hantar pautan pemulihan</button></form></details>
+      </>}
       <div className="auth-limit"><ShieldCheck size={15} /><div><strong>Tiada pendaftaran awam.</strong><p>Peranan ditentukan di PostgreSQL, bukan daripada borang atau pelayar.</p></div></div>
       <p className="auth-help">Masalah akses? Hubungi <a href="mailto:krtbukitkepayang@gmail.com">krtbukitkepayang@gmail.com</a>.</p>
     </div></main>
