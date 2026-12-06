@@ -5,6 +5,7 @@ import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import type { Announcement, PublicationSettings } from '@/lib/types';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 import { runEditorialRpc } from '@/lib/editorial/rpc';
+import { validateSiteContentWrite } from '@/lib/editorial/validation';
 
 type SiteContent = { settings: PublicationSettings; announcements: Announcement[] };
 
@@ -31,10 +32,8 @@ export async function PUT(request: Request) {
   let payload: SiteContent;
   try { payload = await request.json() as SiteContent; }
   catch { return NextResponse.json({ error: 'JSON tidak sah.' }, { status: 400 }); }
-  if (!payload || !payload.settings || !Array.isArray(payload.announcements)
-      || JSON.stringify(payload).length > 262_144) {
-    return NextResponse.json({ error: 'Tetapan/pengumuman tidak sah atau melebihi 256 KiB.' }, { status: 400 });
-  }
+  const validationError = validateSiteContentWrite(payload);
+  if (validationError) return NextResponse.json({ error: validationError, code: 'INVALID_INPUT' }, { status: 400 });
   const outcome = await runEditorialRpc(() => editor.supabase.rpc('save_editorial_site_content', { p_payload: payload }));
   if (!outcome.ok || !outcome.data) {
     return NextResponse.json({ error: 'Pangkalan data editorial gagal menyimpan kandungan laman.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });

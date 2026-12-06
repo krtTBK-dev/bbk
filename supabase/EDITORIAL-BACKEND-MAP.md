@@ -13,7 +13,7 @@
 | Upload imej | `/api/editorial/media` POST → Storage bucket `newsroom-media` + metadata DB | JPEG/PNG/WebP/GIF sehingga 10 MiB. Jika insert metadata gagal, route cuba cleanup Storage dan lapor jika cleanup gagal. DB dan Storage bukan transaksi bersama. |
 | Sembunyi aset media dari pustaka | `/api/editorial/media` DELETE | Soft-delete metadata; objek Storage dikekalkan supaya pautan artikel tidak rosak. |
 | Akaun Ketua Editor dan role | Supabase Auth + `editorial_roles` | Akaun manual diundang; role manual satu baris. Tiada signup/bootstrap awam. |
-| Kategori | `lib/data.ts` | Taksonomi statik versi kod; bukan CRUD/database. |
+| Kategori: cipta/edit dan nyahaktifkan | `/api/editorial/categories` → RPC `save_editorial_category` / `deactivate_editorial_category`; jadual `editorial_categories` | RPC menguatkuasakan slug unik, kategori aktif terakhir dan slug yang sedang digunakan artikel. Kegagalan Supabase dilapor sebagai 503; input tidak sah 400; kategori tiada 404. |
 
 `context/newsroom.tsx` hydrate artikel, site content, media dan reviews daripada API tanpa cache. Mutation artikel/site content menukar state UI hanya selepas API berjaya. Tiada sumber `localStorage` untuk kandungan editorial.
 

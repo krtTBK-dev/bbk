@@ -122,3 +122,53 @@ export function validateArticleWrite(article: unknown, review: unknown) {
   if (!validateEditorialReview(review, article.id)) return 'Semakan yang sah dan sepadan dengan artikel diperlukan.';
   return null;
 }
+
+const SITE_SETTINGS_KEYS = new Set([
+  'editorName', 'organizationVerified', 'facebookUrl', 'instagramUrl', 'whatsappUrl', 'contactEmail',
+]);
+const ANNOUNCEMENT_KEYS = new Set(['id', 'text', 'articleSlug', 'active', 'priority', 'createdAt']);
+
+function validSiteUrl(value: unknown): boolean {
+  return boundedString(value, 500)
+    && (value === '' || (value.startsWith('https://') && validHttpsUrl(value)));
+}
+
+/** Validate the full site-content RPC contract before making a database call. */
+export function validateSiteContentWrite(value: unknown): string | null {
+  if (!isRecord(value)
+      || Object.keys(value).some((key) => !['settings', 'announcements'].includes(key))
+      || !isRecord(value.settings)
+      || Object.keys(value.settings).some((key) => !SITE_SETTINGS_KEYS.has(key))
+      || !Array.isArray(value.announcements)
+      || new TextEncoder().encode(JSON.stringify(value)).byteLength > 262_144) {
+    return 'Tetapan/pengumuman tidak sah atau melebihi 256 KiB.';
+  }
+
+  const settings = value.settings;
+  const urlKeys = ['facebookUrl', 'instagramUrl', 'whatsappUrl'];
+  if (!boundedString(settings.editorName, 120)
+      || typeof settings.organizationVerified !== 'boolean'
+      || !urlKeys.every((key) => validSiteUrl(settings[key]))
+      || !boundedString(settings.contactEmail, 254)) {
+    return 'Medan tetapan penerbitan tidak sah.';
+  }
+
+  const seenIds = new Set<string>();
+  for (const announcement of value.announcements) {
+    if (!isRecord(announcement)
+        || Object.keys(announcement).some((key) => !ANNOUNCEMENT_KEYS.has(key))
+        || !boundedString(announcement.id, 120, false)
+        || !boundedString(announcement.text, 500, false)
+        || typeof announcement.active !== 'boolean'
+        || (announcement.priority !== 'important' && announcement.priority !== 'urgent')
+        || typeof announcement.createdAt !== 'string'
+        || (announcement.articleSlug !== undefined && announcement.articleSlug !== null
+          && (typeof announcement.articleSlug !== 'string' || !SLUG.test(announcement.articleSlug)))) {
+      return 'Senarai pengumuman tidak sah.';
+    }
+    if (seenIds.has(announcement.id)) return 'ID pengumuman mesti unik.';
+    seenIds.add(announcement.id);
+  }
+
+  return null;
+}

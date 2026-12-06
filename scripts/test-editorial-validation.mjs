@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateArticleWrite, validateEditorialArticle } from '../lib/editorial/validation.ts';
+import { validateArticleWrite, validateEditorialArticle, validateSiteContentWrite } from '../lib/editorial/validation.ts';
 
 const article = {
   id: 'article_test_01', slug: 'berita-ujian', title: 'Berita Ujian', summary: 'Ringkasan',
@@ -14,6 +14,13 @@ const article = {
 const review = {
   id: 'review_test_01', articleId: article.id, editorName: 'Ketua Editor', action: 'edited',
   note: 'Draf ujian disimpan.', createdAt: '2026-12-05T09:00:00.000Z',
+};
+const siteContent = {
+  settings: {
+    editorName: '', organizationVerified: false, facebookUrl: 'https://example.test/fb',
+    instagramUrl: '', whatsappUrl: '', contactEmail: 'editor@example.test',
+  },
+  announcements: [{ id: 'notice_test_1', text: 'Notis ujian', active: true, priority: 'important', createdAt: '2026-12-05T09:00:00.000Z' }],
 };
 
 test('accepts the editorial article shape submitted by the real admin workflow', () => {
@@ -44,4 +51,12 @@ test('requires a valid review linked to the article in the same atomic write', (
   assert.notEqual(validateArticleWrite(article, { ...review, articleId: 'some-other-article' }), null);
   assert.notEqual(validateArticleWrite(article, { ...review, note: '  ' }), null);
   assert.notEqual(validateArticleWrite(article, { ...review, action: 'role_changed' }), null);
+});
+
+test('validates the full site-content RPC payload before any database write', () => {
+  assert.equal(validateSiteContentWrite(siteContent), null);
+  assert.notEqual(validateSiteContentWrite({ ...siteContent, settings: { ...siteContent.settings, facebookUrl: 'javascript:alert(1)' } }), null);
+  assert.notEqual(validateSiteContentWrite({ ...siteContent, settings: { ...siteContent.settings, unexpected: true } }), null);
+  assert.notEqual(validateSiteContentWrite({ ...siteContent, announcements: [{ ...siteContent.announcements[0], priority: 'critical' }] }), null);
+  assert.notEqual(validateSiteContentWrite({ ...siteContent, announcements: [siteContent.announcements[0], siteContent.announcements[0]] }), null);
 });

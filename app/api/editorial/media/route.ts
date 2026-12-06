@@ -34,7 +34,7 @@ async function referencesToAsset(supabase: SupabaseClient, asset: MediaAsset) {
   return { error: false as const, references };
 }
 
-export async function GET() {
+async function listEditorialMedia() {
   const auth = await requireEditorialApiEditor('perpustakaan media');
   if (auth.response) return auth.response;
   const [{ data, error }, storageProbe] = await Promise.all([
@@ -49,7 +49,7 @@ export async function GET() {
 }
 
 /** Uploads new assets or replaces the bytes at a previously registered Storage path. */
-export async function POST(request: Request) {
+async function createOrReplaceEditorialMedia(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   const contentLength = Number(request.headers.get('content-length') ?? 0);
   if (contentLength > 11 * 1024 * 1024) return NextResponse.json({ error: 'Permintaan melebihi had muat naik.' }, { status: 413 });
@@ -98,8 +98,16 @@ export async function POST(request: Request) {
       ...existing, name, credit, category, type: type as 'image' | 'poster',
       replacedAt: new Date().toISOString(), localOnly: false,
     };
-    const { data: updatedRow, error: metadataError } = await supabase.from('editorial_media')
-      .update({ payload: saved }).eq('id', replaceId).is('deleted_at', null).select('id').maybeSingle();
+    let updatedRow: { id: string } | null = null;
+    let metadataError: unknown = null;
+    try {
+      const result = await supabase.from('editorial_media')
+        .update({ payload: saved }).eq('id', replaceId).is('deleted_at', null).select('id').maybeSingle();
+      updatedRow = result.data;
+      metadataError = result.error;
+    } catch (error) {
+      metadataError = error;
+    }
     if (metadataError || !updatedRow) {
       return NextResponse.json({ error: 'Fail Storage telah diganti, tetapi metadata tidak dapat dikemas kini. Semak aset sebelum mencuba semula.' }, { status: 503 });
     }
@@ -117,22 +125,34 @@ export async function POST(request: Request) {
     url: supabase.storage.from(mediaBucket).getPublicUrl(path).data.publicUrl,
     storagePath: path, credit, category, createdAt: new Date().toISOString(), localOnly: false,
   };
-  const { error: metadataError } = await supabase.from('editorial_media').insert({
-    id: asset.id, payload: asset, deleted_at: null,
-  });
+  let metadataError: unknown = null;
+  try {
+    const result = await supabase.from('editorial_media').insert({
+      id: asset.id, payload: asset, deleted_at: null,
+    });
+    metadataError = result.error;
+  } catch (error) {
+    metadataError = error;
+  }
   if (metadataError) {
-    const { error: cleanupError } = await supabase.storage.from(mediaBucket).remove([path]);
+    let cleanupFailed = false;
+    try {
+      const { error: cleanupError } = await supabase.storage.from(mediaBucket).remove([path]);
+      cleanupFailed = Boolean(cleanupError);
+    } catch {
+      cleanupFailed = true;
+    }
     return NextResponse.json({
-      error: cleanupError
+      error: cleanupFailed
         ? 'Metadata gagal disimpan dan objek mungkin tertinggal; operator perlu menyemak bucket.'
         : 'Metadata gagal disimpan; objek upload telah dibersihkan.',
-      }, { status: 503 });
+    }, { status: 503 });
   }
   return NextResponse.json({ asset }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
 }
 
 /** Metadata and image rows are retained as tombstones; the object itself is removed. */
-export async function DELETE(request: Request) {
+async function deleteEditorialMedia(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   const auth = await requireEditorialApiEditor('perpustakaan media');
   if (auth.response) return auth.response;
@@ -166,12 +186,24 @@ export async function DELETE(request: Request) {
   if (hideError) return NextResponse.json({ error: 'Pangkalan data media gagal menyahaktifkan metadata.' }, { status: 503 });
   if (!hidden) return NextResponse.json({ error: 'Aset media telah dipadam atau tidak ditemui.' }, { status: 404 });
   if (asset.storagePath) {
-    const { error: storageError } = await supabase.storage.from(mediaBucket).remove([asset.storagePath]);
-    if (storageError) {
-      const { error: restoreError } = await supabase.from('editorial_media')
-        .update({ deleted_at: null }).eq('id', input.id).eq('deleted_at', deletedAt);
+    let storageFailed = false;
+    try {
+      const { error: storageError } = await supabase.storage.from(mediaBucket).remove([asset.storagePath]);
+      storageFailed = Boolean(storageError);
+    } catch {
+      storageFailed = true;
+    }
+    if (storageFailed) {
+      let restoreFailed = false;
+      try {
+        const { error: restoreError } = await supabase.from('editorial_media')
+          .update({ deleted_at: null }).eq('id', input.id).eq('deleted_at', deletedAt);
+        restoreFailed = Boolean(restoreError);
+      } catch {
+        restoreFailed = true;
+      }
       return NextResponse.json({
-        error: restoreError
+        error: restoreFailed
           ? 'Storage gagal memadam imej dan metadata tidak dapat dipulihkan; semakan operator diperlukan.'
           : 'Storage gagal memadam imej; rekod pustaka dipulihkan untuk cubaan semula.',
       }, { status: 503 });
@@ -180,7 +212,7 @@ export async function DELETE(request: Request) {
   return NextResponse.json({ ok: true, storageDeleted: Boolean(asset.storagePath) }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
-export async function PUT(request: Request) {
+async function saveEditorialMediaMetadata(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   const auth = await requireEditorialApiEditor('perpustakaan media');
   if (auth.response) return auth.response;
@@ -215,4 +247,24 @@ export async function PUT(request: Request) {
   const { error } = await auth.editor.supabase.from('editorial_media').upsert({ id: saved.id, payload: saved, deleted_at: null }, { onConflict: 'id' });
   if (error) return NextResponse.json({ error: 'Pangkalan data media gagal menyimpan metadata.' }, { status: 503 });
   return NextResponse.json({ asset: saved });
+}
+
+export async function GET() {
+  try { return await listEditorialMedia(); }
+  catch { return NextResponse.json({ error: 'Pangkalan data atau Storage media tidak tersedia.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }); }
+}
+
+export async function POST(request: Request) {
+  try { return await createOrReplaceEditorialMedia(request); }
+  catch { return NextResponse.json({ error: 'Pangkalan data atau Storage gagal menyimpan media.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }); }
+}
+
+export async function DELETE(request: Request) {
+  try { return await deleteEditorialMedia(request); }
+  catch { return NextResponse.json({ error: 'Pangkalan data atau Storage gagal memadam media.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }); }
+}
+
+export async function PUT(request: Request) {
+  try { return await saveEditorialMediaMetadata(request); }
+  catch { return NextResponse.json({ error: 'Pangkalan data media tidak tersedia.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }); }
 }
