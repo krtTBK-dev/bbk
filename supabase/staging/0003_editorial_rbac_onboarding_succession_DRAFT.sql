@@ -344,7 +344,9 @@ BEGIN
   END IF;
   INSERT INTO public.editorial_invitations(email,target_role,created_by,expires_at)
   VALUES(v_email,'journalist',auth.uid(),pg_catalog.now()+interval '7 days') RETURNING id INTO v_id;
-  UPDATE public.editorial_journalist_slots SET invitation_id=v_id WHERE slot_number=v_slot;
+  UPDATE public.editorial_journalist_slots SET invitation_id=v_id
+   WHERE slot_number=v_slot AND invitation_id IS NULL AND user_id IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Journalist slot was concurrently reserved' USING ERRCODE='54000'; END IF;
   INSERT INTO public.editorial_auth_outbox(invitation_id,operation) VALUES(v_id,'send_invitation');
   INSERT INTO public.editorial_role_audit(actor_user_id,invitation_id,event,new_role,new_status)
   VALUES(auth.uid(),v_id,'journalist_invited','journalist','pending');
