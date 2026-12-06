@@ -17,12 +17,16 @@
   "env": {
     "staging": {
       "name": "bbk-editorial-staging",
+      "main": "cloudflare-worker.mjs",
       "services": [
         {
           "binding": "WORKER_SELF_REFERENCE",
           "service": "bbk-editorial-staging"
         }
       ],
+      "triggers": {
+        "crons": ["*/5 * * * *"]
+      },
       "vars": {
         "BBK_DEPLOYMENT_ENVIRONMENT": "staging",
         "SUPABASE_MEDIA_BUCKET": "newsroom-media"

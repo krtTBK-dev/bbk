@@ -81,8 +81,9 @@ try {
       id text PRIMARY KEY,name text NOT NULL,public boolean NOT NULL,file_size_limit bigint,
       allowed_mime_types text[],created_at timestamptz NOT NULL DEFAULT pg_catalog.now()
     );
-    CREATE TABLE storage.objects(id uuid PRIMARY KEY,bucket_id text NOT NULL,name text NOT NULL,owner_id text);
+    CREATE TABLE storage.objects(id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),bucket_id text NOT NULL,name text NOT NULL,owner_id text);
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    GRANT USAGE ON SCHEMA storage TO anon,authenticated,service_role;
     GRANT SELECT ON storage.objects TO anon;
     GRANT SELECT,INSERT,UPDATE,DELETE ON storage.objects TO authenticated,service_role;
   `);
@@ -94,7 +95,24 @@ try {
   assert.ok((await db.query("SELECT pg_catalog.to_regclass('public.editorial_profiles') IS NOT NULL AS yes")).rows[0].yes);
   assert.ok((await db.query("SELECT pg_catalog.to_regclass('public.editorial_invitations') IS NOT NULL AS yes")).rows[0].yes);
   assert.ok((await db.query("SELECT pg_catalog.to_regclass('public.editorial_role_audit') IS NOT NULL AS yes")).rows[0].yes);
-  console.log('PASS migration order: actual 0001 → 0002 → 0003 applies in one disposable database; RBAC tables/status/author column exist');
+  const manifestSecurity = await db.query(`
+    SELECT c.relrowsecurity AS rls,
+      pg_catalog.has_table_privilege('anon','public.editorial_install_manifest','SELECT') AS anon_select,
+      pg_catalog.has_table_privilege('authenticated','public.editorial_install_manifest','SELECT') AS authenticated_select,
+      (SELECT count(*)::int FROM pg_catalog.pg_policy p WHERE p.polrelid=c.oid) AS policy_count
+    FROM pg_catalog.pg_class c WHERE c.oid='public.editorial_install_manifest'::regclass
+  `);
+  assert.deepEqual(manifestSecurity.rows[0], { rls: true, anon_select: false, authenticated_select: false, policy_count: 0 },
+    'install manifest is intentionally internal with RLS enabled and no API grants or policies');
+  const safeViews = await db.query(`
+    SELECT c.relname, c.reloptions FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+     WHERE n.nspname='public' AND c.relname IN ('public_editorial_articles','public_editorial_categories','public_site_content')
+     ORDER BY c.relname
+  `);
+  assert.equal(safeViews.rows.length, 3);
+  assert.ok(safeViews.rows.every((v) => v.reloptions?.includes('security_invoker=true')));
+  console.log('PASS migration order: actual 0001 → 0002 → 0003 applies in one disposable database; RLS roles/status/author and protected manifest exist');
 
   const editorFunctions = [
     'public.bbk_invite_initial_chief(text)',
@@ -207,7 +225,66 @@ try {
   await editorOps('chief0', 'chief');
   await editorOps('assistant1', 'assistant');
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_reviews WHERE payload->>'action'='deleted'")).rows[0].n, 2);
-  console.log('PASS operational parity: Chief and Assistant both use category create/deactivate, portal save, article approve and soft-delete RPCs');
+  const publicId = 'public-projection-test';
+  const publicPayload = articlePayload(publicId, 'public-projection-test', {
+    status: 'published', publishedAt: new Date().toISOString(), sources: 'INTERNAL SOURCE NOTE',
+    imageSourceUrl: 'https://private.example/source.jpg', reporterId: 'private-reporter',
+    reviewNote: 'PRIVATE REVIEW NOTE', editorFlags: ['internal'],
+    quote: { text: 'Public quote', speaker: 'Public Speaker', designation: 'Role', privateExtra: 'hidden' },
+    recordMeta: { jenis: 'jenis awam', penganjur: 'penganjur awam', privateExtra: 'hidden' },
+  });
+  await session('authenticated', users.chief0, emails.chief0, () => db.query(
+    'SELECT public.save_editorial_change($1::jsonb,$2::jsonb)', [
+      JSON.stringify(publicPayload), JSON.stringify({ id: 'public-projection-review', articleId: publicId, action: 'published', note: 'Projection acceptance' }),
+    ],
+  ));
+  const anonymousProjection = await session('anon', null, null, () => db.query(
+    'SELECT id,slug,payload FROM public.public_editorial_articles WHERE id=$1', [publicId],
+  ));
+  assert.equal(anonymousProjection.rows.length, 1);
+  const projectedPayload = anonymousProjection.rows[0].payload;
+  for (const privateKey of ['sources','imageSourceUrl','reporterId','reviewNote','editorFlags']) assert.equal(privateKey in projectedPayload, false, `anonymous projection omits ${privateKey}`);
+  assert.equal(projectedPayload.quote.privateExtra, undefined, 'nested quote extras are not exposed');
+  assert.equal(projectedPayload.recordMeta.privateExtra, undefined, 'nested recordMeta extras are not exposed');
+  await expectState(() => session('anon', null, null, () => db.query('SELECT payload FROM public.editorial_articles LIMIT 1')), '42501', 'anonymous role cannot select the full editorial article payload');
+  assert.deepEqual((await session('anon', null, null, () => db.query('SELECT count(*)::int AS n FROM public.public_editorial_categories'))).rows[0], { n: 11 });
+  assert.equal((await session('anon', null, null, () => db.query('SELECT payload FROM public.public_site_content'))).rows.length, 1);
+  const futureProjectionId = `future-${run}`;
+  await db.query(`INSERT INTO bbk_public_projection.articles(id,slug,published_at,payload)
+    VALUES($1,$1,pg_catalog.statement_timestamp()+interval '1 day','{}'::jsonb)`, [futureProjectionId]);
+  assert.equal((await session('anon', null, null, () => db.query(
+    'SELECT count(*)::int AS n FROM bbk_public_projection.articles WHERE id=$1', [futureProjectionId],
+  ))).rows[0].n, 0, 'direct access to the non-PostgREST projection schema still hides future publications through RLS');
+  await db.query('DELETE FROM bbk_public_projection.articles WHERE id=$1', [futureProjectionId]);
+  console.log('PASS public projections: invoker views expose only allowlisted fields; base payload stays private and future publications are hidden even from direct projection-table reads');
+
+  await session('authenticated', users.chief0, emails.chief0, () => db.query(
+    "INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('newsroom-media','chief/test.png',$1)", [users.chief0],
+  ));
+  await session('authenticated', users.assistant1, emails.assistant1, () => db.query(
+    "UPDATE storage.objects SET name='chief/updated.png' WHERE bucket_id='newsroom-media' AND name='chief/test.png'",
+  ));
+  await session('authenticated', users.assistant1, emails.assistant1, () => db.query(
+    "DELETE FROM storage.objects WHERE bucket_id='newsroom-media' AND name='chief/updated.png'",
+  ));
+  await expectState(() => session('authenticated', users.journalist1, emails.journalist1, () => db.query(
+    "INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('newsroom-media','writer/denied.png',$1)", [users.journalist1],
+  )), '42501', 'journalist cannot upload to shared editorial Storage');
+  await expectState(() => session('authenticated', users.chief0, emails.chief0, () => db.query(
+    "INSERT INTO storage.objects(bucket_id,name,owner_id) VALUES('other-bucket','wrong-bucket.png',$1)", [users.chief0],
+  )), '42501', 'BBK Storage policies are bucket-scoped');
+  assert.equal((await session('anon', null, null, () => db.query('SELECT count(*)::int AS n FROM storage.objects'))).rows[0].n, 0,
+    'anonymous users cannot list storage objects');
+  const storagePolicies = await db.query(`
+    SELECT policyname,roles,cmd,qual,with_check FROM pg_catalog.pg_policies
+     WHERE schemaname='storage' AND tablename='objects' ORDER BY policyname
+  `);
+  assert.equal(storagePolicies.rows.length, 4, 'only the four scoped BBK Storage policies are installed');
+  assert.ok(storagePolicies.rows.every((p) => p.roles.includes('authenticated') && !p.roles.includes('anon')));
+  assert.ok(storagePolicies.rows.every((p) => `${p.qual ?? ''} ${p.with_check ?? ''}`.includes('newsroom-media')));
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_policies WHERE schemaname='storage' AND tablename='objects' AND 'anon'=ANY(roles) AND cmd='SELECT'")).rows[0].n, 0,
+    'no anonymous Storage object-list policy is installed');
+  console.log('PASS Storage policy SQL: four bucket-scoped policies; both editors manage newsroom-media; journalist/wrong-bucket writes denied; anon cannot list objects');
 
   const journalistInvites = [];
   journalistInvites.push(await inviteJournalist('chief0', emails.journalist1));
@@ -355,14 +432,38 @@ try {
   assert.equal((await db.query("SELECT event FROM public.editorial_role_audit WHERE subject_user_id=$1 ORDER BY id DESC LIMIT 1", [users.assistant1])).rows[0].event, 'chief_reactivated');
   console.log('PASS Chief suspension: operator-only RPC denies authenticated callers, existing JWT loses DB access immediately, audit and Auth-ban outbox events persist, reactivation restores access');
 
-  const roleFunctionSecurity = await db.query(`
+  const publicDefiners = await db.query(`
+    SELECT p.proname FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.prosecdef
+  `);
+  assert.deepEqual(publicDefiners.rows, [], 'no SECURITY DEFINER entrypoint remains in PostgREST-exposed public schema');
+  const publicWrappers = await db.query(`
     SELECT p.proname, pg_catalog.pg_get_userbyid(p.proowner) AS owner, p.prosecdef, p.proconfig
       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
      WHERE n.nspname='public' AND p.proname LIKE 'bbk_%'
   `);
-  assert.ok(roleFunctionSecurity.rows.length >= 9);
-  assert.ok(roleFunctionSecurity.rows.every((r) => r.owner === 'postgres' && r.prosecdef && r.proconfig?.includes('search_path=pg_catalog')));
-  console.log('PASS definer hardening: BBK onboarding/role/RPC functions use postgres owner, SECURITY DEFINER, fixed pg_catalog search_path');
+  assert.ok(publicWrappers.rows.length >= 9);
+  assert.ok(publicWrappers.rows.every((r) => r.owner === 'postgres' && !r.prosecdef && r.proconfig?.includes('search_path=pg_catalog')));
+  const internalDefiners = await db.query(`
+    SELECT p.proname, pg_catalog.pg_get_userbyid(p.proowner) AS owner, p.prosecdef, p.proconfig
+      FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='bbk_internal'
+  `);
+  assert.ok(internalDefiners.rows.length >= 9);
+  assert.ok(internalDefiners.rows.every((r) => r.owner === 'postgres' && r.prosecdef && r.proconfig?.includes('search_path=pg_catalog')));
+  const projectionTriggerFunctions = await db.query(`
+    SELECT p.proname,pg_catalog.pg_get_userbyid(p.proowner) AS owner,p.prosecdef,p.proconfig
+      FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='bbk_public_projection' AND p.proname LIKE 'sync_%_projection'
+  `);
+  assert.equal(projectionTriggerFunctions.rows.length,3);
+  assert.ok(projectionTriggerFunctions.rows.every((r)=>r.owner==='postgres'&&r.prosecdef&&r.proconfig?.includes('search_path=pg_catalog')),
+    'only fixed-path postgres-owned trigger functions can write to the allowlisted projection tables');
+  for (const schema of ['bbk_internal','bbk_public_projection']) {
+    assert.equal((await db.query("SELECT pg_catalog.has_schema_privilege('anon',$1,'USAGE') AS allowed", [schema])).rows[0].allowed,
+      schema === 'bbk_public_projection', `${schema} schema exposure is limited`);
+  }
+  console.log('PASS definer hardening: public API wrappers are SECURITY INVOKER; privileged implementations are fixed-path postgres-owned functions in non-exposed bbk_internal');
   console.log('LIMITATION: PGlite is single-session; true two-session concurrent-capacity race remains for local native PostgreSQL/Supabase test. Advisory lock and capacity reservation are present but not runtime concurrency proof.');
 } finally {
   await db.close();

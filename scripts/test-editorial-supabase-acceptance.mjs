@@ -37,11 +37,17 @@ if (supabase.protocol !== 'https:' || app.protocol !== 'https:') throw new Error
 if (projectRef === productionRef || expectedRef === productionRef) throw new Error('Refusing to run acceptance mutations against the known production project.');
 if (app.hostname.toLowerCase() === 'bbk.krtbukitkepayang.workers.dev') throw new Error('Refusing to request the known BBK production Worker hostname.');
 if (projectRef !== expectedRef) throw new Error('SUPABASE_URL ref does not match BBK_EXPECTED_PROJECT_REF.');
-if (editorEmail.trim().toLowerCase() !== 'krtbukitkepayang@gmail.com') throw new Error('Acceptance editor email must be the official Chief Editor address.');
+const productionIdentity = 'krtbukitkepayang@gmail.com';
+if ([editorEmail, assistantEmail, journalistEmail].some((email) => email?.trim().toLowerCase() === productionIdentity)) {
+  throw new Error('Production identity is explicitly forbidden in staging acceptance; use approved staging-only accounts.');
+}
 if (Boolean(assistantEmail) !== Boolean(assistantPassword)) throw new Error('Supply both Assistant email and password, or neither.');
 if (Boolean(journalistEmail) !== Boolean(journalistPassword)) throw new Error('Supply both Journalist email and password, or neither.');
 if (assistantEmail && assistantEmail.trim().toLowerCase() === editorEmail.trim().toLowerCase()) throw new Error('Assistant identity must differ from Chief identity.');
 if (journalistEmail && [editorEmail, assistantEmail].some((email) => email?.trim().toLowerCase() === journalistEmail.trim().toLowerCase())) throw new Error('Journalist identity must differ from editor identities.');
+if (process.env.BBK_ACCEPTANCE_REQUIRE_ALL_ROLES === 'true' && (!assistantEmail || !journalistEmail)) {
+  throw new Error('The staging acceptance gate requires pre-provisioned Chief, Assistant, and Journalist test identities.');
+}
 
 const base = supabase.origin;
 const appBase = app.origin;
@@ -91,6 +97,7 @@ const mediaId = `acceptance_${randomUUID().replaceAll('-', '')}`;
 const articleId = `acceptance_${randomUUID().replaceAll('-', '')}`;
 const slug = `bbk-acceptance-${randomUUID().slice(0, 8)}`;
 const storagePath = `editorial/${randomUUID()}.png`;
+const storageDeletePath = `editorial/${randomUUID()}.png`;
 const assistantStoragePath = `editorial/${randomUUID()}.png`;
 const journalistStoragePath = `editorial/${randomUUID()}.png`;
 const journalistArticleId = `acceptance_${randomUUID().replaceAll('-', '')}`;
@@ -102,6 +109,7 @@ let assistantToken;
 let journalistToken;
 let originalSiteContent;
 let mediaObjectCreated = false;
+let mediaDeleteObjectCreated = false;
 let mediaRowCreated = false;
 let articleCreated = false;
 let assistantStorageCreated = false;
@@ -119,8 +127,12 @@ async function saveArticle(status, title, action, token) {
     heroImage: '/images/ruang-komuniti.jpg', imageCredit: 'Ujian staging', additionalImages: [],
     coverageDate: timestamp.slice(0, 10), createdAt: timestamp, updatedAt: timestamp, status,
     publishedAt: status === 'published' ? timestamp : undefined,
-    sources: 'Nota ujian dalaman — bukan sumber sebenar.', publicSources: 'Ujian penerimaan staging',
+    sources: 'INTERNAL ACCEPTANCE SOURCE — MUST NOT BE PUBLIC.', imageSourceUrl: 'https://private.example/source.jpg',
+    publicSources: 'Ujian penerimaan staging', reviewNote: 'PRIVATE REVIEW NOTE — MUST NOT BE PUBLIC.',
+    reporterId: 'private-reporter-id', editorFlags: ['internal-only'],
     editorPick: false, lead: false, specialReport: false, photoStory: false, sponsored: false,
+    quote: { text: 'Petikan awam', speaker: 'Ujian', designation: 'Penerimaan', privateExtra: 'must-not-leak' },
+    recordMeta: { jenis: 'Ujian awam', penganjur: 'BBK', privateExtra: 'must-not-leak' },
   };
   const review = {
     id: `acceptance_${randomUUID().replaceAll('-', '')}`, articleId,
@@ -146,7 +158,13 @@ try {
   check(!anonPrivate.response.ok, 'anonymous direct read of private editorial table is denied');
   const anonRpc = await request('/rest/v1/rpc/save_editorial_change', { method: 'POST', body: { p_article: {}, p_review: {} } });
   check(!anonRpc.response.ok, 'anonymous EXECUTE on article mutation RPC is denied');
-  pass('unauthorized anonymous table and RPC access is denied');
+  for (const privateSchema of ['bbk_internal', 'bbk_public_projection']) {
+    const privateSchemaRequest = await request('/rest/v1/editorial_articles?select=id&limit=1', {
+      headers: { 'Accept-Profile': privateSchema },
+    });
+    check(!privateSchemaRequest.response.ok, `${privateSchema} remains outside PostgREST exposed schemas`);
+  }
+  pass('unauthorized anonymous table/RPC access is denied and privileged projection schemas are not exposed');
 
   const draft = await saveArticle('draft', 'BBK Acceptance Draft', 'edited', accessToken);
   check(draft?.id === articleId && draft.status === 'draft', 'new article persisted as draft');
@@ -157,7 +175,15 @@ try {
   const published = await saveArticle('published', 'BBK Acceptance Published', 'published', accessToken);
   check(published?.status === 'published', 'article published through the actual Supabase RPC');
   const publicRows = await must(`/rest/v1/public_editorial_articles?select=slug,payload&slug=eq.${encodeURIComponent(slug)}`);
-  check(publicRows.some((row) => row.slug === slug && row.payload.title === 'BBK Acceptance Published'), 'published article is in the anonymous public projection');
+  const projectedArticle = publicRows.find((row) => row.slug === slug);
+  check(projectedArticle?.payload.title === 'BBK Acceptance Published', 'published article is in the anonymous public projection');
+  for (const privateKey of ['sources','imageSourceUrl','reviewNote','reporterId','editorFlags']) {
+    check(!(privateKey in projectedArticle.payload), `anonymous public projection excludes ${privateKey}`);
+  }
+  check(projectedArticle.payload.quote?.privateExtra === undefined, 'public quote projection excludes unknown nested keys');
+  check(projectedArticle.payload.recordMeta?.privateExtra === undefined, 'public recordMeta projection excludes unknown nested keys');
+  const publicCategories = await must('/rest/v1/public_editorial_categories?select=id,slug&limit=1');
+  check(publicCategories.length === 1, 'anonymous can read safe active category projection');
   const appApi = await fetch(`${appBase}/api/editorial/articles`, { cache: 'no-store' });
   check(appApi.ok, 'staging application public articles API responds');
   const appArticles = await appApi.json();
@@ -191,7 +217,11 @@ try {
   const storageProbe = await request('/storage/v1/object/list/newsroom-media', {
     method: 'POST', token: accessToken, body: { prefix: 'editorial', limit: 1, offset: 0, sortBy: { column: 'name', order: 'asc' } },
   });
-  check(storageProbe.response.ok, 'Chief Editor can reach configured Storage bucket');
+  check(storageProbe.response.ok, 'Chief Editor can list the configured newsroom-media bucket.');
+  const anonymousList = await request('/storage/v1/object/list/newsroom-media', {
+    method: 'POST', body: { prefix: 'editorial', limit: 1, offset: 0, sortBy: { column: 'name', order: 'asc' } },
+  });
+  check(!anonymousList.response.ok, 'anonymous users cannot list Storage objects even though public object downloads work.');
   // Tiny valid 1x1 PNG; no executable or user-supplied content is uploaded.
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lHcAAAAASUVORK5CYII=', 'base64');
   const upload = await request(`/storage/v1/object/newsroom-media/${storagePath}`, {
@@ -202,6 +232,20 @@ try {
   mediaObjectCreated = true;
   const publicImage = await fetch(`${base}/storage/v1/object/public/newsroom-media/${storagePath}`);
   check(publicImage.ok, 'uploaded public image can be read anonymously');
+  const editorUpsert = await request(`/storage/v1/object/newsroom-media/${storagePath}`, {
+    method: 'POST', token: accessToken, body: png,
+    headers: { 'content-type': 'image/png', 'x-upsert': 'true' },
+  });
+  check(editorUpsert.response.ok, 'Chief Editor can update/upsert a newsroom-media object.');
+  const deleteUpload = await request(`/storage/v1/object/newsroom-media/${storageDeletePath}`, {
+    method: 'POST', token: accessToken, body: png,
+    headers: { 'content-type': 'image/png', 'x-upsert': 'false' },
+  });
+  check(deleteUpload.response.ok, 'Chief Editor can upload an object for delete acceptance.');
+  mediaDeleteObjectCreated = true;
+  const editorDelete = await request(`/storage/v1/object/newsroom-media/${storageDeletePath}`, { method: 'DELETE', token: accessToken });
+  check(editorDelete.response.ok, 'Chief Editor can delete a newsroom-media object.');
+  mediaDeleteObjectCreated = false;
   const mediaAsset = {
     id: mediaId, name: 'BBK Acceptance PNG', type: 'image',
     url: `${base}/storage/v1/object/public/newsroom-media/${storagePath}`, storagePath,
@@ -276,7 +320,15 @@ try {
     });
     check(assistantUpload.response.ok, 'Assistant can upload through the editor Storage policy.');
     assistantStorageCreated = true;
-    pass('real Assistant JWT has the same allowed Storage upload capability');
+    const assistantUpsert = await request(`/storage/v1/object/newsroom-media/${assistantStoragePath}`, {
+      method: 'POST', token: assistantToken, body: pngAssistant,
+      headers: { 'content-type': 'image/png', 'x-upsert': 'true' },
+    });
+    check(assistantUpsert.response.ok, 'Assistant can update/upsert a shared newsroom-media object.');
+    const assistantDelete = await request(`/storage/v1/object/newsroom-media/${assistantStoragePath}`, { method: 'DELETE', token: assistantToken });
+    check(assistantDelete.response.ok, 'Assistant can delete a shared newsroom-media object.');
+    assistantStorageCreated = false;
+    pass('real Assistant JWT has same upload/update/delete Storage capability as Chief');
   } else {
     console.log('SKIP: Assistant Auth/RBAC/Storage acceptance (no pre-existing Assistant credentials supplied; no account was created).');
   }
@@ -332,7 +384,14 @@ try {
     });
     if (writerUpload.response.ok) journalistStorageCreated = true;
     check(!writerUpload.response.ok, 'Journalist cannot upload to editor-only Storage.');
-    pass('real Journalist JWT: active role, own-row RLS, server-assigned author, submit-only workflow, no approval/publish or Storage write');
+    const writerUpsert = await request(`/storage/v1/object/newsroom-media/${storagePath}`, {
+      method: 'POST', token: journalistToken, body: writerPng,
+      headers: { 'content-type': 'image/png', 'x-upsert': 'true' },
+    });
+    check(!writerUpsert.response.ok, 'Journalist cannot update an existing editor media object.');
+    const writerDelete = await request(`/storage/v1/object/newsroom-media/${storagePath}`, { method: 'DELETE', token: journalistToken });
+    check(!writerDelete.response.ok, 'Journalist cannot delete an editor media object.');
+    pass('real Journalist JWT: active role, own-row RLS, server-assigned author, submit-only workflow, no approval/publish or Storage writes');
   } else {
     console.log('SKIP: Journalist Auth/RLS/workflow/Storage acceptance (no pre-existing Journalist credentials supplied; no account was created).');
   }
@@ -354,6 +413,9 @@ try {
     }
     if (mediaObjectCreated) {
       await cleanup(`/storage/v1/object/newsroom-media/${storagePath}`, { token: accessToken, method: 'DELETE' }, 'remove temporary test image');
+    }
+    if (mediaDeleteObjectCreated) {
+      await cleanup(`/storage/v1/object/newsroom-media/${storageDeletePath}`, { token: accessToken, method: 'DELETE' }, 'remove temporary delete-test image');
     }
     if (assistantStorageCreated && assistantToken) {
       await cleanup(`/storage/v1/object/newsroom-media/${assistantStoragePath}`, { token: assistantToken, method: 'DELETE' }, 'remove temporary Assistant test image');

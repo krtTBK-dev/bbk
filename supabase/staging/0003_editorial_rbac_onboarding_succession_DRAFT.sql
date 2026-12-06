@@ -247,21 +247,10 @@ DROP POLICY IF EXISTS editorial_site_content_chief_editor_read ON public.editori
 CREATE POLICY editorial_site_content_editor_read ON public.editorial_site_content FOR SELECT TO authenticated
   USING (public.is_bbk_editor());
 
--- Supabase Storage owns storage.objects policies and its policy catalog cannot
--- be migrated by this SQL role. After this draft is approved/installed, the
--- Dashboard > Storage > Policies setup must use public.is_bbk_editor() (not the
--- legacy Chief-only predicate) for all editor upload/update/delete operations:
---   newsroom_media_public_read: SELECT TO anon, authenticated;
---     USING (bucket_id = 'newsroom-media')
---   newsroom_media_editor_insert: INSERT TO authenticated;
---     WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_editor())
---   newsroom_media_editor_update: UPDATE TO authenticated;
---     USING and WITH CHECK both require bucket_id = 'newsroom-media'
---       AND public.is_bbk_editor()
---   newsroom_media_editor_delete: DELETE TO authenticated;
---     USING (bucket_id = 'newsroom-media' AND public.is_bbk_editor())
--- Until those platform-managed policies are installed and verified with real
--- Auth sessions, all writes remain default-denied. Do not create them as postgres.
+-- Storage policies are installed below in this migration after the new role
+-- predicates are defined. They are scoped to the existing newsroom-media bucket;
+-- there is deliberately no anon SELECT policy because public-bucket downloads
+-- do not require object listing, and journalists receive no shared-media writes.
 
 -- All helper functions are database-owned and service/API roles cannot write
 -- their tables directly. Invitation RPCs serialize capacity checks with one
@@ -1066,6 +1055,302 @@ REVOKE ALL ON FUNCTION public.bbk_invite_initial_chief(text) FROM PUBLIC, anon, 
 GRANT EXECUTE ON FUNCTION public.bbk_invite_initial_chief(text) TO service_role;
 REVOKE ALL ON FUNCTION public.bbk_set_chief_editor_status(uuid,text,text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.bbk_set_chief_editor_status(uuid,text,text) TO service_role;
+
+-- Keep PostgREST's public schema API stable while moving privileged
+-- implementations out of the exposed schema. Public wrappers are SECURITY
+-- INVOKER; the non-exposed bbk_internal implementations retain the narrow
+-- SECURITY DEFINER boundary, fixed search_path, and in-body identity checks.
+-- Never add bbk_internal or bbk_public_projection to PostgREST's exposed schemas.
+CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
+REVOKE ALL ON SCHEMA bbk_internal FROM PUBLIC, anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA bbk_internal TO authenticated, service_role;
+DO $move_definers$
+DECLARE
+  f record;
+  v_call_args text;
+  v_body text;
+  v_volatility text;
+  v_roles text[];
+  v_role text;
+BEGIN
+  FOR f IN
+    SELECT p.oid, p.proname, pg_catalog.pg_get_function_arguments(p.oid) AS args,
+           pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
+           pg_catalog.pg_get_function_result(p.oid) AS result_type,
+           p.provolatile, p.pronargs, p.proargmodes, p.prokind
+      FROM pg_catalog.pg_proc p
+      JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='public' AND p.prosecdef AND p.prokind='f'
+     ORDER BY p.proname, p.oid
+  LOOP
+    IF f.proargmodes IS NOT NULL AND EXISTS (
+      SELECT 1 FROM pg_catalog.unnest(f.proargmodes) AS m(mode) WHERE m.mode NOT IN ('i','b','v')
+    ) THEN
+      RAISE EXCEPTION 'Unsupported OUT/TABLE argument in SECURITY DEFINER function public.%',f.proname;
+    END IF;
+    v_roles := CASE WHEN f.proname IN ('bbk_invite_initial_chief','bbk_set_chief_editor_status')
+                    THEN ARRAY['service_role']::text[] ELSE ARRAY['authenticated']::text[] END;
+    v_call_args := CASE WHEN f.pronargs=0 THEN '' ELSE (
+      SELECT pg_catalog.string_agg('$'||g.n::text, ', ' ORDER BY g.n)
+        FROM pg_catalog.generate_series(1,f.pronargs) AS g(n)
+    ) END;
+    EXECUTE pg_catalog.format('ALTER FUNCTION public.%I(%s) SET SCHEMA bbk_internal',f.proname,f.identity_args);
+    v_volatility := CASE f.provolatile WHEN 'i' THEN 'IMMUTABLE' WHEN 's' THEN 'STABLE' ELSE 'VOLATILE' END;
+    v_body := pg_catalog.format('SELECT bbk_internal.%I(%s)',f.proname,v_call_args);
+    EXECUTE pg_catalog.format(
+      'CREATE FUNCTION public.%I(%s) RETURNS %s LANGUAGE sql %s SECURITY INVOKER SET search_path=pg_catalog AS %L',
+      f.proname,f.args,f.result_type,v_volatility,v_body
+    );
+    EXECUTE pg_catalog.format('ALTER FUNCTION public.%I(%s) OWNER TO postgres',f.proname,f.identity_args);
+    EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION public.%I(%s) FROM PUBLIC, anon, authenticated, service_role',f.proname,f.identity_args);
+    EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION bbk_internal.%I(%s) FROM PUBLIC, anon, authenticated, service_role',f.proname,f.identity_args);
+    FOREACH v_role IN ARRAY v_roles LOOP
+      EXECUTE pg_catalog.format('GRANT EXECUTE ON FUNCTION public.%I(%s) TO %I',f.proname,f.identity_args,v_role);
+      EXECUTE pg_catalog.format('GRANT EXECUTE ON FUNCTION bbk_internal.%I(%s) TO %I',f.proname,f.identity_args,v_role);
+    END LOOP;
+  END LOOP;
+END;
+$move_definers$;
+
+-- Anonymous readers never receive SELECT on the editorial payload tables.
+-- Instead, these non-exposed tables contain only allowlisted public projections;
+-- the public views are SECURITY INVOKER and therefore do not bypass RLS.
+CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
+REVOKE ALL ON SCHEMA bbk_public_projection FROM PUBLIC, anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA bbk_public_projection TO anon, authenticated;
+CREATE TABLE bbk_public_projection.articles (
+  id text PRIMARY KEY,
+  slug text NOT NULL,
+  published_at timestamptz NOT NULL,
+  payload jsonb NOT NULL CHECK (pg_catalog.jsonb_typeof(payload)='object')
+);
+CREATE TABLE bbk_public_projection.categories (
+  id text PRIMARY KEY, name text NOT NULL, slug text NOT NULL,
+  bureau_id text, description text NOT NULL, active boolean NOT NULL CHECK(active),
+  sort_order integer NOT NULL
+);
+CREATE TABLE bbk_public_projection.site_content (
+  id text PRIMARY KEY CHECK(id='global'),
+  payload jsonb NOT NULL CHECK(pg_catalog.jsonb_typeof(payload)='object')
+);
+ALTER TABLE bbk_public_projection.articles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE bbk_public_projection.categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE bbk_public_projection.site_content ENABLE ROW LEVEL SECURITY;
+CREATE POLICY bbk_public_projection_articles_read ON bbk_public_projection.articles
+  FOR SELECT TO anon, authenticated USING (published_at<=pg_catalog.statement_timestamp());
+CREATE POLICY bbk_public_projection_categories_read ON bbk_public_projection.categories
+  FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY bbk_public_projection_site_content_read ON bbk_public_projection.site_content
+  FOR SELECT TO anon, authenticated USING (true);
+REVOKE ALL ON ALL TABLES IN SCHEMA bbk_public_projection FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON bbk_public_projection.articles, bbk_public_projection.categories,
+  bbk_public_projection.site_content TO anon, authenticated;
+
+CREATE FUNCTION bbk_public_projection.project_article(
+  p_id text,p_slug text,p_status text,p_published_at timestamptz,p_payload jsonb
+) RETURNS jsonb LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog
+AS $project_article$
+  SELECT COALESCE((SELECT pg_catalog.jsonb_object_agg(kv.key,kv.value)
+    FROM pg_catalog.jsonb_each(p_payload) kv(key,value)
+    WHERE kv.key=ANY(ARRAY['title','summary','body','category','bureauId','imageCredit','coverageDate',
+      'createdAt','updatedAt','correctionNote','correctedAt','contentLabel','videoUrl','recordDate','recordKind'])), '{}'::jsonb)
+  || pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+    'heroImage',CASE WHEN pg_catalog.jsonb_typeof(p_payload->'heroImage')='string' THEN p_payload->'heroImage' END,
+    'additionalImages',CASE WHEN pg_catalog.jsonb_typeof(p_payload->'additionalImages')='array' THEN COALESCE((
+      SELECT pg_catalog.jsonb_agg(x.value ORDER BY x.ordinality)
+      FROM pg_catalog.jsonb_array_elements(p_payload->'additionalImages') WITH ORDINALITY x(value,ordinality)
+      WHERE pg_catalog.jsonb_typeof(x.value)='string'), '[]'::jsonb) END,
+    'publicSources',CASE WHEN pg_catalog.jsonb_typeof(p_payload->'publicSources')='string' THEN p_payload->'publicSources' END,
+    'imageCaptions',CASE WHEN pg_catalog.jsonb_typeof(p_payload->'imageCaptions')='array' THEN COALESCE((
+      SELECT pg_catalog.jsonb_agg(x.value ORDER BY x.ordinality)
+      FROM pg_catalog.jsonb_array_elements(p_payload->'imageCaptions') WITH ORDINALITY x(value,ordinality)
+      WHERE pg_catalog.jsonb_typeof(x.value)='string'), '[]'::jsonb) END,
+    'quote',CASE WHEN pg_catalog.jsonb_typeof(p_payload->'quote')='object' THEN NULLIF(
+      pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+        'text',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{quote,text}')='string' THEN p_payload#>'{quote,text}' END,
+        'speaker',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{quote,speaker}')='string' THEN p_payload#>'{quote,speaker}' END,
+        'designation',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{quote,designation}')='string' THEN p_payload#>'{quote,designation}' END
+      )), '{}'::jsonb) END
+  ))
+  || CASE WHEN pg_catalog.jsonb_typeof(p_payload->'recordMeta')='object' THEN
+    CASE WHEN pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+      'jenis',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,jenis}')='string' THEN p_payload#>'{recordMeta,jenis}' END,
+      'tarikh',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,tarikh}')='string' THEN p_payload#>'{recordMeta,tarikh}' END,
+      'masa',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,masa}')='string' THEN p_payload#>'{recordMeta,masa}' END,
+      'tempat',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,tempat}')='string' THEN p_payload#>'{recordMeta,tempat}' END,
+      'penganjur',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,penganjur}')='string' THEN p_payload#>'{recordMeta,penganjur}' END
+    )) <> '{}'::jsonb THEN pg_catalog.jsonb_build_object('recordMeta',pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+      'jenis',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,jenis}')='string' THEN p_payload#>'{recordMeta,jenis}' END,
+      'tarikh',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,tarikh}')='string' THEN p_payload#>'{recordMeta,tarikh}' END,
+      'masa',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,masa}')='string' THEN p_payload#>'{recordMeta,masa}' END,
+      'tempat',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,tempat}')='string' THEN p_payload#>'{recordMeta,tempat}' END,
+      'penganjur',CASE WHEN pg_catalog.jsonb_typeof(p_payload#>'{recordMeta,penganjur}')='string' THEN p_payload#>'{recordMeta,penganjur}' END
+    ))) ELSE '{}'::jsonb END ELSE '{}'::jsonb END
+  || pg_catalog.jsonb_build_object('id',p_id,'slug',p_slug,'status',p_status,'publishedAt',p_published_at);
+$project_article$;
+ALTER FUNCTION bbk_public_projection.project_article(text,text,text,timestamptz,jsonb) OWNER TO postgres;
+REVOKE ALL ON FUNCTION bbk_public_projection.project_article(text,text,text,timestamptz,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION bbk_public_projection.project_site_content(p_payload jsonb)
+RETURNS jsonb LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog
+AS $project_site$
+  SELECT pg_catalog.jsonb_build_object(
+    'settings',pg_catalog.jsonb_build_object(
+      'editorName',p_payload#>'{settings,editorName}',
+      'organizationVerified',p_payload#>'{settings,organizationVerified}',
+      'facebookUrl',p_payload#>'{settings,facebookUrl}',
+      'instagramUrl',p_payload#>'{settings,instagramUrl}',
+      'whatsappUrl',p_payload#>'{settings,whatsappUrl}',
+      'contactEmail',p_payload#>'{settings,contactEmail}'),
+    'announcements',COALESCE((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+      'id',a.value->'id','text',a.value->'text','articleSlug',a.value->'articleSlug',
+      'active',a.value->'active','priority',a.value->'priority','createdAt',a.value->'createdAt')
+      ORDER BY a.value->>'createdAt' DESC) FROM pg_catalog.jsonb_array_elements(p_payload->'announcements') a(value)
+      WHERE a.value->'active'='true'::jsonb),'[]'::jsonb));
+$project_site$;
+ALTER FUNCTION bbk_public_projection.project_site_content(jsonb) OWNER TO postgres;
+REVOKE ALL ON FUNCTION bbk_public_projection.project_site_content(jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION bbk_public_projection.sync_article_projection()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
+AS $sync_article$
+BEGIN
+  IF TG_OP='DELETE' THEN
+    DELETE FROM bbk_public_projection.articles WHERE id=OLD.id;
+    RETURN OLD;
+  END IF;
+  IF NEW.status='published' AND NEW.published_at IS NOT NULL AND NEW.deleted_at IS NULL THEN
+    INSERT INTO bbk_public_projection.articles(id,slug,published_at,payload)
+    VALUES(NEW.id,NEW.slug,NEW.published_at,bbk_public_projection.project_article(NEW.id,NEW.slug,NEW.status,NEW.published_at,NEW.payload))
+    ON CONFLICT(id) DO UPDATE SET slug=EXCLUDED.slug,published_at=EXCLUDED.published_at,payload=EXCLUDED.payload;
+  ELSE
+    DELETE FROM bbk_public_projection.articles WHERE id=NEW.id;
+  END IF;
+  RETURN NEW;
+END;
+$sync_article$;
+ALTER FUNCTION bbk_public_projection.sync_article_projection() OWNER TO postgres;
+REVOKE ALL ON FUNCTION bbk_public_projection.sync_article_projection() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER editorial_articles_sync_public_projection
+  AFTER INSERT OR UPDATE OR DELETE ON public.editorial_articles
+  FOR EACH ROW EXECUTE FUNCTION bbk_public_projection.sync_article_projection();
+
+CREATE FUNCTION bbk_public_projection.sync_category_projection()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
+AS $sync_category$
+BEGIN
+  IF TG_OP='DELETE' OR NEW.active IS DISTINCT FROM true THEN
+    DELETE FROM bbk_public_projection.categories WHERE id=CASE WHEN TG_OP='DELETE' THEN OLD.id ELSE NEW.id END;
+    RETURN CASE WHEN TG_OP='DELETE' THEN OLD ELSE NEW END;
+  END IF;
+  INSERT INTO bbk_public_projection.categories(id,name,slug,bureau_id,description,active,sort_order)
+  VALUES(NEW.id,NEW.name,NEW.slug,NEW.bureau_id,NEW.description,NEW.active,NEW.sort_order)
+  ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,slug=EXCLUDED.slug,bureau_id=EXCLUDED.bureau_id,
+    description=EXCLUDED.description,active=true,sort_order=EXCLUDED.sort_order;
+  RETURN NEW;
+END;
+$sync_category$;
+ALTER FUNCTION bbk_public_projection.sync_category_projection() OWNER TO postgres;
+REVOKE ALL ON FUNCTION bbk_public_projection.sync_category_projection() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER editorial_categories_sync_public_projection
+  AFTER INSERT OR UPDATE OR DELETE ON public.editorial_categories
+  FOR EACH ROW EXECUTE FUNCTION bbk_public_projection.sync_category_projection();
+
+CREATE FUNCTION bbk_public_projection.sync_site_projection()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
+AS $sync_site$
+BEGIN
+  IF TG_OP='DELETE' THEN
+    DELETE FROM bbk_public_projection.site_content WHERE id=OLD.id;
+    RETURN OLD;
+  END IF;
+  INSERT INTO bbk_public_projection.site_content(id,payload)
+  VALUES(NEW.id,bbk_public_projection.project_site_content(NEW.payload))
+  ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload;
+  RETURN NEW;
+END;
+$sync_site$;
+ALTER FUNCTION bbk_public_projection.sync_site_projection() OWNER TO postgres;
+REVOKE ALL ON FUNCTION bbk_public_projection.sync_site_projection() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER editorial_site_content_sync_public_projection
+  AFTER INSERT OR UPDATE OR DELETE ON public.editorial_site_content
+  FOR EACH ROW EXECUTE FUNCTION bbk_public_projection.sync_site_projection();
+
+-- Backfill the public-only projections after triggers are installed. No source
+-- table SELECT grant is given to anon or authenticated for this projection path.
+INSERT INTO bbk_public_projection.articles(id,slug,published_at,payload)
+SELECT a.id,a.slug,a.published_at,bbk_public_projection.project_article(a.id,a.slug,a.status,a.published_at,a.payload)
+  FROM public.editorial_articles a
+ WHERE a.status='published' AND a.published_at IS NOT NULL AND a.deleted_at IS NULL;
+INSERT INTO bbk_public_projection.categories(id,name,slug,bureau_id,description,active,sort_order)
+SELECT c.id,c.name,c.slug,c.bureau_id,c.description,c.active,c.sort_order
+  FROM public.editorial_categories c WHERE c.active IS TRUE;
+INSERT INTO bbk_public_projection.site_content(id,payload)
+SELECT c.id,bbk_public_projection.project_site_content(c.payload)
+  FROM public.editorial_site_content c WHERE c.id='global';
+
+CREATE OR REPLACE VIEW public.public_editorial_articles
+  WITH (security_invoker=true,security_barrier=true) AS
+SELECT id,slug,published_at,payload FROM bbk_public_projection.articles
+ WHERE published_at<=pg_catalog.statement_timestamp();
+CREATE OR REPLACE VIEW public.public_editorial_categories
+  WITH (security_invoker=true,security_barrier=true) AS
+SELECT id,name,slug,bureau_id,description,active,sort_order FROM bbk_public_projection.categories;
+CREATE OR REPLACE VIEW public.public_site_content
+  WITH (security_invoker=true,security_barrier=true) AS
+SELECT payload FROM bbk_public_projection.site_content WHERE id='global';
+ALTER VIEW public.public_editorial_articles OWNER TO postgres;
+ALTER VIEW public.public_editorial_categories OWNER TO postgres;
+ALTER VIEW public.public_site_content OWNER TO postgres;
+REVOKE ALL ON TABLE public.public_editorial_articles,public.public_editorial_categories,public.public_site_content
+  FROM PUBLIC,anon,authenticated,service_role;
+GRANT SELECT ON public.public_editorial_articles,public.public_editorial_categories,public.public_site_content
+  TO anon,authenticated;
+
+-- Install only the BBK newsroom policies on Supabase's platform-owned table.
+-- A public bucket provides object download without an anon SELECT/list policy.
+-- Upsert semantics are covered by authenticated SELECT+INSERT+UPDATE policies.
+DO $storage_preflight$
+DECLARE v_objects_owner oid;
+BEGIN
+  SELECT c.relowner INTO v_objects_owner FROM pg_catalog.pg_class c
+   WHERE c.oid='storage.objects'::regclass;
+  IF v_objects_owner IS NULL OR NOT pg_catalog.pg_has_role(current_user,v_objects_owner,'USAGE') THEN
+    RAISE EXCEPTION 'Cannot install version-controlled newsroom-media policies: migration role % is not storage.objects owner/member; request the approved Storage-policy migration role before any DDL',current_user;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM storage.buckets WHERE id='newsroom-media' AND public IS TRUE
+      AND file_size_limit=10485760
+      AND allowed_mime_types @> ARRAY['image/jpeg','image/png','image/webp','image/gif']::text[]
+      AND cardinality(allowed_mime_types)=4) THEN
+    RAISE EXCEPTION 'newsroom-media bucket does not match the reviewed staging bucket contract';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_policy
+      WHERE polrelid='storage.objects'::regclass
+        AND polname NOT IN ('bbk_newsroom_media_editor_select','bbk_newsroom_media_editor_insert',
+          'bbk_newsroom_media_editor_update','bbk_newsroom_media_editor_delete')) THEN
+    RAISE EXCEPTION 'Unexpected storage.objects policy exists; inspect policy OR semantics before installing BBK rules';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_policy WHERE polrelid='storage.objects'::regclass) THEN
+    RAISE EXCEPTION 'BBK newsroom Storage policy names already exist; this migration must not replace policy state';
+  END IF;
+END;
+$storage_preflight$;
+CREATE POLICY bbk_newsroom_media_editor_select ON storage.objects FOR SELECT TO authenticated
+  USING (bucket_id='newsroom-media' AND public.is_bbk_editor());
+CREATE POLICY bbk_newsroom_media_editor_insert ON storage.objects FOR INSERT TO authenticated
+  WITH CHECK (bucket_id='newsroom-media' AND public.is_bbk_editor()
+    AND owner_id=(SELECT auth.uid()::text));
+CREATE POLICY bbk_newsroom_media_editor_update ON storage.objects FOR UPDATE TO authenticated
+  USING (bucket_id='newsroom-media' AND public.is_bbk_editor())
+  WITH CHECK (bucket_id='newsroom-media' AND public.is_bbk_editor());
+CREATE POLICY bbk_newsroom_media_editor_delete ON storage.objects FOR DELETE TO authenticated
+  USING (bucket_id='newsroom-media' AND public.is_bbk_editor());
+
+-- Preserve the internal manifest's intentional fail-closed isolation: no API
+-- grants and RLS enabled with no policy means no anon/authenticated visibility.
+
+-- Move all BBK SECURITY DEFINER implementations out of the PostgREST-exposed
+-- public schema. Keep stable public RPC signatures as SECURITY INVOKER wrappers.
 
 -- Compatibility: the five established management RPCs keep their signatures,
 -- but their authorization guard changes from Chief-only to active editor.

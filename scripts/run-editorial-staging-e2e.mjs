@@ -129,31 +129,38 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     if (!result.response.ok || !Array.isArray(result.body)) fail('could not enumerate this run\'s media records', result.response.status);
     else mediaRows = result.body;
   } catch { fail('could not enumerate this run\'s media records'); }
+  let safeToRemoveMediaMetadata = true;
   for (const row of mediaRows ?? []) {
     const storagePath = row.payload?.storagePath;
-    if (typeof storagePath === 'string' && storagePath && !storagePath.startsWith('editorial/')) {
-      fail(`refusing to remove a test media object outside the editorial/ prefix for ${row.id}`);
+    if (typeof storagePath !== 'string' || !storagePath.startsWith('editorial/')) {
+      fail(`refusing metadata cleanup for test media ${row.id} without a valid editorial/ Storage path`);
+      safeToRemoveMediaMetadata = false;
       continue;
     }
-    if (typeof storagePath === 'string' && storagePath) {
-      const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
-      try {
-        const removed = await fetch(`${supabaseUrl.origin}/storage/v1/object/newsroom-media/${encodedPath}`, {
-          method: 'DELETE', headers: editorHeaders, signal: AbortSignal.timeout(15_000),
-        });
-        if (!removed.ok && removed.status !== 404) fail(`could not remove test Storage object ${storagePath}`, removed.status);
-      } catch { fail(`could not remove test Storage object ${storagePath}`); }
-    }
+    const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
     try {
-      const metadataUrl = new URL('/rest/v1/editorial_media', supabaseUrl.origin);
-      metadataUrl.searchParams.set('id', `eq.${row.id}`);
-      const result = await requestJson(metadataUrl, {
-        method: 'DELETE', headers: { ...serviceHeaders, Prefer: 'return=representation' },
+      const removed = await fetch(`${supabaseUrl.origin}/storage/v1/object/newsroom-media/${encodedPath}`, {
+        method: 'DELETE', headers: editorHeaders, signal: AbortSignal.timeout(15_000),
       });
-      if (!result.response.ok || !Array.isArray(result.body) || result.body.length !== 1) {
-        fail(`could not remove this run's media metadata ${row.id}`, result.response.status);
+      if (!removed.ok && removed.status !== 404) {
+        fail(`could not remove test Storage object ${storagePath}`, removed.status);
+        safeToRemoveMediaMetadata = false;
       }
-    } catch { fail(`could not remove this run's media metadata ${row.id}`); }
+    } catch {
+      fail(`could not remove test Storage object ${storagePath}`);
+      safeToRemoveMediaMetadata = false;
+    }
+  }
+  if (safeToRemoveMediaMetadata && (mediaRows ?? []).length) {
+    try {
+      const cleanup = await requestJson(`${supabaseUrl.origin}/rest/v1/rpc/cleanup_editorial_staging_test_media`, {
+        method: 'POST', headers: { ...serviceHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ p_run_id: runId }),
+      });
+      if (!cleanup.response.ok || cleanup.body?.deletedRows !== mediaRows.length) {
+        fail(`could not remove and verify all test media metadata for run ${runId}`, cleanup.response.status);
+      }
+    } catch { fail(`could not remove and verify all test media metadata for run ${runId}`); }
   }
 
   // Restore the Auth profile metadata independently of the browser test's finally block.
@@ -202,8 +209,8 @@ async function main() {
     appUrl, supabaseUrl, expectedProjectRef: expectedRef, stagingAppHost,
     productionAppHosts, productionProjectRef: productionRef, productionWorkerHost,
   });
-  if (email.toLowerCase() !== 'krtbukitkepayang@gmail.com') {
-    throw new Error('The E2E identity must be the confirmed Chief Editor account.');
+  if (email.trim().toLowerCase() === 'krtbukitkepayang@gmail.com') {
+    throw new Error('Production Chief identity is forbidden in staging E2E; provide a confirmed staging-only Chief test account.');
   }
 
   const recoveryOnly = process.env.BBK_E2E_STAGING_RECOVER_ONLY === '1';

@@ -29,6 +29,8 @@
     "test:editorial:rbac:concurrency": "bash scripts/test-editorial-rbac-concurrency.sh",
     "test:editorial:rbac:migration": "node scripts/test-editorial-rbac-migration.mjs",
     "test:editorial:auth-outbox": "node --experimental-strip-types scripts/test-editorial-auth-outbox.mjs",
+    "test:editorial:outbox-cron": "node scripts/test-editorial-outbox-cron.mjs",
+    "test:editorial:supabase-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs",
     "test:acceptance:local": "npm run test:migration && npm run test:e2e:public"
   },
   "dependencies": {
