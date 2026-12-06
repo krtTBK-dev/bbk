@@ -128,8 +128,24 @@ race_pair() {
   echo "PASS: $label — one of two concurrent calls commits; loser receives expected database refusal"
 }
 
-assistant_rpc_output="$(auth_call "$chief" "$chief_email" "SELECT public.bbk_invite_assistant_chief('$asst_email')")"
-echo "EVIDENCE ASSISTANT INVITE RPC OUTPUT: ${assistant_rpc_output//$'\n'/;}"
+assistant_rpc_log="$(mktemp)"
+assistant_rpc_rc=0
+psqlx >"$assistant_rpc_log" 2>&1 <<SQL || assistant_rpc_rc=$?
+\set VERBOSITY verbose
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+SELECT set_config('request.jwt.claim.sub','$chief',true);
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"$chief","email":"$chief_email"}',true);
+SELECT public.bbk_invite_assistant_chief('$asst_email') AS rpc_invitation_id \gset
+\echo RPC_RESULT_ID=:rpc_invitation_id
+COMMIT;
+\echo TRANSACTION_RESULT=COMMIT
+SQL
+assistant_rpc_output="$(tr '\n' ';' <"$assistant_rpc_log")"
+echo "EVIDENCE ASSISTANT INVITE RPC EXIT=${assistant_rpc_rc} TRANSCRIPT=${assistant_rpc_output}"
+rm -f "$assistant_rpc_log"
+[[ "$assistant_rpc_rc" -eq 0 ]] || { echo 'FAIL: Assistant invitation RPC transaction failed' >&2; exit 1; }
 assistant_email="$(psqlx -c "SELECT email FROM public.editorial_invitations WHERE target_role='assistant_chief_editor' AND status='pending'")"
 if [[ -z "$assistant_email" ]]; then
   psqlx -c "SELECT 'ASSISTANT_AFTER_RPC|'||id||'|'||email||'|'||target_role||'|'||status||'|'||created_at::text||'|'||COALESCE(accepted_at::text,'NULL') FROM public.editorial_invitations WHERE target_role='assistant_chief_editor' ORDER BY created_at,id"
