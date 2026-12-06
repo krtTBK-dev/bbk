@@ -104,6 +104,7 @@ interface NewsroomContextValue extends NewsroomState {
   updateAssignmentStatus: (id: string, status: AssignmentStatus) => void;
   saveReport: (input: ArticleInput, reporterId: string, submit: boolean, articleId?: string) => Promise<string | null>;
   updateArticle: (id: string, patch: Partial<Article>, note?: string) => Promise<boolean>;
+  submitArticleForReview: (id: string, patch?: Partial<Article>) => Promise<boolean>;
   reviewArticle: (id: string, action: 'revision_requested' | 'approved' | 'rejected', note: string, patch?: Partial<Article>) => Promise<boolean>;
   publishArticle: (id: string, action: PublishAction, options?: { date?: string; reason?: string }) => Promise<boolean>;
   deleteArticle: (id: string, note: string) => Promise<boolean>;
@@ -359,6 +360,26 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     return true;
   }, [state]);
 
+  const submitArticleForReview: NewsroomContextValue['submitArticleForReview'] = useCallback(async (id, patch = {}) => {
+    const timestamp = now();
+    const changed = state.articles.find((article) => article.id === id);
+    if (!changed) { setStorageError('Rekod editorial tidak ditemui: artikel tiada; tiada penghantaran dibuat.'); return false; }
+    if (!['draft', 'revision'].includes(changed.status)) {
+      setStorageError('Artikel tidak berada dalam status draf atau pembetulan; tiada penghantaran dibuat.');
+      return false;
+    }
+    const updated: Article = { ...changed, ...patch, id: changed.id, status: 'pending_review', reviewNote: undefined, updatedAt: timestamp };
+    const review: EditorialReview = {
+      id: uid('review'), articleId: id, editorName: 'Ketua Editor', action: 'submitted',
+      note: 'Artikel dihantar untuk semakan editorial oleh Ketua Editor.', createdAt: timestamp,
+    };
+    const saved = await persistArticle(updated, review, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({ ...current, articles: current.articles.map((article) => article.id === id ? saved : article), reviews: [review, ...current.reviews] }));
+    setStorageError('');
+    return true;
+  }, [state]);
+
   const reviewArticle: NewsroomContextValue['reviewArticle'] = useCallback(async (id, action, note, patch = {}) => {
     const timestamp = now();
     const changed = state.articles.find((article) => article.id === id);
@@ -556,7 +577,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
 
   const value: NewsroomContextValue = {
     ...state, hydrated, backendAvailability, publicContentSource, storageError, storageConfigured, retryBackend, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
-    createAssignment, updateAssignmentStatus, saveReport, updateArticle, reviewArticle, publishArticle, deleteArticle,
+    createAssignment, updateAssignmentStatus, saveReport, updateArticle, submitArticleForReview, reviewArticle, publishArticle, deleteArticle,
     addAnnouncement, toggleAnnouncement, deleteAnnouncement, saveCategory, deactivateCategory, addMedia, uploadMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
     updateSettings, updateReporter, addReporter, removeReporter, verifyBureauInformation,
   };

@@ -64,14 +64,18 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   const targetSupabaseUrl = supabaseUrl;
   const siteContext = await browser.newContext({ baseURL: targetAppUrl.origin });
   const page = await siteContext.newPage();
-  const title = `BBK E2E ${randomUUID().slice(0, 8)}`;
+  const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
+  const title = `BBK E2E ${runId}`;
   const editedTitle = `${title} dikemas kini`;
   let articleId = '';
   let articleSlug = '';
-  const mediaName = `BBK E2E Media ${randomUUID().slice(0, 8)}`;
+  const mediaName = `BBK E2E Media ${runId}`;
   const replacementMediaName = `${mediaName} replaced`;
-  const categoryName = `BBK E2E Category ${randomUUID().slice(0, 6)}`;
-  const categorySlug = `bbk-e2e-${randomUUID().slice(0, 8)}`;
+  const categoryName = `BBK E2E Category ${runId}`;
+  const categorySlug = `bbk-e2e-${runId}-category`;
+  const categorySnapshot = process.env.BBK_E2E_CATEGORY_SNAPSHOT
+    ? JSON.parse(process.env.BBK_E2E_CATEGORY_SNAPSHOT) as { id: string; name: string; slug: string; description: string; bureauId?: string; active: boolean; sortOrder: number }
+    : null;
   const mediaPath = `e2e/fixtures/one-pixel.png`;
   let mediaStoragePath = '';
   let mediaId = '';
@@ -107,6 +111,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.getByRole('button', { name: 'Profil & akses' }).click();
     const displayNameField = page.getByLabel('Nama paparan');
     const originalDisplayName = await displayNameField.inputValue();
+    const originalEmail = await page.getByLabel('E-mel akaun (disahkan)').inputValue();
     await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
     const roleEscalationStatus = await page.evaluate(async () => {
       const response = await fetch('/api/editorial/profile', {
@@ -117,14 +122,21 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     });
     expect(roleEscalationStatus).toBe(400);
     await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(email);
-    await displayNameField.fill(`Ketua Editor ${randomUUID().slice(0, 5)}`);
+    const testDisplayName = `Ketua Editor ${randomUUID().slice(0, 5)}`;
+    await displayNameField.fill(testDisplayName);
     const profileSave = page.waitForResponse((response) => response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Simpan profil' }).click();
     expect((await profileSave).ok()).toBeTruthy();
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
+    await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
     await displayNameField.fill(originalDisplayName);
     await page.getByRole('button', { name: 'Simpan profil' }).click();
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'Profil & akses' }).click();
+    await expect(page.getByLabel('Nama paparan')).toHaveValue(originalDisplayName);
+    await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(originalEmail);
+    await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
 
     await page.getByRole('button', { name: 'Portal', exact: true }).click();
     originalSiteContent = await page.evaluate(async () => {
@@ -149,7 +161,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect((await restoreSettings).ok()).toBeTruthy();
     await expect(page.getByText('Tetapan penerbitan disimpan dalam Supabase.')).toBeVisible();
 
-    const announcementText = `BBK E2E Announcement ${randomUUID().slice(0, 8)}`;
+    const announcementText = `BBK E2E Announcement ${runId}`;
     await page.getByLabel('Teks pengumuman').fill(announcementText);
     const announcementCreate = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Tambah pengumuman' }).click();
@@ -176,30 +188,79 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.getByRole('button', { name: 'Portal', exact: true }).click();
     await expect(page.locator('.admin-announcement-row').filter({ hasText: announcementText })).toHaveCount(0);
 
-    await page.getByLabel('Nama kategori').fill(categoryName);
-    await page.getByLabel('Slug URL').fill(categorySlug);
-    await page.getByLabel('Penerangan').fill('Kategori sementara untuk ujian editorial setempat.');
-    const categorySave = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Tambah kategori' }).click();
-    expect((await categorySave).ok()).toBeTruthy();
-    let categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categoryName });
-    await expect(categoryRow).toBeVisible();
-    await page.reload();
-    await page.getByRole('button', { name: 'Portal', exact: true }).click();
-    categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categoryName });
-    await expect(categoryRow).toBeVisible();
-    const firstDeactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
-    await categoryRow.getByRole('button', { name: `Nyahaktifkan ${categoryName}` }).click();
-    expect((await firstDeactivate).ok()).toBeTruthy();
-    await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
-    const reactivateCategory = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
-    await categoryRow.getByRole('button', { name: `Aktifkan ${categoryName}` }).click();
-    expect((await reactivateCategory).ok()).toBeTruthy();
-    await expect(categoryRow.getByText(/Aktif/)).toBeVisible();
-    const finalDeactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
-    await categoryRow.getByRole('button', { name: `Nyahaktifkan ${categoryName}` }).click();
-    expect((await finalDeactivate).ok()).toBeTruthy();
-    await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
+    if (categorySnapshot) {
+      const originalRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
+      await expect(originalRow).toBeVisible();
+      await originalRow.getByRole('button', { name: `Edit ${categorySnapshot.name}` }).click();
+      const temporaryCategoryName = `E2E ${runId}`;
+      await page.getByLabel('Nama kategori').fill(temporaryCategoryName);
+      await page.getByLabel('Penerangan').fill(`Temporary acceptance edit ${runId}`);
+      const categoryEdit = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+      await page.getByRole('button', { name: 'Simpan kategori' }).click();
+      expect((await categoryEdit).ok()).toBeTruthy();
+      let categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
+      await expect(categoryRow).toContainText(temporaryCategoryName);
+      await page.reload();
+      await page.getByRole('button', { name: 'Portal', exact: true }).click();
+      categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
+      await expect(categoryRow).toContainText(temporaryCategoryName);
+
+      if (categorySnapshot.active) {
+        const deactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
+        await categoryRow.getByRole('button', { name: `Nyahaktifkan ${temporaryCategoryName}` }).click();
+        expect((await deactivate).ok()).toBeTruthy();
+        await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
+        const reactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+        await categoryRow.getByRole('button', { name: `Aktifkan ${temporaryCategoryName}` }).click();
+        expect((await reactivate).ok()).toBeTruthy();
+        await expect(categoryRow.getByText(/Aktif/)).toBeVisible();
+      } else {
+        const activate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+        await categoryRow.getByRole('button', { name: `Aktifkan ${temporaryCategoryName}` }).click();
+        expect((await activate).ok()).toBeTruthy();
+        await expect(categoryRow.getByText(/Aktif/)).toBeVisible();
+        const deactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
+        await categoryRow.getByRole('button', { name: `Nyahaktifkan ${temporaryCategoryName}` }).click();
+        expect((await deactivate).ok()).toBeTruthy();
+        await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
+      }
+
+      await categoryRow.getByRole('button', { name: `Edit ${temporaryCategoryName}` }).click();
+      await page.getByLabel('Nama kategori').fill(categorySnapshot.name);
+      await page.getByLabel('Slug URL').fill(categorySnapshot.slug);
+      await page.getByLabel('Penerangan').fill(categorySnapshot.description);
+      const restoreCategory = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+      await page.getByRole('button', { name: 'Simpan kategori' }).click();
+      expect((await restoreCategory).ok()).toBeTruthy();
+      const restoredRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
+      await expect(restoredRow).toContainText(categorySnapshot.name);
+      await expect(restoredRow.locator('p')).toContainText(categorySnapshot.active ? 'Aktif' : 'Tidak aktif');
+    } else {
+      await page.getByLabel('Nama kategori').fill(categoryName);
+      await page.getByLabel('Slug URL').fill(categorySlug);
+      await page.getByLabel('Penerangan').fill('Kategori sementara untuk ujian editorial setempat.');
+      const categorySave = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+      await page.getByRole('button', { name: 'Tambah kategori' }).click();
+      expect((await categorySave).ok()).toBeTruthy();
+      let categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categoryName });
+      await expect(categoryRow).toBeVisible();
+      await page.reload();
+      await page.getByRole('button', { name: 'Portal', exact: true }).click();
+      categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categoryName });
+      await expect(categoryRow).toBeVisible();
+      const firstDeactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
+      await categoryRow.getByRole('button', { name: `Nyahaktifkan ${categoryName}` }).click();
+      expect((await firstDeactivate).ok()).toBeTruthy();
+      await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
+      const reactivateCategory = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+      await categoryRow.getByRole('button', { name: `Aktifkan ${categoryName}` }).click();
+      expect((await reactivateCategory).ok()).toBeTruthy();
+      await expect(categoryRow.getByText(/Aktif/)).toBeVisible();
+      const finalDeactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
+      await categoryRow.getByRole('button', { name: `Nyahaktifkan ${categoryName}` }).click();
+      expect((await finalDeactivate).ok()).toBeTruthy();
+      await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
+    }
 
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
     await page.getByRole('button', { name: /Artikel baharu/ }).click();
@@ -215,6 +276,14 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     articleSlug = draftResult.article.slug;
     articleExists = true;
     await expect(page.getByText('Draf disimpan dalam pangkalan data editorial.')).toBeVisible();
+    const submitRow = page.locator('.publication-row').filter({ hasText: title });
+    await submitRow.getByRole('button', { name: 'Sunting' }).click();
+    const submitForReview = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Hantar untuk semakan' }).click();
+    const submitted = await submitForReview;
+    expect(submitted.ok()).toBeTruthy();
+    expect((await submitted.json()).article.status).toBe('pending_review');
+    await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
 
     await page.reload();
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
@@ -249,6 +318,23 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
     await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible();
     await anonymous.close();
+
+    const placementRow = page.locator('.publication-row').filter({ hasText: editedTitle });
+    const leadToggle = placementRow.getByRole('button', { name: 'Utama' });
+    const leadSave = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await leadToggle.click();
+    expect((await leadSave).ok()).toBeTruthy();
+    await expect(leadToggle).toHaveClass(/active/);
+    const pickToggle = placementRow.getByRole('button', { name: 'Pilihan' });
+    const pickSave = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await pickToggle.click();
+    expect((await pickSave).ok()).toBeTruthy();
+    await expect(pickToggle).toHaveClass(/active/);
+    await page.reload();
+    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
+    const persistedPlacementRow = page.locator('.publication-row').filter({ hasText: editedTitle });
+    await expect(persistedPlacementRow.getByRole('button', { name: 'Utama' })).toHaveClass(/active/);
+    await expect(persistedPlacementRow.getByRole('button', { name: 'Pilihan' })).toHaveClass(/active/);
 
     const retractRow = page.locator('.publication-row').filter({ hasText: editedTitle });
     await retractRow.getByRole('button', { name: 'Tarik balik' }).click();
@@ -336,6 +422,14 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect((await archiveResponse).ok()).toBeTruthy();
     const archivedPage = await page.request.get(`${targetAppUrl.origin}/berita/${articleSlug}`);
     expect((await archivedPage.text()).includes('Laporan ini belum diterbitkan.')).toBeTruthy();
+    page.once('dialog', (dialog) => dialog.accept('Acceptance cleanup for the non-production test run.'));
+    const articleDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'DELETE');
+    await archiveRow.getByRole('button', { name: 'Padam' }).click();
+    expect((await articleDelete).ok()).toBeTruthy();
+    await expect(page.locator('.publication-row').filter({ hasText: editedTitle })).toHaveCount(0);
+    await page.reload();
+    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
+    await expect(page.getByRole('heading', { name: editedTitle })).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Media', exact: true }).click();
     const unreferencedCard = page.locator('.media-card').filter({ hasText: replacementMediaName });

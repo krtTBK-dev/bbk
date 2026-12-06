@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { assertEditorialAppRuntimeIdentity, assertSafeEditorialStagingTarget } from '../lib/editorial/staging-target-guard.mjs';
 
 const productionRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -24,7 +26,7 @@ function parseHttpsUrl(name, value) {
 
 async function requestJson(url, options = {}) {
   let response;
-  try { response = await fetch(url, { cache: 'no-store', ...options }); }
+  try { response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000), ...options }); }
   catch { throw new Error('Non-production acceptance endpoint could not be reached.'); }
   const body = await response.json().catch(() => null);
   return { response, body };
@@ -54,25 +56,152 @@ function runPlaywright(env) {
   });
 }
 
+async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, runId, categorySnapshot, siteContent, userMetadata }) {
+  let failed = false;
+  const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
+  const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
+  const serviceHeaders = { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` };
+  const fail = (message, status) => {
+    failed = true;
+    console.error(`RECOVERY FAILURE: ${message}${status ? ` (HTTP ${status})` : ''}.`);
+  };
+
+  // Soft-delete only this run's articles before cleaning media that may be referenced by them.
+  const articleUrl = new URL('/rest/v1/editorial_articles', supabaseUrl.origin);
+  articleUrl.searchParams.set('select', 'id,slug');
+  articleUrl.searchParams.set('deleted_at', 'is.null');
+  articleUrl.searchParams.set('slug', `like.bbk-e2e-${runId}-*`);
+  let articles;
+  try {
+    const result = await requestJson(articleUrl, { headers: editorHeaders });
+    if (!result.response.ok || !Array.isArray(result.body)) fail('could not enumerate this run\'s article records', result.response.status);
+    else articles = result.body;
+  } catch { fail('could not enumerate this run\'s article records'); }
+  for (const article of articles ?? []) {
+    try {
+      const result = await requestJson(`${supabaseUrl.origin}/rest/v1/rpc/delete_editorial_article`, {
+        method: 'POST', headers: editorJsonHeaders,
+        body: JSON.stringify({ p_article_id: article.id, p_note: `Acceptance cleanup for run ${runId}.` }),
+      });
+      if (!result.response.ok || result.body !== true) fail(`could not soft-delete test article ${article.id}`, result.response.status);
+    } catch { fail(`could not soft-delete test article ${article.id}`); }
+  }
+
+  // Restore the existing category used by the UI test; no category row is left behind.
+  try {
+    const categoryUrl = new URL('/rest/v1/editorial_categories', supabaseUrl.origin);
+    categoryUrl.searchParams.set('select', 'id,name,slug,bureau_id,description,active,sort_order');
+    categoryUrl.searchParams.set('id', `eq.${categorySnapshot.id}`);
+    const current = await requestJson(categoryUrl, { headers: editorHeaders });
+    if (!current.response.ok || !Array.isArray(current.body) || current.body.length !== 1) {
+      fail(`could not read back category ${categorySnapshot.id}`, current.response.status);
+    } else {
+      const row = current.body[0];
+      const currentCategory = {
+        id: row.id, name: row.name, slug: row.slug, description: row.description ?? '',
+        ...(row.bureau_id ? { bureauId: row.bureau_id } : {}), active: row.active === true, sortOrder: Number(row.sort_order ?? 0),
+      };
+      if (!isDeepStrictEqual(currentCategory, categorySnapshot)) {
+        const restored = await requestJson(`${supabaseUrl.origin}/rest/v1/rpc/save_editorial_category`, {
+          method: 'POST', headers: editorJsonHeaders, body: JSON.stringify({ p_category: categorySnapshot }),
+        });
+        if (!restored.response.ok) fail(`could not restore category ${categorySnapshot.id}`, restored.response.status);
+        else {
+          const verify = await requestJson(categoryUrl, { headers: editorHeaders });
+          const verifiedRow = Array.isArray(verify.body) ? verify.body[0] : null;
+          const normalized = verifiedRow && {
+            id: verifiedRow.id, name: verifiedRow.name, slug: verifiedRow.slug, description: verifiedRow.description ?? '',
+            ...(verifiedRow.bureau_id ? { bureauId: verifiedRow.bureau_id } : {}), active: verifiedRow.active === true, sortOrder: Number(verifiedRow.sort_order ?? 0),
+          };
+          if (!verify.response.ok || !isDeepStrictEqual(normalized, categorySnapshot)) fail(`category ${categorySnapshot.id} failed recovery verification`, verify.response.status);
+        }
+      }
+    }
+  } catch { fail(`could not restore and verify category ${categorySnapshot.id}`); }
+
+  // Remove only media whose unique name begins with this run's marker.
+  const mediaUrl = new URL('/rest/v1/editorial_media', supabaseUrl.origin);
+  mediaUrl.searchParams.set('select', 'id,payload,deleted_at');
+  mediaUrl.searchParams.set('payload->>name', `like.BBK E2E Media ${runId}*`);
+  let mediaRows;
+  try {
+    const result = await requestJson(mediaUrl, { headers: editorHeaders });
+    if (!result.response.ok || !Array.isArray(result.body)) fail('could not enumerate this run\'s media records', result.response.status);
+    else mediaRows = result.body;
+  } catch { fail('could not enumerate this run\'s media records'); }
+  for (const row of mediaRows ?? []) {
+    const storagePath = row.payload?.storagePath;
+    if (typeof storagePath === 'string' && storagePath && !storagePath.startsWith('editorial/')) {
+      fail(`refusing to remove a test media object outside the editorial/ prefix for ${row.id}`);
+      continue;
+    }
+    if (typeof storagePath === 'string' && storagePath) {
+      const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
+      try {
+        const removed = await fetch(`${supabaseUrl.origin}/storage/v1/object/newsroom-media/${encodedPath}`, {
+          method: 'DELETE', headers: editorHeaders, signal: AbortSignal.timeout(15_000),
+        });
+        if (!removed.ok && removed.status !== 404) fail(`could not remove test Storage object ${storagePath}`, removed.status);
+      } catch { fail(`could not remove test Storage object ${storagePath}`); }
+    }
+    try {
+      const metadataUrl = new URL('/rest/v1/editorial_media', supabaseUrl.origin);
+      metadataUrl.searchParams.set('id', `eq.${row.id}`);
+      const result = await requestJson(metadataUrl, {
+        method: 'DELETE', headers: { ...serviceHeaders, Prefer: 'return=representation' },
+      });
+      if (!result.response.ok || !Array.isArray(result.body) || result.body.length !== 1) {
+        fail(`could not remove this run's media metadata ${row.id}`, result.response.status);
+      }
+    } catch { fail(`could not remove this run's media metadata ${row.id}`); }
+  }
+
+  // Restore the Auth profile metadata independently of the browser test's finally block.
+  try {
+    const restoredProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, {
+      method: 'PUT', headers: editorJsonHeaders, body: JSON.stringify({ data: userMetadata }),
+    });
+    if (!restoredProfile.response.ok || !isDeepStrictEqual(restoredProfile.body?.user_metadata, userMetadata)) {
+      fail('could not restore and verify Chief Editor profile metadata', restoredProfile.response.status);
+    }
+  } catch { fail('could not restore and verify Chief Editor profile metadata'); }
+
+  // Restore the complete site-content singleton and read it back; RPC success alone is insufficient.
+  try {
+    const restoredContent = await requestJson(`${supabaseUrl.origin}/rest/v1/rpc/save_editorial_site_content`, {
+      method: 'POST', headers: editorJsonHeaders, body: JSON.stringify({ p_payload: siteContent }),
+    });
+    if (!restoredContent.response.ok) fail('could not restore original portal settings and announcements', restoredContent.response.status);
+    else {
+      const verification = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_site_content?select=payload&id=eq.global`, { headers: editorHeaders });
+      if (!verification.response.ok || !Array.isArray(verification.body) || verification.body.length !== 1
+          || !isDeepStrictEqual(verification.body[0]?.payload, siteContent)) {
+        fail('restored portal settings and announcements do not match the pre-test snapshot', verification.response.status);
+      }
+    }
+  } catch { fail('could not restore and verify original portal settings and announcements'); }
+
+  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, category, media, profile and portal state handled.`);
+  return !failed;
+}
+
 async function main() {
   if (process.env.BBK_E2E_STAGING_MUTATION_APPROVAL !== approvalText) {
     throw new Error('Explicit non-production test-data approval is required; no request was sent.');
   }
   const appUrl = parseHttpsUrl('BBK_E2E_APP_URL', required('BBK_E2E_APP_URL'));
+  const stagingAppHost = required('BBK_E2E_STAGING_APP_HOST');
+  const productionAppHosts = required('BBK_E2E_PRODUCTION_APP_HOSTS').split(',');
   const supabaseUrl = parseHttpsUrl('BBK_E2E_SUPABASE_URL', required('BBK_E2E_SUPABASE_URL'));
   const expectedRef = required('BBK_E2E_PROJECT_REF');
   const anonKey = required('BBK_E2E_SUPABASE_ANON_KEY');
+  const recoveryServiceKey = required('BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY');
   const email = required('BBK_E2E_EDITOR_EMAIL');
   const password = required('BBK_E2E_EDITOR_PASSWORD');
-  const projectRef = supabaseUrl.hostname.split('.')[0];
-
-  if (expectedRef === productionRef || projectRef === productionRef) {
-    throw new Error('Refusing E2E: the selected Supabase project is production. No request was sent.');
-  }
-  if (projectRef !== expectedRef) throw new Error('Supabase URL does not match the explicitly expected non-production project ref.');
-  if (appUrl.hostname === productionWorkerHost || appUrl.hostname === 'bbk.krtbukitkepayang.workers.dev') {
-    throw new Error('Refusing E2E: the selected application host is production. No request was sent.');
-  }
+  const projectRef = assertSafeEditorialStagingTarget({
+    appUrl, supabaseUrl, expectedProjectRef: expectedRef, stagingAppHost,
+    productionAppHosts, productionProjectRef: productionRef, productionWorkerHost,
+  });
   if (email.toLowerCase() !== 'krtbukitkepayang@gmail.com') {
     throw new Error('The E2E identity must be the confirmed Chief Editor account.');
   }
@@ -83,15 +212,29 @@ async function main() {
     if (!recoveryOnly) throw new Error('A prior run left a recovery snapshot. Run with BBK_E2E_STAGING_RECOVER_ONLY=1 before starting another test.');
     try { pendingRecovery = JSON.parse(readFileSync(recoveryFile, 'utf8')); }
     catch { throw new Error('The saved recovery snapshot is unreadable; no database request was sent.'); }
-    if (pendingRecovery?.projectRef !== expectedRef || !pendingRecovery?.siteContent || typeof pendingRecovery.siteContent !== 'object') {
-      throw new Error('The recovery snapshot does not match the selected non-production project; no request was sent.');
+    if (pendingRecovery?.projectRef !== expectedRef || !/^bbk-e2e-[a-f0-9]{12}$/.test(pendingRecovery?.runId ?? '')
+        || !pendingRecovery?.siteContent || typeof pendingRecovery.siteContent !== 'object'
+        || !pendingRecovery?.userMetadata || typeof pendingRecovery.userMetadata !== 'object'
+        || !pendingRecovery?.category || typeof pendingRecovery.category !== 'object') {
+      throw new Error('The recovery snapshot does not match the selected non-production project or is incomplete; no request was sent.');
     }
   } else if (recoveryOnly) {
     throw new Error('No pending recovery snapshot exists; no database request was sent.');
   }
 
+  if (!recoveryOnly) {
+    const appIdentity = await requestJson(`${appUrl.origin}/api/editorial/identity`);
+    if (!appIdentity.response.ok) throw new Error('Refusing E2E: the deployed application identity endpoint is unavailable.');
+    assertEditorialAppRuntimeIdentity(appIdentity.body, {
+      expectedProjectRef: expectedRef, appHost: appUrl.host, productionProjectRef: productionRef,
+    });
+  }
+
   let accessToken;
   let originalSiteContent;
+  let originalUserMetadata;
+  let categorySnapshot;
+  const runId = recoveryOnly ? pendingRecovery.runId : `bbk-e2e-${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   let testExitCode = 1;
   let cleanupFailed = false;
 
@@ -107,74 +250,81 @@ async function main() {
       throw new Error('The selected non-production project did not confirm the Chief Editor identity.');
     }
     accessToken = authResult.body.access_token;
+    originalUserMetadata = recoveryOnly ? pendingRecovery.userMetadata : authResult.body.user.user_metadata ?? {};
     const headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
 
     const roleResult = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=role&user_id=eq.${encodeURIComponent(authResult.body.user.id)}`, { headers });
     if (!roleResult.response.ok || !Array.isArray(roleResult.body) || !roleResult.body.some((row) => row.role === 'chief_editor')) {
       throw new Error('The authenticated E2E identity is not a Chief Editor in the selected non-production project.');
     }
+    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_media?select=id&limit=0`, {
+      headers: { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` },
+    });
+    if (!recoveryProbe.response.ok) throw new Error('The staging-only recovery key is not valid for the selected non-production project.');
 
     if (recoveryOnly) {
       originalSiteContent = pendingRecovery.siteContent;
-      console.log('Running recovery-only mode from the saved pre-test portal snapshot.');
+      categorySnapshot = pendingRecovery.category;
+      console.log('Running recovery-only mode from the saved pre-test snapshot.');
     } else {
-      const contentResult = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_site_content?select=payload&id=eq.global`, { headers });
+      const [contentResult, categoryResult] = await Promise.all([
+        requestJson(`${supabaseUrl.origin}/rest/v1/editorial_site_content?select=payload&id=eq.global`, { headers }),
+        requestJson(`${supabaseUrl.origin}/rest/v1/editorial_categories?select=id,name,slug,bureau_id,description,active,sort_order&order=sort_order.asc&limit=1`, { headers }),
+      ]);
       if (!contentResult.response.ok || !Array.isArray(contentResult.body) || contentResult.body.length !== 1 || !contentResult.body[0]?.payload) {
         throw new Error('Could not capture the original portal content; E2E writes were not started.');
       }
+      if (!categoryResult.response.ok || !Array.isArray(categoryResult.body) || !categoryResult.body[0]) {
+        throw new Error('Could not capture a category to edit and restore; E2E writes were not started.');
+      }
       originalSiteContent = contentResult.body[0].payload;
-      writeFileSync(recoveryFile, JSON.stringify({ projectRef: expectedRef, siteContent: originalSiteContent }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      const categoryRow = categoryResult.body[0];
+      categorySnapshot = {
+        id: categoryRow.id, name: categoryRow.name, slug: categoryRow.slug, description: categoryRow.description ?? '',
+        ...(categoryRow.bureau_id ? { bureauId: categoryRow.bureau_id } : {}),
+        active: categoryRow.active === true, sortOrder: Number(categoryRow.sort_order ?? 0),
+      };
+      originalUserMetadata = authResult.body.user.user_metadata ?? {};
+      writeFileSync(recoveryFile, JSON.stringify({
+        projectRef: expectedRef, runId, siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot,
+      }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     }
 
     if (recoveryOnly) {
       testExitCode = 0;
     } else {
       const childEnv = {
-      ...process.env,
-      BBK_E2E_TARGET: 'staging',
-      BBK_E2E_STAGING_MUTATION_APPROVAL: approvalText,
-      BBK_E2E_APP_URL: appUrl.origin,
-      BBK_E2E_LOCAL_URL: appUrl.origin,
-      BBK_E2E_PROJECT_REF: expectedRef,
-      BBK_E2E_SUPABASE_URL: supabaseUrl.origin,
-      BBK_E2E_SUPABASE_ANON_KEY: anonKey,
-      BBK_E2E_EDITOR_EMAIL: email,
-      BBK_E2E_EDITOR_PASSWORD: password,
-    };
-      console.log('Running editorial UI acceptance against the explicitly selected non-production application and Supabase project.');
+        ...process.env,
+        BBK_E2E_TARGET: 'staging',
+        BBK_E2E_STAGING_MUTATION_APPROVAL: approvalText,
+        BBK_E2E_APP_URL: appUrl.origin,
+        BBK_E2E_LOCAL_URL: appUrl.origin,
+        BBK_E2E_PROJECT_REF: expectedRef,
+        BBK_E2E_SUPABASE_URL: supabaseUrl.origin,
+        BBK_E2E_SUPABASE_ANON_KEY: anonKey,
+        BBK_E2E_EDITOR_EMAIL: email,
+        BBK_E2E_EDITOR_PASSWORD: password,
+        BBK_E2E_RUN_ID: runId,
+        BBK_E2E_CATEGORY_SNAPSHOT: JSON.stringify(categorySnapshot),
+      };
+      delete childEnv.BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY;
+      console.log(`Running editorial UI acceptance for ${runId} against attested staging app and project.`);
       testExitCode = await runPlaywright(childEnv);
     }
   } catch (error) {
     console.error(`Staging E2E preflight/test failed: ${error instanceof Error ? error.message : 'unexpected error'}`);
     testExitCode = 1;
   } finally {
-    if (originalSiteContent && accessToken) {
-      const headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' };
-      const restored = await requestJson(`${supabaseUrl.origin}/rest/v1/rpc/save_editorial_site_content`, {
-        method: 'POST', headers, body: JSON.stringify({ p_payload: originalSiteContent }),
-      }).catch(() => null);
-      if (!restored?.response.ok) {
-        console.error(`RECOVERY FAILURE: original portal content restore failed (${restored?.response.status ?? 'request failed'}).`);
-        cleanupFailed = true;
-      } else {
-        const verification = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_site_content?select=payload&id=eq.global`, {
-          headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
-        }).catch(() => null);
-        const rows = verification?.body;
-        if (!verification?.response.ok || !Array.isArray(rows) || rows.length !== 1
-            || !isDeepStrictEqual(rows[0]?.payload, originalSiteContent)) {
-          console.error(`RECOVERY FAILURE: restored portal content did not match the pre-test snapshot (${verification?.response.status ?? 'verification failed'}).`);
+    if (originalSiteContent && originalUserMetadata && accessToken) {
+      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata });
+      if (!cleanupFailed) {
+        try { unlinkSync(recoveryFile); }
+        catch {
+          console.error('RECOVERY FAILURE: database content is restored, but the recovery snapshot could not be removed.');
           cleanupFailed = true;
-        } else {
-          try {
-            unlinkSync(recoveryFile);
-            console.log('Recovery check passed: portal settings and announcements match the pre-test snapshot.');
-          } catch {
-            console.error('RECOVERY WARNING: database content was restored, but the local recovery snapshot could not be removed.');
-            cleanupFailed = true;
-          }
         }
       }
+      if (cleanupFailed) console.error(`Recovery snapshot retained at ${recoveryFile}; run the recovery-only mode after restoring access to this staging project.`);
     }
   }
 

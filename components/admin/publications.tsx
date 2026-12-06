@@ -10,7 +10,7 @@ import { articleStatusLabels, cx, formatDate } from '@/lib/utils';
 type ModalAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract' | 'correct';
 
 export function PublicationManager() {
-  const { articles, reviews, media, categories: allCategories, publishArticle, updateArticle, deleteArticle, saveReport } = useNewsroom();
+  const { articles, reviews, media, categories: allCategories, publishArticle, updateArticle, submitArticleForReview, deleteArticle, saveReport } = useNewsroom();
   const categories = allCategories.filter((category) => category.active !== false);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
@@ -119,6 +119,31 @@ export function PublicationManager() {
     setFeedback('Draf disimpan dalam pangkalan data editorial.');
   }
 
+  async function submitDraftForReview() {
+    if (!draftForm.title.trim() || !draftForm.body.trim()) { setError('Tajuk dan kandungan artikel wajib diisi.'); return; }
+    setDraftBusy(true); setError(''); setFeedback('');
+    const input = {
+      title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(),
+      category: draftForm.category, heroImage: draftForm.heroImage.trim(), imageCredit: draftForm.imageCredit.trim(),
+      coverageDate: editingArticle?.coverageDate ?? new Date().toISOString().slice(0, 10), sources: draftForm.sources.trim(),
+    };
+    try {
+      const ok = editingArticle
+        ? await submitArticleForReview(editingArticle.id, input)
+        : Boolean(await saveReport(input, 'chief-editor', true));
+      if (!ok) {
+        setError('Artikel tidak dihantar untuk semakan. Semak mesej backend di bahagian atas halaman.');
+        return;
+      }
+      closeDraftForm();
+      setFeedback('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.');
+    } catch {
+      setError('Backend gagal menghantar artikel untuk semakan. Tiada kejayaan disahkan.');
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
   async function removeArticle(article: Article) {
     const note = window.prompt(`Sebab pemadaman untuk “${article.title}” (rekod akan dikekalkan dalam audit):`);
     if (!note?.trim()) return;
@@ -139,7 +164,7 @@ export function PublicationManager() {
   return (
     <div className="publications-page">
       <div className="admin-panel-head"><div><h2>Publication Manager</h2><p>Cipta draf, semak, terbit, tarik balik atau arkibkan artikel.</p></div><button className="button admin-primary-button" type="button" onClick={() => { if (createOpen) closeDraftForm(); else { setEditingArticle(undefined); setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' }); setCreateOpen(true); } }}><Plus size={16} /> Artikel baharu</button></div>
-      {createOpen && <form className="admin-panel" onSubmit={createDraft}><h3>{editingArticle ? 'Sunting artikel' : 'Draf artikel baharu'}</h3>{error && <div className="form-inline-error" role="alert">{error}</div>}<label>Tajuk<input required maxLength={180} value={draftForm.title} onChange={(event) => setDraftForm((form) => ({ ...form, title: event.target.value }))} /></label><label>Kategori<select required value={draftForm.category} onChange={(event) => setDraftForm((form) => ({ ...form, category: event.target.value }))}>{allCategories.filter((item) => item.active !== false || item.slug === draftForm.category).map((item) => <option key={item.id} value={item.slug}>{item.name}{item.active === false ? ' (tidak aktif)' : ''}</option>)}</select></label><label>Ringkasan<textarea rows={3} maxLength={320} value={draftForm.summary} onChange={(event) => setDraftForm((form) => ({ ...form, summary: event.target.value }))} /></label><label>Kandungan<textarea rows={8} required value={draftForm.body} onChange={(event) => setDraftForm((form) => ({ ...form, body: event.target.value }))} /></label><label>Imej utama dari pustaka<select value={media.some((asset) => asset.type !== 'video' && asset.url === draftForm.heroImage) ? draftForm.heroImage : ''} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))}><option value="">Pilih imej yang dimuat naik…</option>{media.filter((asset) => asset.type !== 'video').map((asset) => <option key={asset.id} value={asset.url}>{asset.name} · {asset.credit}</option>)}</select></label><label>URL HTTPS / laluan imej utama<input type="text" maxLength={2048} value={media.some((asset) => asset.type !== 'video' && asset.url === draftForm.heroImage) ? '' : draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))} placeholder="Pautan Storage atau imej HTTPS" /></label><label>Kredit gambar<input maxLength={240} value={draftForm.imageCredit} onChange={(event) => setDraftForm((form) => ({ ...form, imageCredit: event.target.value }))} /></label><label>Nota sumber dalaman<textarea rows={3} value={draftForm.sources} onChange={(event) => setDraftForm((form) => ({ ...form, sources: event.target.value }))} /></label><div className="admin-modal-footer"><button className="button admin-primary-button" type="submit" disabled={draftBusy}><Files size={16} /> {draftBusy ? 'Menyimpan…' : editingArticle ? 'Simpan suntingan' : 'Simpan draf'}</button><button className="button admin-secondary-button" type="button" disabled={draftBusy} onClick={closeDraftForm}>Batal</button></div></form>}
+      {createOpen && <form className="admin-panel" onSubmit={createDraft}><h3>{editingArticle ? 'Sunting artikel' : 'Draf artikel baharu'}</h3>{error && <div className="form-inline-error" role="alert">{error}</div>}<label>Tajuk<input required maxLength={180} value={draftForm.title} onChange={(event) => setDraftForm((form) => ({ ...form, title: event.target.value }))} /></label><label>Kategori<select required value={draftForm.category} onChange={(event) => setDraftForm((form) => ({ ...form, category: event.target.value }))}>{allCategories.filter((item) => item.active !== false || item.slug === draftForm.category).map((item) => <option key={item.id} value={item.slug}>{item.name}{item.active === false ? ' (tidak aktif)' : ''}</option>)}</select></label><label>Ringkasan<textarea rows={3} maxLength={320} value={draftForm.summary} onChange={(event) => setDraftForm((form) => ({ ...form, summary: event.target.value }))} /></label><label>Kandungan<textarea rows={8} required value={draftForm.body} onChange={(event) => setDraftForm((form) => ({ ...form, body: event.target.value }))} /></label><label>Imej utama dari pustaka<select value={media.some((asset) => asset.type !== 'video' && asset.url === draftForm.heroImage) ? draftForm.heroImage : ''} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))}><option value="">Pilih imej yang dimuat naik…</option>{media.filter((asset) => asset.type !== 'video').map((asset) => <option key={asset.id} value={asset.url}>{asset.name} · {asset.credit}</option>)}</select></label><label>URL HTTPS / laluan imej utama<input type="text" maxLength={2048} value={media.some((asset) => asset.type !== 'video' && asset.url === draftForm.heroImage) ? '' : draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))} placeholder="Pautan Storage atau imej HTTPS" /></label><label>Kredit gambar<input maxLength={240} value={draftForm.imageCredit} onChange={(event) => setDraftForm((form) => ({ ...form, imageCredit: event.target.value }))} /></label><label>Nota sumber dalaman<textarea rows={3} value={draftForm.sources} onChange={(event) => setDraftForm((form) => ({ ...form, sources: event.target.value }))} /></label><div className="admin-modal-footer"><button className="button admin-primary-button" type="submit" disabled={draftBusy}><Files size={16} /> {draftBusy ? 'Menyimpan…' : editingArticle ? 'Simpan suntingan' : 'Simpan draf'}</button>{(!editingArticle || ['draft', 'revision'].includes(editingArticle.status)) && <button className="button review-approve-button" type="button" disabled={draftBusy} onClick={() => void submitDraftForReview()}>{draftBusy ? 'Menghantar…' : 'Hantar untuk semakan'}</button>}<button className="button admin-secondary-button" type="button" disabled={draftBusy} onClick={closeDraftForm}>Batal</button></div></form>}
       <div className="publication-status-summary"><div><span>Menunggu keputusan</span><strong>{articles.filter((item) => item.status === 'pending_review').length}</strong></div><div><span>Sedia diterbitkan</span><strong>{articles.filter((item) => item.status === 'approved').length}</strong></div><div><span>Dijadualkan</span><strong>{articles.filter((item) => item.status === 'scheduled').length}</strong></div><div><span>Sedang disiarkan</span><strong>{articles.filter((item) => item.status === 'published').length}</strong></div></div>
       {feedback && <div className="admin-toast"><CheckCircle2 size={17} />{feedback}</div>}
       <section className="admin-panel publication-list-panel">
