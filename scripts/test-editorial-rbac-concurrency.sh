@@ -145,11 +145,11 @@ race_pair() {
   [[ $s1 -eq 0 ]] && successes=$((successes+1)) || failures=$((failures+1))
   [[ $s2 -eq 0 ]] && successes=$((successes+1)) || failures=$((failures+1))
   if [[ $successes -ne 1 || $failures -ne 1 ]]; then
+    cat "$dir"/*.out "$dir"/*.err >&2
     if [[ "$label" == 'third journalist slot reservation' ]]; then
       psqlx -c "SELECT 'SLOT|'||slot_number||'|'||COALESCE(invitation_id::text,'-')||'|'||COALESCE(user_id::text,'-') FROM public.editorial_journalist_slots ORDER BY slot_number" >&2
       psqlx -c "SELECT 'CAPACITY|'||(SELECT count(*) FROM public.editorial_roles WHERE role='journalist' AND status IN ('pending_approval','active'))||'|'||(SELECT count(*) FROM public.editorial_invitations WHERE target_role='journalist' AND status='pending')" >&2
     fi
-    cat "$dir"/*.out "$dir"/*.err >&2
     rm -rf "$dir"
     echo "FAIL: $label expected exactly one commit and one SQL refusal; got success=$successes failure=$failures" >&2
     return 1
