@@ -225,7 +225,7 @@ assistant_status_after_suspend="$(psqlx -c "SELECT role||':'||status FROM public
 assistant_access_probe="$(auth_call "$asst" "$assistant_email" "SELECT auth.uid()::text||'|'||current_setting('request.jwt.claim.role')||'|'||(SELECT status FROM public.editorial_roles WHERE user_id=auth.uid())||'|'||public.is_bbk_editor()" 2>/dev/null)"
 assistant_suspended="$(printf '%s\n' "$assistant_access_probe" | grep '|' | tail -n 1 | awk -F'|' '{print $4}')"
 echo "EVIDENCE ASSISTANT ACCESS PROBE: status=${assistant_status_after_suspend:-NONE}; transcript=${assistant_access_probe//$'\n'/;}"
-[[ "$assistant_status_after_suspend" == 'assistant_chief_editor:suspended' && "$assistant_suspended" == f ]] || { echo 'FAIL: suspended Assistant role/status predicate mismatch' >&2; exit 1; }
+[[ "$assistant_status_after_suspend" == 'assistant_chief_editor:suspended' && "$assistant_suspended" == false ]] || { echo 'FAIL: suspended Assistant role/status predicate mismatch' >&2; exit 1; }
 auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status('$asst','active','native reactivation test')" >/dev/null
 chief_status_acl="$(psqlx -c "SELECT (NOT has_function_privilege('authenticated','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE') AND has_function_privilege('service_role','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE'))::text")"
 [[ "$chief_status_acl" == true ]] || { echo 'FAIL: Chief suspension RPC is not service_role-only' >&2; exit 1; }
