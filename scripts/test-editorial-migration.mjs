@@ -9,6 +9,11 @@ assert.doesNotMatch(migration, /(?:GRANT|REVOKE)\b[^;]*?\bON\s+(?:TABLE\s+)?stor
 assert.doesNotMatch(migration, /^\s*CREATE\s+POLICY\s+newsroom_media_/im,
   'Storage policies must be provisioned through the supported platform owner UI');
 const rollback = await readFile(new URL('../supabase/candidates/0004_rollback_empty_baseline.sql', import.meta.url), 'utf8');
+const storagePolicyInstaller = await readFile(new URL('../supabase/candidates/0004_storage_policies_dashboard.sql', import.meta.url), 'utf8');
+assert.doesNotMatch(storagePolicyInstaller, /(?:GRANT|REVOKE)\b[^;]*?\bON\s+(?:TABLE\s+)?storage\.objects/i,
+  'policy installer must not mutate Storage ACLs');
+assert.doesNotMatch(storagePolicyInstaller, /^\s*SET\s+ROLE\b/im,
+  'policy installer must not impersonate platform owner');
 const rlsRemediation = await readFile(new URL('../supabase/candidates/rls_auto_enable_fail_closed.sql', import.meta.url), 'utf8');
 const db = new PGlite();
 const officialId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -242,6 +247,7 @@ try {
     );
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
     GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, supabase_storage_admin;
+    GRANT SELECT ON storage.buckets TO supabase_storage_admin;
     ALTER TABLE storage.objects OWNER TO supabase_storage_admin;
     SET ROLE supabase_storage_admin;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
@@ -297,21 +303,11 @@ try {
   });
   console.log('PASS: migration commits fail-closed with platform RLS enabled and no Storage policies');
 
-  // The supported platform step is represented by the actual Storage table
-  // owner creating policies after the SQL baseline exposes its guard function.
-  await db.exec(`
-    SET ROLE supabase_storage_admin;
-    CREATE POLICY newsroom_media_public_read ON storage.objects FOR SELECT TO anon, authenticated
-      USING (bucket_id = 'newsroom-media');
-    CREATE POLICY newsroom_media_chief_editor_insert ON storage.objects FOR INSERT TO authenticated
-      WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-    CREATE POLICY newsroom_media_chief_editor_update ON storage.objects FOR UPDATE TO authenticated
-      USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
-      WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-    CREATE POLICY newsroom_media_chief_editor_delete ON storage.objects FOR DELETE TO authenticated
-      USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-    RESET ROLE;
-  `);
+  // The supported platform step is represented by the owner executing the
+  // exact companion policy script after the baseline creates its guard helper.
+  await db.exec('SET ROLE supabase_storage_admin');
+  await db.exec(storagePolicyInstaller);
+  await db.exec('RESET ROLE');
 
   // Function ownership, fixed search path, and execute ACLs.
   const functionSecurity = await db.query(`
@@ -678,19 +674,9 @@ try {
   // Reinstall in the isolated PGlite instance to exercise fail-closed rollback paths.
   await db.exec(migration);
   await db.exec(`INSERT INTO public.editorial_roles(user_id, role) VALUES ('${officialId}','chief_editor')`);
-  await db.exec(`
-    SET ROLE supabase_storage_admin;
-    CREATE POLICY newsroom_media_public_read ON storage.objects FOR SELECT TO anon, authenticated
-      USING (bucket_id = 'newsroom-media');
-    CREATE POLICY newsroom_media_chief_editor_insert ON storage.objects FOR INSERT TO authenticated
-      WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-    CREATE POLICY newsroom_media_chief_editor_update ON storage.objects FOR UPDATE TO authenticated
-      USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
-      WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-    CREATE POLICY newsroom_media_chief_editor_delete ON storage.objects FOR DELETE TO authenticated
-      USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-    RESET ROLE;
-  `);
+  await db.exec('SET ROLE supabase_storage_admin');
+  await db.exec(storagePolicyInstaller);
+  await db.exec('RESET ROLE');
   await assert.rejects(db.exec(rollback), /Storage policies are platform-managed/);
   await db.exec('ROLLBACK');
   console.log('PASS: rollback refuses to modify Supabase-owned Storage policies');

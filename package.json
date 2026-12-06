@@ -19,6 +19,7 @@
     "test:e2e:public": "playwright test e2e/public-portal.spec.ts",
     "test:api": "playwright test e2e/public-portal.spec.ts --grep=\"anonymous users\"",
     "test:e2e:local-editor": "node scripts/run-local-editor-e2e.mjs",
+    "test:editorial:storage-integration": "node scripts/test-editorial-storage-integration.mjs",
     "test:acceptance:local": "npm run test:migration && npm run test:e2e:public"
   },
   "dependencies": {
