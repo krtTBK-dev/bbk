@@ -77,12 +77,40 @@ SQL
 seeded=1
 
 auth_call() {
-  local uid="$1" email="$2" query="$3"
-  printf "\\set VERBOSITY verbose\nBEGIN;\nSET LOCAL ROLE authenticated;\nSELECT set_config('request.jwt.claim.role','authenticated',true);\nSELECT set_config('request.jwt.claim.sub','%s',true);\nSELECT set_config('request.jwt.claims','{\"role\":\"authenticated\",\"sub\":\"%s\",\"email\":\"%s\"}',true);\n%s\nCOMMIT;\n" "$uid" "$uid" "$email" "$query" | psqlx
+  local uid="$1" email="$2" query="$3" input rc=0
+  input="$(mktemp)"
+  {
+    printf '%s\n' '\set VERBOSITY verbose' 'BEGIN;' 'SET LOCAL ROLE authenticated;'
+    printf "%s\n" "SELECT set_config('request.jwt.claim.role','authenticated',true);"
+    printf "SELECT set_config('request.jwt.claim.sub','%s',true);\n" "$uid"
+    printf "SELECT set_config('request.jwt.claims','{\"role\":\"authenticated\",\"sub\":\"%s\",\"email\":\"%s\"}',true);\n" "$uid" "$email"
+    printf '%s\n' "$query" 'COMMIT;' '\echo TRANSACTION_RESULT=COMMIT'
+  } >"$input"
+  if psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -A -t -f "$input"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  rm -f "$input"
+  return "$rc"
 }
 service_call() {
-  local query="$1"
-  printf "\\set VERBOSITY verbose\nBEGIN;\nSET LOCAL ROLE service_role;\nSELECT set_config('request.jwt.claim.role','service_role',true);\nSELECT set_config('request.jwt.claim.sub','',true);\nSELECT set_config('request.jwt.claims','{\"role\":\"service_role\",\"sub\":\"\"}',true);\n%s\nCOMMIT;\n" "$query" | psqlx
+  local query="$1" input rc=0
+  input="$(mktemp)"
+  {
+    printf '%s\n' '\set VERBOSITY verbose' 'BEGIN;' 'SET LOCAL ROLE service_role;'
+    printf '%s\n' "SELECT set_config('request.jwt.claim.role','service_role',true);"
+    printf '%s\n' "SELECT set_config('request.jwt.claim.sub','',true);"
+    printf '%s\n' "SELECT set_config('request.jwt.claims','{\"role\":\"service_role\",\"sub\":\"\"}',true);"
+    printf '%s\n' "$query" 'COMMIT;' '\echo TRANSACTION_RESULT=COMMIT'
+  } >"$input"
+  if psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -A -t -f "$input"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  rm -f "$input"
+  return "$rc"
 }
 expect_auth_sqlstate() {
   local label="$1" uid="$2" email="$3" query="$4" expected="$5" file state
@@ -175,14 +203,14 @@ assistant_role_state="$(psqlx -c "SELECT role||':'||status FROM public.editorial
 echo "EVIDENCE SQL: assistant role after explicit onboarding commit -> ${assistant_role_state:-NONE}"
 [[ "$assistant_role_state" == 'assistant_chief_editor:active' ]] || { echo 'FAIL: Assistant onboarding did not persist the active role' >&2; exit 1; }
 auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status('$asst','suspended','native suspension test')" >/dev/null
-assistant_suspended="$(auth_call "$asst" "$assistant_email" "SELECT public.is_bbk_editor()" 2>/dev/null | tail -n 1)"
+assistant_suspended="$(auth_call "$asst" "$assistant_email" "SELECT public.is_bbk_editor()" 2>/dev/null | grep -E '^[tf]$' | tail -n 1)"
 [[ "$assistant_suspended" == f ]] || { echo 'FAIL: suspended Assistant retained editor access' >&2; exit 1; }
 auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status('$asst','active','native reactivation test')" >/dev/null
 chief_status_acl="$(psqlx -c "SELECT (NOT has_function_privilege('authenticated','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE') AND has_function_privilege('service_role','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE'))::text")"
 [[ "$chief_status_acl" == true ]] || { echo 'FAIL: Chief suspension RPC is not service_role-only' >&2; exit 1; }
 expect_auth_sqlstate 'authenticated editor cannot suspend Chief' "$chief" "$chief_email" "SELECT public.bbk_set_chief_editor_status('$chief','suspended','denial test')" '42501'
 service_call "SELECT public.bbk_set_chief_editor_status('$chief','suspended','operator suspension test')" >/dev/null
-chief_access="$(auth_call "$chief" "$chief_email" "SELECT public.is_bbk_chief_editor()" 2>/dev/null | tail -n 1)"
+chief_access="$(auth_call "$chief" "$chief_email" "SELECT public.is_bbk_chief_editor()" 2>/dev/null | grep -E '^[tf]$' | tail -n 1)"
 [[ "$chief_access" == f ]] || { echo 'FAIL: suspended Chief retained editor authorization' >&2; exit 1; }
 service_call "SELECT public.bbk_set_chief_editor_status('$chief','active','operator reactivation test')" >/dev/null
 echo 'PASS: Assistant suspension/reactivation and service-role-only Chief suspension queue Auth changes; DB role predicates deny suspended sessions immediately'
