@@ -114,6 +114,7 @@ race_pair() {
     cat "$dir"/*.out "$dir"/*.err >&2
     rm -rf "$dir"
     if [[ "$label" == 'unique Assistant office reservation' ]]; then
+      echo "INVITE_RACE_CALLS sql1=<$sql1> sql2=<$sql2> actor1=<$actor1> actor2=<$actor2>"
       psqlx -c "SELECT 'INVITE_RACE_DIAGNOSTIC index='||COALESCE((SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='editorial_invitations' AND indexname='editorial_invitations_one_pending_office'),'missing')||' rows='||COALESCE((SELECT string_agg(target_role||':'||email||':'||status, ';' ORDER BY target_role,email) FROM public.editorial_invitations WHERE status='pending'),'none')"
     fi
     echo "FAIL: $label expected exactly one commit and one SQL refusal; got success=$successes failure=$failures" >&2
