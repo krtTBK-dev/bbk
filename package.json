@@ -13,6 +13,7 @@
     "test:migration": "node scripts/test-editorial-migration.mjs",
     "test:editorial:validation": "node --experimental-strip-types scripts/test-editorial-validation.mjs",
     "test:editorial:rpc": "node --experimental-strip-types scripts/test-editorial-rpc.mjs",
+    "test:editorial:media-replacement": "node --experimental-strip-types scripts/test-editorial-media-replacement.mjs",
     "test:editorial-timeout": "node --experimental-strip-types scripts/test-editorial-fetch-timeout.mjs",
     "import:public-snapshot": "node --experimental-strip-types scripts/import-public-snapshot.mjs",
     "test:public-snapshot-import": "node --experimental-strip-types scripts/test-public-snapshot-import.mjs",

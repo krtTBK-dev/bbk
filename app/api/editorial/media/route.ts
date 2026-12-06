@@ -3,6 +3,7 @@ import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { MediaAsset } from '@/lib/types';
+import { replaceEditorialMedia } from '@/lib/editorial/media-replacement';
 
 const mediaBucket = 'newsroom-media';
 const uploadTypes: Record<string, string> = {
@@ -90,26 +91,36 @@ async function createOrReplaceEditorialMedia(request: Request) {
     if (!path || !storagePathPattern.test(path) || path.split('.').at(-1) !== uploadTypes[file.type]) {
       return NextResponse.json({ error: 'Hanya fail Storage dengan sambungan format yang sama boleh diganti.' }, { status: 400 });
     }
-    const { error: replaceError } = await supabase.storage.from(mediaBucket).update(path, file, {
-      contentType: file.type, cacheControl: '31536000',
-    });
-    if (replaceError) return NextResponse.json({ error: 'Storage gagal menggantikan fail imej sedia ada.' }, { status: 503 });
     const saved: MediaAsset & { replacedAt: string } = {
       ...existing, name, credit, category, type: type as 'image' | 'poster',
       replacedAt: new Date().toISOString(), localOnly: false,
     };
-    let updatedRow: { id: string } | null = null;
-    let metadataError: unknown = null;
-    try {
-      const result = await supabase.from('editorial_media')
-        .update({ payload: saved }).eq('id', replaceId).is('deleted_at', null).select('id').maybeSingle();
-      updatedRow = result.data;
-      metadataError = result.error;
-    } catch (error) {
-      metadataError = error;
-    }
-    if (metadataError || !updatedRow) {
-      return NextResponse.json({ error: 'Fail Storage telah diganti, tetapi metadata tidak dapat dikemas kini. Semak aset sebelum mencuba semula.' }, { status: 503 });
+    const replacement = await replaceEditorialMedia({
+      readOriginal: () => supabase.storage.from(mediaBucket).download(path),
+      replaceObject: () => supabase.storage.from(mediaBucket).update(path, file, {
+        contentType: file.type, cacheControl: '31536000',
+      }),
+      persistMetadata: async () => await supabase.from('editorial_media')
+        .update({ payload: saved }).eq('id', replaceId).is('deleted_at', null).select('id').maybeSingle(),
+      restoreObject: (original) => supabase.storage.from(mediaBucket).update(path, original, {
+        contentType: original.type || file.type, cacheControl: '31536000',
+      }),
+      restoreMetadata: async () => {
+        const result = await supabase.from('editorial_media')
+          .update({ payload: existing }).eq('id', replaceId).is('deleted_at', null).select('id').maybeSingle();
+        return {
+          data: result.data,
+          error: result.error ?? (result.data ? null : new Error('Metadata asal tidak ditemui semasa pemulihan.')),
+        };
+      },
+    });
+    if (!replacement.ok) {
+      const error = replacement.stage === 'original_read'
+        ? 'Fail asal tidak dapat dibaca; penggantian tidak dibuat.'
+        : replacement.storageRestored && replacement.metadataRestored
+          ? 'Penggantian gagal; fail dan metadata asal telah dipulihkan.'
+          : 'Pemulihan penggantian gagal mengembalikan kedua-dua fail dan metadata asal; semakan operator diperlukan.';
+      return NextResponse.json({ error, code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
     }
     return NextResponse.json({ asset: saved, replaced: true }, { headers: { 'Cache-Control': 'no-store' } });
   }
