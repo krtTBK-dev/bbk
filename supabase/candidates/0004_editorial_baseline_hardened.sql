@@ -28,12 +28,24 @@ BEGIN
     SELECT 1 FROM pg_catalog.pg_policy
     WHERE polrelid = 'storage.objects'::regclass
   ) THEN
-    RAISE EXCEPTION 'Existing storage.objects policies found; inspect before installing newsroom-media policies';
+    RAISE EXCEPTION 'Existing storage.objects policies found; inspect before BBK Storage policy setup';
   END IF;
-  IF NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'INSERT')
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_class
+    WHERE oid = 'storage.objects'::regclass AND relrowsecurity IS TRUE
+  ) THEN
+    RAISE EXCEPTION 'Storage RLS is not enabled; stop and enable it through the Supabase Storage platform';
+  END IF;
+  IF NOT pg_catalog.has_table_privilege('anon', 'storage.objects', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'INSERT')
      OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'UPDATE')
-     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'DELETE') THEN
-    RAISE EXCEPTION 'Authenticated Storage DML grants are missing; inspect platform grants before continuing';
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'DELETE')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'storage.objects', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'storage.objects', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'storage.objects', 'UPDATE')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'storage.objects', 'DELETE') THEN
+    RAISE EXCEPTION 'Required Storage API grants are missing; do not alter platform-owned ACLs from this migration';
   END IF;
 END;
 $bucket_preflight$;
@@ -135,8 +147,7 @@ VALUES ('global', pg_catalog.jsonb_build_object(
 -- is the same bucket created by this exact baseline, not a later replacement.
 CREATE TABLE public.editorial_install_manifest (
   id text PRIMARY KEY CHECK (id = '0004_editorial_baseline_hardened'),
-  storage_bucket_created_at timestamptz NOT NULL,
-  storage_policy_oids oid[] NOT NULL CHECK (pg_catalog.cardinality(storage_policy_oids) = 4)
+  storage_bucket_created_at timestamptz NOT NULL
 );
 
 ALTER TABLE public.editorial_roles ENABLE ROW LEVEL SECURITY;
@@ -683,108 +694,49 @@ REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_articles
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
 
--- Public reads are intentional for published image assets. Platform/default
--- ACLs may grant table DML to PUBLIC, and has_table_privilege() includes those
--- grants as well as privileges inherited through role memberships. Revoke the
--- direct anon and PUBLIC DML grants, then state the API role grants explicitly.
--- RLS below limits authenticated writes to the Chief Editor. The verifier
--- reports any remaining grantor/inherited-role source instead of weakening it.
-REVOKE INSERT, UPDATE, DELETE ON TABLE storage.objects FROM anon, PUBLIC;
-GRANT SELECT ON TABLE storage.objects TO anon, authenticated, service_role;
-GRANT INSERT, UPDATE, DELETE ON TABLE storage.objects TO authenticated, service_role;
-
--- A direct REVOKE cannot remove rights inherited through a role membership.
--- Remove only anon's direct membership edges that lead to a role with Storage
--- DML (including settable membership chains); do not revoke the source role's
--- grants from other users. Explicit anon SELECT above preserves public reads.
-DO $storage_anon_membership_hardening$
-DECLARE
-  v_membership record;
+-- storage.objects is owned by Supabase's supabase_storage_admin role.
+-- The project migration role cannot revoke that owner's grants or create its
+-- policies. Do not mutate platform-owned ACLs here: anon may retain SQL DML
+-- grants, but RLS is enabled and policy absence is default-deny. The supported
+-- Supabase Dashboard > Storage > Policies UI must install these exact policies
+-- after this migration creates public.is_bbk_chief_editor() and the bucket
+-- (do not run CREATE POLICY as postgres):
+--   newsroom_media_public_read: SELECT TO anon, authenticated;
+--     USING (bucket_id = 'newsroom-media')
+--   newsroom_media_chief_editor_insert: INSERT TO authenticated;
+--     WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
+--   newsroom_media_chief_editor_update: UPDATE TO authenticated;
+--     USING and WITH CHECK both use the same bucket_id AND Chief Editor predicate
+--   newsroom_media_chief_editor_delete: DELETE TO authenticated;
+--     USING the same bucket_id AND Chief Editor predicate
+-- Until that platform step, RLS denies all object writes (including anon).
+DO $storage_platform_preflight$
 BEGIN
-  FOR v_membership IN
-    WITH RECURSIVE role_paths(role_oid, first_role_oid, path) AS (
-      SELECT membership.roleid, membership.roleid,
-             ARRAY['anon'::regrole::oid, membership.roleid]
-        FROM pg_catalog.pg_auth_members AS membership
-       WHERE membership.member = 'anon'::regrole
-         AND (membership.inherit_option OR membership.set_option)
-      UNION ALL
-      SELECT membership.roleid, path.first_role_oid,
-             path.path || membership.roleid
-        FROM role_paths AS path
-        JOIN pg_catalog.pg_auth_members AS membership
-          ON membership.member = path.role_oid
-         AND (membership.inherit_option OR membership.set_option)
-       WHERE NOT membership.roleid = ANY(path.path)
-    )
-    SELECT DISTINCT first_role.rolname
-      FROM role_paths AS path
-      JOIN pg_catalog.pg_roles AS first_role ON first_role.oid = path.first_role_oid
-      JOIN pg_catalog.pg_class AS relation ON relation.oid = 'storage.objects'::regclass
-      CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
-        relation.relacl, pg_catalog.acldefault('r', relation.relowner)
-      )) AS acl
-     WHERE acl.grantee = path.role_oid
-       AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
-  LOOP
-    EXECUTE pg_catalog.format('REVOKE %I FROM anon', v_membership.rolname);
-  END LOOP;
-END;
-$storage_anon_membership_hardening$;
-
-DO $storage_acl_verify$
-DECLARE
-  v_acl_sources text;
-  v_inherited_writers text;
-BEGIN
-  IF pg_catalog.has_table_privilege('anon', 'storage.objects', 'INSERT')
-     OR pg_catalog.has_table_privilege('anon', 'storage.objects', 'UPDATE')
-     OR pg_catalog.has_table_privilege('anon', 'storage.objects', 'DELETE')
-     OR NOT pg_catalog.has_table_privilege('anon', 'storage.objects', 'SELECT') THEN
-    SELECT pg_catalog.string_agg(DISTINCT pg_catalog.format(
-      '%I grants %s to %s', grantor.rolname, acl.privilege_type,
-      CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee.rolname END
-    ), '; ')
-      INTO v_acl_sources
-      FROM pg_catalog.pg_class AS relation
-      CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
-        relation.relacl, pg_catalog.acldefault('r', relation.relowner)
-      )) AS acl
-      LEFT JOIN pg_catalog.pg_roles AS grantee ON grantee.oid = acl.grantee
-      JOIN pg_catalog.pg_roles AS grantor ON grantor.oid = acl.grantor
-     WHERE relation.oid = 'storage.objects'::regclass
-       AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
-       AND CASE
-         WHEN acl.grantee = 0 THEN true
-         ELSE acl.grantee = 'anon'::regrole
-           OR pg_catalog.pg_has_role('anon', acl.grantee, 'USAGE')
-       END;
-
-    SELECT pg_catalog.string_agg(role_name.rolname, ', ')
-      INTO v_inherited_writers
-      FROM pg_catalog.pg_roles AS role_name
-     WHERE role_name.oid <> 'anon'::regrole
-       AND pg_catalog.pg_has_role('anon', role_name.oid, 'USAGE')
-       AND EXISTS (
-         SELECT 1
-           FROM pg_catalog.pg_class AS relation
-           CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
-             relation.relacl, pg_catalog.acldefault('r', relation.relowner)
-           )) AS acl
-          WHERE relation.oid = 'storage.objects'::regclass
-            AND acl.grantee = role_name.oid
-            AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
-       );
-    RAISE EXCEPTION 'Anon Storage privileges are not read-only; stop'
-      USING DETAIL = pg_catalog.format(
-        'Remaining ACL sources: %s. Inherited writer roles: %s.',
-        COALESCE(v_acl_sources, 'not found in relation ACL'),
-        COALESCE(v_inherited_writers, 'none')
-      ),
-      HINT = 'Inspect storage.objects ACL grantors and anon role memberships; do not bypass this check.';
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_class
+    WHERE oid = 'storage.objects'::regclass AND relrowsecurity IS TRUE
+  ) THEN
+    RAISE EXCEPTION 'Storage RLS is not enabled; stop and use the Supabase Storage platform controls';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_policy
+    WHERE polrelid = 'storage.objects'::regclass
+  ) THEN
+    RAISE EXCEPTION 'Storage policies changed during installation; stop and inspect platform policy state';
+  END IF;
+  IF NOT pg_catalog.has_table_privilege('anon', 'storage.objects', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'UPDATE')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'DELETE')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'storage.objects', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'storage.objects', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'storage.objects', 'UPDATE')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'storage.objects', 'DELETE') THEN
+    RAISE EXCEPTION 'Required Storage API grants changed; migration refuses to rewrite platform ACLs';
   END IF;
 END;
-$storage_acl_verify$;
+$storage_platform_preflight$;
 
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES ('newsroom-media', 'newsroom-media', true, 10485760, ARRAY['image/jpeg','image/png','image/webp','image/gif']);
@@ -800,36 +752,12 @@ BEGIN
   END IF;
 END;
 $storage_preflight$;
-CREATE POLICY newsroom_media_public_read
-  ON storage.objects FOR SELECT TO anon, authenticated
-  USING (bucket_id = 'newsroom-media');
-CREATE POLICY newsroom_media_chief_editor_insert
-  ON storage.objects FOR INSERT TO authenticated
-  WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-CREATE POLICY newsroom_media_chief_editor_update
-  ON storage.objects FOR UPDATE TO authenticated
-  USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
-  WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-CREATE POLICY newsroom_media_chief_editor_delete
-  ON storage.objects FOR DELETE TO authenticated
-  USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
-
--- Save the catalog OIDs after creation. Rollback uses these to distinguish the
--- four policies installed here from later dropped/recreated lookalikes.
-INSERT INTO public.editorial_install_manifest (id, storage_bucket_created_at, storage_policy_oids)
-SELECT '0004_editorial_baseline_hardened', b.created_at,
-       ARRAY(
-         SELECT p.oid
-         FROM pg_catalog.pg_policy AS p
-         WHERE p.polrelid = 'storage.objects'::regclass
-           AND p.polname::text = ANY (ARRAY[
-             'newsroom_media_public_read',
-             'newsroom_media_chief_editor_insert',
-             'newsroom_media_chief_editor_update',
-             'newsroom_media_chief_editor_delete'
-           ])
-         ORDER BY p.polname
-       )
+-- The Storage Policies dashboard creates these four policies under the
+-- platform-owned table role after this transaction. Record only the bucket that
+-- this migration created; platform-managed policy catalog objects are not
+-- claimed as migration-owned and cannot be safely dropped by this SQL role.
+INSERT INTO public.editorial_install_manifest (id, storage_bucket_created_at)
+SELECT '0004_editorial_baseline_hardened', b.created_at
 FROM storage.buckets AS b
 WHERE b.id = 'newsroom-media';
 

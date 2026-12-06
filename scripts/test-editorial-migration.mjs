@@ -4,6 +4,10 @@ import { PGlite } from '@electric-sql/pglite';
 
 const migrationPath = new URL('../supabase/candidates/0004_editorial_baseline_hardened.sql', import.meta.url);
 const migration = await readFile(migrationPath, 'utf8');
+assert.doesNotMatch(migration, /(?:GRANT|REVOKE)\b[^;]*?\bON\s+(?:TABLE\s+)?storage\.objects/i,
+  'migration must never mutate ACLs owned by supabase_storage_admin');
+assert.doesNotMatch(migration, /^\s*CREATE\s+POLICY\s+newsroom_media_/im,
+  'Storage policies must be provisioned through the supported platform owner UI');
 const rollback = await readFile(new URL('../supabase/candidates/0004_rollback_empty_baseline.sql', import.meta.url), 'utf8');
 const rlsRemediation = await readFile(new URL('../supabase/candidates/rls_auto_enable_fail_closed.sql', import.meta.url), 'utf8');
 const db = new PGlite();
@@ -128,6 +132,29 @@ try {
   await occupiedStoragePolicyDb.close();
 }
 
+const disabledStorageRlsDb = new PGlite();
+try {
+  await disabledStorageRlsDb.exec(`
+    CREATE ROLE anon NOLOGIN;
+    CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    CREATE SCHEMA storage;
+    CREATE TABLE storage.buckets (
+      id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL,
+      file_size_limit bigint, allowed_mime_types text[], created_at timestamptz NOT NULL DEFAULT pg_catalog.now()
+    );
+    CREATE TABLE storage.objects (id uuid PRIMARY KEY, bucket_id text NOT NULL, name text NOT NULL);
+    GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
+  `);
+  await assert.rejects(disabledStorageRlsDb.exec(migration), /Storage RLS is not enabled/);
+  await disabledStorageRlsDb.exec('ROLLBACK');
+  assert.equal((await disabledStorageRlsDb.query("SELECT pg_catalog.to_regclass('public.editorial_roles') IS NULL AS absent")).rows[0].absent, true);
+  assert.equal((await disabledStorageRlsDb.query("SELECT count(*)::int AS n FROM storage.buckets WHERE id='newsroom-media'")).rows[0].n, 0);
+  console.log('PASS: migration fails atomically when platform Storage RLS is disabled');
+} finally {
+  await disabledStorageRlsDb.close();
+}
+
 // Local rehearsal of the fail-closed function replacement and ACL transaction.
 const rlsAutoDb = new PGlite();
 try {
@@ -200,9 +227,7 @@ try {
     CREATE ROLE anon NOLOGIN;
     CREATE ROLE authenticated NOLOGIN;
     CREATE ROLE service_role NOLOGIN BYPASSRLS;
-    CREATE ROLE storage_acl_grantor NOLOGIN;
-    CREATE ROLE storage_anon_inherited_writer NOLOGIN;
-    CREATE ROLE storage_anon_inherited_bridge NOLOGIN;
+    CREATE ROLE supabase_storage_admin NOLOGIN;
     CREATE SCHEMA auth;
     CREATE SCHEMA storage;
     CREATE TABLE storage.buckets (
@@ -216,18 +241,11 @@ try {
       UNIQUE(bucket_id, name)
     );
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
-    GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, storage_acl_grantor;
-    ALTER TABLE storage.objects OWNER TO storage_acl_grantor;
-    SET ROLE storage_acl_grantor;
+    GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, supabase_storage_admin;
+    ALTER TABLE storage.objects OWNER TO supabase_storage_admin;
+    SET ROLE supabase_storage_admin;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
-    GRANT INSERT, UPDATE, DELETE ON storage.objects TO storage_anon_inherited_writer;
-    -- Simulate a platform/default ACL whose grantor is the Storage table owner.
-    -- This is the key case where REVOKE FROM anon alone leaves effective DML.
-    GRANT INSERT, UPDATE, DELETE ON storage.objects TO PUBLIC;
     RESET ROLE;
-    GRANT storage_anon_inherited_writer TO storage_anon_inherited_bridge;
-    GRANT storage_anon_inherited_bridge TO anon;
-    REVOKE INSERT, UPDATE, DELETE ON storage.objects FROM anon;
     CREATE TABLE auth.users (id uuid PRIMARY KEY, email text NOT NULL, email_confirmed_at timestamptz);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT NULLIF(pg_catalog.current_setting('request.jwt.claim.sub', true), '')::uuid
@@ -242,26 +260,28 @@ try {
       ('${officialId}','krtbukitkepayang@gmail.com',pg_catalog.now()),
       ('${strangerId}','someone-else@example.test',pg_catalog.now());
   `);
-  const anonPrivilegesAfterDirectRevoke = (await db.query(`
-    SELECT pg_catalog.has_table_privilege('anon','storage.objects','INSERT') AS insert,
-           pg_catalog.has_table_privilege('anon','storage.objects','UPDATE') AS update,
-           pg_catalog.has_table_privilege('anon','storage.objects','DELETE') AS delete,
-           pg_catalog.pg_has_role('anon','storage_anon_inherited_writer','USAGE') AS inherited_writer_membership,
+  const storageAclBefore = (await db.query(`
+    SELECT (SELECT relation.relowner::regrole::text FROM pg_catalog.pg_class AS relation WHERE relation.oid = 'storage.objects'::regclass) AS storage_owner,
+           pg_catalog.has_table_privilege('anon','storage.objects','SELECT') AS anon_select,
+           pg_catalog.has_table_privilege('anon','storage.objects','INSERT') AS anon_insert,
+           pg_catalog.has_table_privilege('anon','storage.objects','UPDATE') AS anon_update,
+           pg_catalog.has_table_privilege('anon','storage.objects','DELETE') AS anon_delete,
            EXISTS (
              SELECT 1
                FROM pg_catalog.pg_class AS relation
                CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS acl
                JOIN pg_catalog.pg_roles AS grantor ON grantor.oid = acl.grantor
               WHERE relation.oid = 'storage.objects'::regclass
-                AND acl.grantee = 0
+                AND acl.grantee = 'anon'::regrole
                 AND acl.privilege_type = 'INSERT'
-                AND grantor.rolname = 'storage_acl_grantor'
-           ) AS public_insert_granted_by_storage_owner
+                AND grantor.rolname = 'supabase_storage_admin'
+           ) AS anon_insert_granted_by_storage_owner
   `)).rows[0];
-  assert.deepEqual(anonPrivilegesAfterDirectRevoke, {
-    insert: true, update: true, delete: true, inherited_writer_membership: true,
-    public_insert_granted_by_storage_owner: true,
-  }, 'REVOKE from anon does not remove effective privileges supplied by PUBLIC or inherited roles');
+  assert.deepEqual(storageAclBefore, {
+    storage_owner: 'supabase_storage_admin',
+    anon_select: true, anon_insert: true, anon_update: true, anon_delete: true,
+    anon_insert_granted_by_storage_owner: true,
+  }, 'fixture matches platform-owned storage.objects grants observed in production');
   const storageServicePrivilegesBefore = (await db.query(`
     SELECT pg_catalog.has_table_privilege('service_role','storage.objects','SELECT') AS select,
            pg_catalog.has_table_privilege('service_role','storage.objects','INSERT') AS insert,
@@ -270,6 +290,28 @@ try {
   `)).rows[0];
   await db.exec(migration);
   await db.exec(`INSERT INTO public.editorial_roles(user_id,role) VALUES ('${officialId}','chief_editor')`);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_policy WHERE polrelid='storage.objects'::regclass")).rows[0].n, 0,
+    'migration leaves platform-owned policies untouched');
+  await asRole('anon', null, async () => {
+    await assert.rejects(db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','pre-policy-anon.png')"), /row-level security policy/);
+  });
+  console.log('PASS: migration commits fail-closed with platform RLS enabled and no Storage policies');
+
+  // The supported platform step is represented by the actual Storage table
+  // owner creating policies after the SQL baseline exposes its guard function.
+  await db.exec(`
+    SET ROLE supabase_storage_admin;
+    CREATE POLICY newsroom_media_public_read ON storage.objects FOR SELECT TO anon, authenticated
+      USING (bucket_id = 'newsroom-media');
+    CREATE POLICY newsroom_media_chief_editor_insert ON storage.objects FOR INSERT TO authenticated
+      WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+    CREATE POLICY newsroom_media_chief_editor_update ON storage.objects FOR UPDATE TO authenticated
+      USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
+      WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+    CREATE POLICY newsroom_media_chief_editor_delete ON storage.objects FOR DELETE TO authenticated
+      USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+    RESET ROLE;
+  `);
 
   // Function ownership, fixed search path, and execute ACLs.
   const functionSecurity = await db.query(`
@@ -310,39 +352,34 @@ try {
   }
   assert.equal((await db.query("SELECT pg_catalog.to_regprocedure('public.rls_auto_enable()') IS NULL AS absent")).rows[0].absent, true);
   const storagePolicyCount = await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_policies WHERE schemaname='storage' AND tablename='objects' AND policyname LIKE 'newsroom_media_%'");
-  assert.equal(storagePolicyCount.rows[0].n, 4);
-  const storageAcl = (await db.query(`
+  assert.equal(storagePolicyCount.rows[0].n, 4, 'platform-owned role creates Storage policies after the SQL migration');
+  const storageAclAfter = (await db.query(`
     SELECT pg_catalog.has_table_privilege('anon','storage.objects','SELECT') AS anon_select,
            pg_catalog.has_table_privilege('anon','storage.objects','INSERT') AS anon_insert,
            pg_catalog.has_table_privilege('anon','storage.objects','UPDATE') AS anon_update,
            pg_catalog.has_table_privilege('anon','storage.objects','DELETE') AS anon_delete,
+           pg_catalog.has_table_privilege('authenticated','storage.objects','SELECT') AS auth_select,
            pg_catalog.has_table_privilege('authenticated','storage.objects','INSERT') AS auth_insert,
            pg_catalog.has_table_privilege('authenticated','storage.objects','UPDATE') AS auth_update,
            pg_catalog.has_table_privilege('authenticated','storage.objects','DELETE') AS auth_delete
   `)).rows[0];
-  assert.deepEqual(storageAcl, {
-    anon_select: true, anon_insert: false, anon_update: false, anon_delete: false,
-    auth_insert: true, auth_update: true, auth_delete: true,
-  });
-  const remainingPublicStorageDml = await db.query(`
-    SELECT acl.privilege_type
-      FROM pg_catalog.pg_class AS relation
+  assert.deepEqual(storageAclAfter, {
+    anon_select: true, anon_insert: true, anon_update: true, anon_delete: true,
+    auth_select: true, auth_insert: true, auth_update: true, auth_delete: true,
+  }, 'platform ACLs are preserved; RLS policies, not ACL revocation, enforce anon read-only access');
+  const ownerGrantStillPresent = (await db.query(`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_class AS relation
       CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS acl
-     WHERE relation.oid = 'storage.objects'::regclass
-       AND acl.grantee = 0
-       AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
-  `);
-  assert.deepEqual(remainingPublicStorageDml.rows, [], 'PUBLIC must no longer supply anon effective Storage DML');
-  const inheritedWriterAcl = (await db.query(`
-    SELECT pg_catalog.pg_has_role('anon','storage_anon_inherited_writer','USAGE') AS writer_member,
-           pg_catalog.pg_has_role('anon','storage_anon_inherited_bridge','USAGE') AS bridge_member,
-           pg_catalog.pg_has_role('storage_anon_inherited_bridge','storage_anon_inherited_writer','USAGE') AS bridge_writer_member,
-           pg_catalog.has_table_privilege('storage_anon_inherited_writer','storage.objects','INSERT') AS source_role_insert
+      JOIN pg_catalog.pg_roles AS grantor ON grantor.oid = acl.grantor
+      WHERE relation.oid = 'storage.objects'::regclass
+        AND acl.grantee = 'anon'::regrole
+        AND acl.privilege_type = 'INSERT'
+        AND grantor.rolname = 'supabase_storage_admin'
+    ) AS preserved
   `)).rows[0];
-  assert.deepEqual(inheritedWriterAcl, {
-    writer_member: false, bridge_member: false, bridge_writer_member: true, source_role_insert: true,
-  }, 'only anon’s direct bridge membership is removed; source role ACL and membership remain intact');
-  console.log('PASS: Storage ACL hardening removes direct/PUBLIC DML and anon inherited writer membership; authenticated writes remain explicitly granted');
+  assert.equal(ownerGrantStillPresent.preserved, true, 'the platform-owned ACL is deliberately preserved');
+  console.log('PASS: Storage grants owned by supabase_storage_admin remain intact; RLS policy setup is delegated to the platform owner');
   const storageServicePrivilegesAfter = (await db.query(`
     SELECT pg_catalog.has_table_privilege('service_role','storage.objects','SELECT') AS select,
            pg_catalog.has_table_privilege('service_role','storage.objects','INSERT') AS insert,
@@ -554,9 +591,9 @@ try {
     assert.equal(site.rows[0].payload.announcements.length, 1);
     assert.equal(site.rows[0].payload.announcements[0].text, 'Pengumuman umum');
     assert.equal((await db.query("SELECT count(*)::int AS n FROM storage.objects WHERE bucket_id='newsroom-media'")).rows[0].n, 1);
-    await assert.rejects(db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','anonymous.png')"), /permission denied/);
-    await assert.rejects(db.query("UPDATE storage.objects SET name='anonymous-update.png' WHERE name='editorial/test.png'"), /permission denied/);
-    await assert.rejects(db.query("DELETE FROM storage.objects WHERE name='editorial/test.png'"), /permission denied/);
+    await assert.rejects(db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','anonymous.png')"), /row-level security policy/);
+    assert.equal((await db.query("UPDATE storage.objects SET name='anonymous-update.png' WHERE name='editorial/test.png' RETURNING id")).rows.length, 0);
+    assert.equal((await db.query("DELETE FROM storage.objects WHERE name='editorial/test.png' RETURNING id")).rows.length, 0);
   });
   await asRole('authenticated', strangerClaims, async () => {
     assert.equal((await db.query("SELECT count(*)::int AS n FROM storage.objects WHERE bucket_id='newsroom-media'")).rows[0].n, 1, 'public-read policy applies to authenticated non-editor too');
@@ -565,10 +602,17 @@ try {
     assert.equal((await db.query("DELETE FROM storage.objects WHERE name='editorial/test.png' RETURNING id")).rows.length, 0);
   });
   await asRole('authenticated', officialClaims, async () => {
+    await db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','editorial/chief-editor-upload.png')");
     const updated = await db.query("UPDATE storage.objects SET name='editorial/updated.png' WHERE name='editorial/test.png' RETURNING name");
     assert.equal(updated.rows[0].name, 'editorial/updated.png');
     const deleted = await db.query("DELETE FROM storage.objects WHERE name='editorial/updated.png' RETURNING id");
     assert.equal(deleted.rows.length, 1);
+  });
+  await asRole('service_role', null, async () => {
+    await db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','editorial/service-upload.png')");
+    const updated = await db.query("UPDATE storage.objects SET name='editorial/service-updated.png' WHERE name='editorial/service-upload.png' RETURNING name");
+    assert.equal(updated.rows[0].name, 'editorial/service-updated.png');
+    assert.equal((await db.query("DELETE FROM storage.objects WHERE name='editorial/service-updated.png' RETURNING id")).rows.length, 1);
   });
   console.log('PASS: site settings/announcements persist through guarded RPC; public view filters inactive notices');
   console.log('PASS: delete RPC soft-deletes article and atomically records review; audit failure rolls back soft-delete');
@@ -607,6 +651,16 @@ try {
     settings: { editorName: 'Ketua Editor', organizationVerified: false, facebookUrl: 'https://www.facebook.com/krttbk', instagramUrl: '', whatsappUrl: '', contactEmail: 'krtbukitkepayang@gmail.com' },
     announcements: [],
   })]);
+  await assert.rejects(db.exec(rollback), /Storage policies are platform-managed/);
+  await db.exec('ROLLBACK');
+  await db.exec(`
+    SET ROLE supabase_storage_admin;
+    DROP POLICY newsroom_media_public_read ON storage.objects;
+    DROP POLICY newsroom_media_chief_editor_insert ON storage.objects;
+    DROP POLICY newsroom_media_chief_editor_update ON storage.objects;
+    DROP POLICY newsroom_media_chief_editor_delete ON storage.objects;
+    RESET ROLE;
+  `);
   await db.exec(rollback);
   assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NULL AS gone")).rows[0].gone, true);
   assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_install_manifest') IS NULL AS gone")).rows[0].gone, true);
@@ -617,49 +671,45 @@ try {
            pg_catalog.has_table_privilege('anon','storage.objects','UPDATE') AS can_update,
            pg_catalog.has_table_privilege('anon','storage.objects','DELETE') AS can_delete
   `)).rows[0];
-  assert.deepEqual(anonStoragePrivilegesAfterRollback, { can_select: true, can_insert: false, can_update: false, can_delete: false });
-  console.log('PASS: rollback removes baseline but retains anon Storage read-only hardening and Auth accounts');
+  assert.deepEqual(anonStoragePrivilegesAfterRollback, { can_select: true, can_insert: true, can_update: true, can_delete: true },
+    'rollback leaves platform-owned ACLs unchanged; no policies remain so RLS denies access');
+  console.log('PASS: rollback preserves platform Storage ACLs and refuses until dashboard-managed policies are removed');
 
-  // Reinstall in the isolated PGlite instance to exercise rollback refusal paths.
+  // Reinstall in the isolated PGlite instance to exercise fail-closed rollback paths.
   await db.exec(migration);
   await db.exec(`INSERT INTO public.editorial_roles(user_id, role) VALUES ('${officialId}','chief_editor')`);
-
-  await db.exec("ALTER POLICY newsroom_media_public_read ON storage.objects USING (bucket_id = 'changed-bucket')");
-  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
+  await db.exec(`
+    SET ROLE supabase_storage_admin;
+    CREATE POLICY newsroom_media_public_read ON storage.objects FOR SELECT TO anon, authenticated
+      USING (bucket_id = 'newsroom-media');
+    CREATE POLICY newsroom_media_chief_editor_insert ON storage.objects FOR INSERT TO authenticated
+      WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+    CREATE POLICY newsroom_media_chief_editor_update ON storage.objects FOR UPDATE TO authenticated
+      USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
+      WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+    CREATE POLICY newsroom_media_chief_editor_delete ON storage.objects FOR DELETE TO authenticated
+      USING (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor());
+    RESET ROLE;
+  `);
+  await assert.rejects(db.exec(rollback), /Storage policies are platform-managed/);
   await db.exec('ROLLBACK');
-  console.log('PASS: rollback refuses a changed USING expression');
-  await db.exec("ALTER POLICY newsroom_media_public_read ON storage.objects USING (bucket_id = 'newsroom-media')");
-
-  await db.exec("ALTER POLICY newsroom_media_chief_editor_insert ON storage.objects WITH CHECK (bucket_id = 'newsroom-media')");
-  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
-  await db.exec('ROLLBACK');
-  console.log('PASS: rollback refuses a changed WITH CHECK expression');
-  await db.exec("ALTER POLICY newsroom_media_chief_editor_insert ON storage.objects WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())");
-
-  await db.exec('ALTER POLICY newsroom_media_chief_editor_insert ON storage.objects TO anon, authenticated');
-  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
-  await db.exec('ROLLBACK');
-  console.log('PASS: rollback refuses a changed policy role grant');
-  await db.exec('ALTER POLICY newsroom_media_chief_editor_insert ON storage.objects TO authenticated');
+  console.log('PASS: rollback refuses to modify Supabase-owned Storage policies');
+  await db.exec(`
+    SET ROLE supabase_storage_admin;
+    DROP POLICY newsroom_media_public_read ON storage.objects;
+    DROP POLICY newsroom_media_chief_editor_insert ON storage.objects;
+    DROP POLICY newsroom_media_chief_editor_update ON storage.objects;
+    DROP POLICY newsroom_media_chief_editor_delete ON storage.objects;
+    RESET ROLE;
+  `);
 
   const ownedBucketCreatedAt = (await db.query("SELECT storage_bucket_created_at FROM public.editorial_install_manifest WHERE id='0004_editorial_baseline_hardened'")).rows[0].storage_bucket_created_at;
   await db.query("DELETE FROM storage.buckets WHERE id='newsroom-media'");
   await db.query(`INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types,created_at)
     VALUES ('newsroom-media','newsroom-media',true,10485760,ARRAY['image/jpeg','image/png','image/webp','image/gif'], $1::timestamptz + interval '1 second')`, [ownedBucketCreatedAt]);
-  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
+  await assert.rejects(db.exec(rollback), /Storage bucket ownership or editorial manifest changed; rollback refused/);
   await db.exec('ROLLBACK');
   console.log('PASS: rollback refuses a replacement bucket not created by 0004');
-  await db.query("DELETE FROM storage.buckets WHERE id='newsroom-media'");
-  await db.query(`INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types,created_at)
-    VALUES ('newsroom-media','newsroom-media',true,10485760,ARRAY['image/jpeg','image/png','image/webp','image/gif'], $1::timestamptz)`, [ownedBucketCreatedAt]);
-
-  // Dropping/recreating a byte-for-byte identical policy makes a new pg_policy
-  // catalog object. The manifest OID check must still refuse to drop that row.
-  await db.exec('DROP POLICY newsroom_media_public_read ON storage.objects');
-  await db.exec("CREATE POLICY newsroom_media_public_read ON storage.objects FOR SELECT TO anon, authenticated USING (bucket_id = 'newsroom-media')");
-  await assert.rejects(db.exec(rollback), /Storage bucket ownership or policy definition changed; rollback refused/);
-  await db.exec('ROLLBACK');
-  console.log('PASS: rollback refuses a same-definition policy replaced by a foreign catalog object');
 } finally {
   await db.close();
 }
