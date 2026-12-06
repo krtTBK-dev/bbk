@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Save, ShieldCheck } from 'lucide-react';
+import { formatEditorialApiError } from '@/lib/editorial/client-errors';
 
 type EditorialProfile = { displayName: string; email: string; role: 'chief_editor' };
 
@@ -46,12 +47,13 @@ export function EditorialProfileManager({
         body: JSON.stringify({ displayName }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.profile) throw new Error(result.error || 'Profil tidak dapat disimpan.');
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Profil tidak dapat disimpan.'));
+      if (result.code !== 'SAVED' || !result.profile) throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan profil.');
       const saved = result.profile as EditorialProfile;
       setProfile(saved); setDisplayName(saved.displayName); onProfileChange(saved);
       setNotice('Profil disimpan ke Supabase Auth.');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Profil tidak dapat disimpan.');
+      setError(formatEditorialApiError(0, cause instanceof Error ? cause.message : undefined, 'Profil tidak dapat disimpan.'));
     } finally {
       setBusy(false);
     }

@@ -4,6 +4,7 @@ import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/s
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 import type { NewsCategory } from '@/lib/types';
+import { runEditorialRpc } from '@/lib/editorial/rpc';
 
 function mapCategory(row: Record<string, unknown>): NewsCategory {
   return {
@@ -54,13 +55,11 @@ export async function PUT(request: Request) {
       || (category.active !== undefined && typeof category.active !== 'boolean')) {
     return NextResponse.json({ error: 'Nama, slug, penerangan atau susunan kategori tidak sah.' }, { status: 400 });
   }
-  try {
-    const { data, error } = await auth.editor.supabase.rpc('save_editorial_category', { p_category: category });
-    if (error || !data) return NextResponse.json({ error: 'Kategori tidak disimpan. Semak slug pendua atau artikel yang menggunakannya.' }, { status: 400 });
-    return NextResponse.json({ category: mapCategory(data as Record<string, unknown>) }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch {
-    return NextResponse.json({ error: 'Simpanan kategori tidak tersedia buat sementara.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  const outcome = await runEditorialRpc(() => auth.editor.supabase.rpc('save_editorial_category', { p_category: category }));
+  if (!outcome.ok || !outcome.data) {
+    return NextResponse.json({ error: 'Backend editorial gagal menyimpan kategori.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
+  return NextResponse.json({ category: mapCategory(outcome.data as Record<string, unknown>), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function DELETE(request: Request) {
@@ -73,11 +72,12 @@ export async function DELETE(request: Request) {
   if (typeof input?.id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(input.id)) {
     return NextResponse.json({ error: 'ID kategori tidak sah.' }, { status: 400 });
   }
-  try {
-    const { data, error } = await auth.editor.supabase.rpc('deactivate_editorial_category', { p_category_id: input.id });
-    if (error || !data) return NextResponse.json({ error: 'Kategori tidak dapat dinyahaktifkan. Sekurang-kurangnya satu kategori mesti kekal aktif.' }, { status: 400 });
-    return NextResponse.json({ category: mapCategory(data as Record<string, unknown>) }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch {
-    return NextResponse.json({ error: 'Pengurusan kategori tidak tersedia buat sementara.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  const outcome = await runEditorialRpc(() => auth.editor.supabase.rpc('deactivate_editorial_category', { p_category_id: input.id as string }));
+  if (!outcome.ok) {
+    return NextResponse.json({ error: 'Backend editorial gagal mengemas kini kategori.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
+  if (!outcome.data) {
+    return NextResponse.json({ error: 'Kategori tidak ditemui.', code: 'NOT_FOUND' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  }
+  return NextResponse.json({ category: mapCategory(outcome.data as Record<string, unknown>), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }

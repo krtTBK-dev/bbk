@@ -5,6 +5,7 @@ import { categories as defaultCategories, initialNewsroomState } from '@/lib/dat
 import { publicFallbackAnnouncements, publicFallbackArticles } from '@/lib/public-fallback';
 import { isPublicArticle, slugify, uid } from '@/lib/utils';
 import { EDITORIAL_INITIAL_FETCH_TIMEOUT_MS, withEditorialFetchTimeout } from '@/lib/editorial-fetch-timeout';
+import { formatEditorialApiError } from '@/lib/editorial/client-errors';
 import type { AnalyticsEvent, Announcement, Article, ArticleInput, ArticleStatus, Assignment, AssignmentStatus, EditorialReview, MediaAsset, NewsCategory, NewsroomMessage, NewsroomState, PublicationSettings, Reporter } from '@/lib/types';
 
 const backendEnabled = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
@@ -18,10 +19,16 @@ async function persistArticle(article: Article, review: EditorialReview, setErro
       body: JSON.stringify({ article, review }),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || 'Perubahan artikel dan sejarah gagal disimpan.');
+    if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Perubahan artikel dan sejarah gagal disimpan.'));
+    if (result.code !== 'SAVED' || !result.article) {
+      throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan artikel; perubahan tidak dianggap berjaya.');
+    }
     return result.article as Article;
   } catch (error) {
-    setError(error instanceof Error ? error.message : 'Perubahan artikel gagal disimpan.');
+    const message = error instanceof Error ? error.message : 'Perubahan artikel gagal disimpan.';
+    setError(message.startsWith('Ralat input:') || message.startsWith('Kegagalan pangkalan data:')
+      ? message
+      : `Kegagalan pangkalan data: ${message}`);
     return null;
   }
 }
@@ -34,10 +41,11 @@ async function persistSiteContent(settings: PublicationSettings, announcements: 
       body: JSON.stringify({ settings, announcements }),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || 'Kandungan laman gagal disimpan.');
+    if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Kandungan laman gagal disimpan.'));
+    if (result.code !== 'SAVED') throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan kandungan laman.');
     return true;
   } catch (error) {
-    setError(error instanceof Error ? error.message : 'Kandungan laman gagal disimpan.');
+    setError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Kandungan laman gagal disimpan.'));
     return false;
   }
 }
@@ -48,10 +56,11 @@ async function persistCategory(category: NewsCategory, setError: (message: strin
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ category }),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.category) throw new Error(result.error || 'Kategori gagal disimpan.');
+    if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Kategori gagal disimpan.'));
+    if (result.code !== 'SAVED' || !result.category) throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan kategori.');
     return result.category as NewsCategory;
   } catch (error) {
-    setError(error instanceof Error ? error.message : 'Kategori gagal disimpan.');
+    setError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Kategori gagal disimpan.'));
     return null;
   }
 }
@@ -62,10 +71,11 @@ async function deactivateCategoryRequest(id: string, setError: (message: string)
       method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
     });
     const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.category) throw new Error(result.error || 'Kategori gagal dinyahaktifkan.');
+    if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Kategori gagal dinyahaktifkan.'));
+    if (result.code !== 'SAVED' || !result.category) throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan penyahaktifan kategori.');
     return result.category as NewsCategory;
   } catch (error) {
-    setError(error instanceof Error ? error.message : 'Kategori gagal dinyahaktifkan.');
+    setError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Kategori gagal dinyahaktifkan.'));
     return null;
   }
 }
@@ -397,12 +407,18 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, note }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Artikel tidak dapat dipadam.');
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Artikel tidak dapat dipadam.'));
+      if (result.ok !== true || result.code !== 'SAVED') {
+        throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan pemadaman; artikel dikekalkan dalam paparan.');
+      }
       setState((current) => ({ ...current, articles: current.articles.filter((article) => article.id !== id) }));
       setStorageError('');
       return true;
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : 'Artikel tidak dapat dipadam.');
+      const message = error instanceof Error ? error.message : 'Artikel tidak dapat dipadam.';
+      setStorageError(message.startsWith('Ralat input:') || message.startsWith('Kegagalan pangkalan data:') || message.startsWith('Rekod editorial tidak ditemui:')
+        ? message
+        : `Kegagalan pangkalan data: ${message}`);
       return false;
     }
   }, []);
@@ -446,12 +462,13 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     try {
       const response = await fetch('/api/editorial/media', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mediaAsset) });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Media gagal disimpan.');
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Media gagal disimpan.'));
+      if (!result.asset || typeof result.asset.id !== 'string') throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan media.');
       setState((current) => ({ ...current, media: [result.asset as MediaAsset, ...current.media] }));
       setStorageError('');
       return true;
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : 'Media gagal disimpan.');
+      setStorageError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Media gagal disimpan.'));
       return false;
     }
   }, []);
@@ -465,7 +482,8 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     try {
       const response = await fetch('/api/editorial/media', { method: 'POST', body: form });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Muat naik media gagal.');
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Muat naik media gagal.'));
+      if (!result.asset || typeof result.asset.id !== 'string') throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan muat naik media.');
       setState((current) => ({
         ...current,
         media: replaceId
@@ -475,7 +493,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       setStorageError('');
       return true;
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : 'Muat naik media gagal.');
+      setStorageError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Muat naik media gagal.'));
       return false;
     }
   }, []);
@@ -484,12 +502,13 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     try {
       const response = await fetch('/api/editorial/media', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Media gagal dipadam di Supabase.');
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Media gagal dipadam di Supabase.'));
+      if (result.ok !== true) throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan pemadaman media.');
       setState((current) => ({ ...current, media: current.media.filter((asset) => asset.id !== id) }));
       setStorageError('');
       return true;
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : 'Media gagal dipadam.');
+      setStorageError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Media gagal dipadam.'));
       return false;
     }
   }, []);

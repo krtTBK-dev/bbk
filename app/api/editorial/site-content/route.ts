@@ -4,6 +4,7 @@ import { getVerifiedEditor } from '@/lib/supabase/editor';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import type { Announcement, PublicationSettings } from '@/lib/types';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
+import { runEditorialRpc } from '@/lib/editorial/rpc';
 
 type SiteContent = { settings: PublicationSettings; announcements: Announcement[] };
 
@@ -34,7 +35,9 @@ export async function PUT(request: Request) {
       || JSON.stringify(payload).length > 262_144) {
     return NextResponse.json({ error: 'Tetapan/pengumuman tidak sah atau melebihi 256 KiB.' }, { status: 400 });
   }
-  const { data, error } = await editor.supabase.rpc('save_editorial_site_content', { p_payload: payload });
-  if (error || !data) return NextResponse.json({ error: 'Kandungan laman tidak disimpan.' }, { status: 400 });
-  return NextResponse.json(data as SiteContent, { headers: { 'Cache-Control': 'no-store' } });
+  const outcome = await runEditorialRpc(() => editor.supabase.rpc('save_editorial_site_content', { p_payload: payload }));
+  if (!outcome.ok || !outcome.data) {
+    return NextResponse.json({ error: 'Pangkalan data editorial gagal menyimpan kandungan laman.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  return NextResponse.json({ ...(outcome.data as SiteContent), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }

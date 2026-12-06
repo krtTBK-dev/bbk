@@ -70,7 +70,8 @@ export async function POST(request: Request) {
   }
   const { data: categoryRow, error: categoryError } = await supabase
     .from('editorial_categories').select('id').eq('slug', category).eq('active', true).maybeSingle();
-  if (categoryError || !categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
+  if (categoryError) return NextResponse.json({ error: 'Pangkalan data kategori media tidak tersedia.' }, { status: 503 });
+  if (!categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
   if (!uploadTypes[file.type] || file.size < 1 || file.size > 10 * 1024 * 1024) {
     return NextResponse.json({ error: 'Format mesti JPEG, PNG, WebP atau GIF dan saiz maksimum 10 MB.' }, { status: 400 });
   }
@@ -82,7 +83,8 @@ export async function POST(request: Request) {
   if (replaceId) {
     const { data: existingRow, error: existingError } = await supabase.from('editorial_media')
       .select('id,payload').eq('id', replaceId).is('deleted_at', null).maybeSingle();
-    if (existingError || !existingRow) return NextResponse.json({ error: 'Aset media untuk penggantian tidak ditemui.' }, { status: 404 });
+    if (existingError) return NextResponse.json({ error: 'Pangkalan data media tidak tersedia.' }, { status: 503 });
+    if (!existingRow) return NextResponse.json({ error: 'Aset media untuk penggantian tidak ditemui.' }, { status: 404 });
     const existing = existingRow.payload as MediaAsset;
     const path = existing.storagePath;
     if (!path || !storagePathPattern.test(path) || path.split('.').at(-1) !== uploadTypes[file.type]) {
@@ -91,7 +93,7 @@ export async function POST(request: Request) {
     const { error: replaceError } = await supabase.storage.from(mediaBucket).update(path, file, {
       contentType: file.type, cacheControl: '31536000',
     });
-    if (replaceError) return NextResponse.json({ error: 'Fail Storage sedia ada tidak dapat diganti.' }, { status: 400 });
+    if (replaceError) return NextResponse.json({ error: 'Storage gagal menggantikan fail imej sedia ada.' }, { status: 503 });
     const saved: MediaAsset & { replacedAt: string } = {
       ...existing, name, credit, category, type: type as 'image' | 'poster',
       replacedAt: new Date().toISOString(), localOnly: false,
@@ -108,7 +110,7 @@ export async function POST(request: Request) {
   const { error: uploadError } = await supabase.storage.from(mediaBucket).upload(path, file, {
     contentType: file.type, cacheControl: '31536000', upsert: false,
   });
-  if (uploadError) return NextResponse.json({ error: 'Fail tidak dapat dimuat naik ke Storage.' }, { status: 400 });
+  if (uploadError) return NextResponse.json({ error: 'Storage tidak tersedia untuk memuat naik fail.' }, { status: 503 });
 
   const asset: MediaAsset = {
     id: crypto.randomUUID(), name, type: type as 'image' | 'poster',
@@ -124,7 +126,7 @@ export async function POST(request: Request) {
       error: cleanupError
         ? 'Metadata gagal disimpan dan objek mungkin tertinggal; operator perlu menyemak bucket.'
         : 'Metadata gagal disimpan; objek upload telah dibersihkan.',
-    }, { status: 400 });
+      }, { status: 503 });
   }
   return NextResponse.json({ asset }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
 }
@@ -143,7 +145,8 @@ export async function DELETE(request: Request) {
   const supabase = auth.editor.supabase;
   const { data: row, error: lookupError } = await supabase.from('editorial_media')
     .select('id,payload').eq('id', input.id).is('deleted_at', null).maybeSingle();
-  if (lookupError || !row) return NextResponse.json({ error: 'Aset media tidak ditemui atau telah dipadam.' }, { status: 404 });
+  if (lookupError) return NextResponse.json({ error: 'Pangkalan data media tidak tersedia.' }, { status: 503 });
+  if (!row) return NextResponse.json({ error: 'Aset media tidak ditemui atau telah dipadam.' }, { status: 404 });
   const asset = row.payload as MediaAsset;
   if (asset.storagePath) {
     if (!storagePathPattern.test(asset.storagePath)) return NextResponse.json({ error: 'Laluan Storage aset tidak sah; objek tidak disentuh.' }, { status: 400 });
@@ -160,7 +163,8 @@ export async function DELETE(request: Request) {
   const deletedAt = new Date().toISOString();
   const { data: hidden, error: hideError } = await supabase.from('editorial_media')
     .update({ deleted_at: deletedAt }).eq('id', input.id).is('deleted_at', null).select('id').maybeSingle();
-  if (hideError || !hidden) return NextResponse.json({ error: 'Metadata media tidak dapat dinyahaktifkan.' }, { status: 400 });
+  if (hideError) return NextResponse.json({ error: 'Pangkalan data media gagal menyahaktifkan metadata.' }, { status: 503 });
+  if (!hidden) return NextResponse.json({ error: 'Aset media telah dipadam atau tidak ditemui.' }, { status: 404 });
   if (asset.storagePath) {
     const { error: storageError } = await supabase.storage.from(mediaBucket).remove([asset.storagePath]);
     if (storageError) {
@@ -205,9 +209,10 @@ export async function PUT(request: Request) {
   if (asset.storagePath && !storagePathPattern.test(asset.storagePath)) return NextResponse.json({ error: 'Laluan Storage media tidak sah.' }, { status: 400 });
   const { data: categoryRow, error: categoryError } = await auth.editor.supabase
     .from('editorial_categories').select('id').eq('slug', asset.category).eq('active', true).maybeSingle();
-  if (categoryError || !categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
+  if (categoryError) return NextResponse.json({ error: 'Pangkalan data kategori media tidak tersedia.' }, { status: 503 });
+  if (!categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
   const saved = { ...asset, name: asset.name.trim(), credit: asset.credit.trim(), localOnly: false, createdAt: asset.createdAt || new Date().toISOString() };
   const { error } = await auth.editor.supabase.from('editorial_media').upsert({ id: saved.id, payload: saved, deleted_at: null }, { onConflict: 'id' });
-  if (error) return NextResponse.json({ error: 'Media tidak dapat disimpan.' }, { status: 400 });
+  if (error) return NextResponse.json({ error: 'Pangkalan data media gagal menyimpan metadata.' }, { status: 503 });
   return NextResponse.json({ asset: saved });
 }
