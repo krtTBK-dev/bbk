@@ -200,6 +200,9 @@ try {
     CREATE ROLE anon NOLOGIN;
     CREATE ROLE authenticated NOLOGIN;
     CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    CREATE ROLE storage_acl_grantor NOLOGIN;
+    CREATE ROLE storage_anon_inherited_writer NOLOGIN;
+    CREATE ROLE storage_anon_inherited_bridge NOLOGIN;
     CREATE SCHEMA auth;
     CREATE SCHEMA storage;
     CREATE TABLE storage.buckets (
@@ -213,8 +216,18 @@ try {
       UNIQUE(bucket_id, name)
     );
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
-    GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role;
+    GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, storage_acl_grantor;
+    ALTER TABLE storage.objects OWNER TO storage_acl_grantor;
+    SET ROLE storage_acl_grantor;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
+    GRANT INSERT, UPDATE, DELETE ON storage.objects TO storage_anon_inherited_writer;
+    -- Simulate a platform/default ACL whose grantor is the Storage table owner.
+    -- This is the key case where REVOKE FROM anon alone leaves effective DML.
+    GRANT INSERT, UPDATE, DELETE ON storage.objects TO PUBLIC;
+    RESET ROLE;
+    GRANT storage_anon_inherited_writer TO storage_anon_inherited_bridge;
+    GRANT storage_anon_inherited_bridge TO anon;
+    REVOKE INSERT, UPDATE, DELETE ON storage.objects FROM anon;
     CREATE TABLE auth.users (id uuid PRIMARY KEY, email text NOT NULL, email_confirmed_at timestamptz);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT NULLIF(pg_catalog.current_setting('request.jwt.claim.sub', true), '')::uuid
@@ -229,6 +242,26 @@ try {
       ('${officialId}','krtbukitkepayang@gmail.com',pg_catalog.now()),
       ('${strangerId}','someone-else@example.test',pg_catalog.now());
   `);
+  const anonPrivilegesAfterDirectRevoke = (await db.query(`
+    SELECT pg_catalog.has_table_privilege('anon','storage.objects','INSERT') AS insert,
+           pg_catalog.has_table_privilege('anon','storage.objects','UPDATE') AS update,
+           pg_catalog.has_table_privilege('anon','storage.objects','DELETE') AS delete,
+           pg_catalog.pg_has_role('anon','storage_anon_inherited_writer','USAGE') AS inherited_writer_membership,
+           EXISTS (
+             SELECT 1
+               FROM pg_catalog.pg_class AS relation
+               CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS acl
+               JOIN pg_catalog.pg_roles AS grantor ON grantor.oid = acl.grantor
+              WHERE relation.oid = 'storage.objects'::regclass
+                AND acl.grantee = 0
+                AND acl.privilege_type = 'INSERT'
+                AND grantor.rolname = 'storage_acl_grantor'
+           ) AS public_insert_granted_by_storage_owner
+  `)).rows[0];
+  assert.deepEqual(anonPrivilegesAfterDirectRevoke, {
+    insert: true, update: true, delete: true, inherited_writer_membership: true,
+    public_insert_granted_by_storage_owner: true,
+  }, 'REVOKE from anon does not remove effective privileges supplied by PUBLIC or inherited roles');
   const storageServicePrivilegesBefore = (await db.query(`
     SELECT pg_catalog.has_table_privilege('service_role','storage.objects','SELECT') AS select,
            pg_catalog.has_table_privilege('service_role','storage.objects','INSERT') AS insert,
@@ -291,6 +324,25 @@ try {
     anon_select: true, anon_insert: false, anon_update: false, anon_delete: false,
     auth_insert: true, auth_update: true, auth_delete: true,
   });
+  const remainingPublicStorageDml = await db.query(`
+    SELECT acl.privilege_type
+      FROM pg_catalog.pg_class AS relation
+      CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS acl
+     WHERE relation.oid = 'storage.objects'::regclass
+       AND acl.grantee = 0
+       AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
+  `);
+  assert.deepEqual(remainingPublicStorageDml.rows, [], 'PUBLIC must no longer supply anon effective Storage DML');
+  const inheritedWriterAcl = (await db.query(`
+    SELECT pg_catalog.pg_has_role('anon','storage_anon_inherited_writer','USAGE') AS writer_member,
+           pg_catalog.pg_has_role('anon','storage_anon_inherited_bridge','USAGE') AS bridge_member,
+           pg_catalog.pg_has_role('storage_anon_inherited_bridge','storage_anon_inherited_writer','USAGE') AS bridge_writer_member,
+           pg_catalog.has_table_privilege('storage_anon_inherited_writer','storage.objects','INSERT') AS source_role_insert
+  `)).rows[0];
+  assert.deepEqual(inheritedWriterAcl, {
+    writer_member: false, bridge_member: false, bridge_writer_member: true, source_role_insert: true,
+  }, 'only anon’s direct bridge membership is removed; source role ACL and membership remain intact');
+  console.log('PASS: Storage ACL hardening removes direct/PUBLIC DML and anon inherited writer membership; authenticated writes remain explicitly granted');
   const storageServicePrivilegesAfter = (await db.query(`
     SELECT pg_catalog.has_table_privilege('service_role','storage.objects','SELECT') AS select,
            pg_catalog.has_table_privilege('service_role','storage.objects','INSERT') AS insert,

@@ -683,19 +683,105 @@ REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_articles
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
 
--- Public reads are intentional for published image assets. Authenticated roles
--- need table privileges for Storage API calls, but RLS below limits writes to
--- the Chief Editor. Anon retains SELECT only; service_role grants are untouched.
-REVOKE INSERT, UPDATE, DELETE ON TABLE storage.objects FROM anon;
-GRANT SELECT ON TABLE storage.objects TO anon, authenticated;
-GRANT INSERT, UPDATE, DELETE ON TABLE storage.objects TO authenticated;
+-- Public reads are intentional for published image assets. Platform/default
+-- ACLs may grant table DML to PUBLIC, and has_table_privilege() includes those
+-- grants as well as privileges inherited through role memberships. Revoke the
+-- direct anon and PUBLIC DML grants, then state the API role grants explicitly.
+-- RLS below limits authenticated writes to the Chief Editor. The verifier
+-- reports any remaining grantor/inherited-role source instead of weakening it.
+REVOKE INSERT, UPDATE, DELETE ON TABLE storage.objects FROM anon, PUBLIC;
+GRANT SELECT ON TABLE storage.objects TO anon, authenticated, service_role;
+GRANT INSERT, UPDATE, DELETE ON TABLE storage.objects TO authenticated, service_role;
+
+-- A direct REVOKE cannot remove rights inherited through a role membership.
+-- Remove only anon's direct membership edges that lead to a role with Storage
+-- DML (including settable membership chains); do not revoke the source role's
+-- grants from other users. Explicit anon SELECT above preserves public reads.
+DO $storage_anon_membership_hardening$
+DECLARE
+  v_membership record;
+BEGIN
+  FOR v_membership IN
+    WITH RECURSIVE role_paths(role_oid, first_role_oid, path) AS (
+      SELECT membership.roleid, membership.roleid,
+             ARRAY['anon'::regrole::oid, membership.roleid]
+        FROM pg_catalog.pg_auth_members AS membership
+       WHERE membership.member = 'anon'::regrole
+         AND (membership.inherit_option OR membership.set_option)
+      UNION ALL
+      SELECT membership.roleid, path.first_role_oid,
+             path.path || membership.roleid
+        FROM role_paths AS path
+        JOIN pg_catalog.pg_auth_members AS membership
+          ON membership.member = path.role_oid
+         AND (membership.inherit_option OR membership.set_option)
+       WHERE NOT membership.roleid = ANY(path.path)
+    )
+    SELECT DISTINCT first_role.rolname
+      FROM role_paths AS path
+      JOIN pg_catalog.pg_roles AS first_role ON first_role.oid = path.first_role_oid
+      JOIN pg_catalog.pg_class AS relation ON relation.oid = 'storage.objects'::regclass
+      CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
+        relation.relacl, pg_catalog.acldefault('r', relation.relowner)
+      )) AS acl
+     WHERE acl.grantee = path.role_oid
+       AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
+  LOOP
+    EXECUTE pg_catalog.format('REVOKE %I FROM anon', v_membership.rolname);
+  END LOOP;
+END;
+$storage_anon_membership_hardening$;
+
 DO $storage_acl_verify$
+DECLARE
+  v_acl_sources text;
+  v_inherited_writers text;
 BEGIN
   IF pg_catalog.has_table_privilege('anon', 'storage.objects', 'INSERT')
      OR pg_catalog.has_table_privilege('anon', 'storage.objects', 'UPDATE')
      OR pg_catalog.has_table_privilege('anon', 'storage.objects', 'DELETE')
      OR NOT pg_catalog.has_table_privilege('anon', 'storage.objects', 'SELECT') THEN
-    RAISE EXCEPTION 'Anon Storage privileges are not read-only; stop';
+    SELECT pg_catalog.string_agg(DISTINCT pg_catalog.format(
+      '%I grants %s to %s', grantor.rolname, acl.privilege_type,
+      CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE grantee.rolname END
+    ), '; ')
+      INTO v_acl_sources
+      FROM pg_catalog.pg_class AS relation
+      CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
+        relation.relacl, pg_catalog.acldefault('r', relation.relowner)
+      )) AS acl
+      LEFT JOIN pg_catalog.pg_roles AS grantee ON grantee.oid = acl.grantee
+      JOIN pg_catalog.pg_roles AS grantor ON grantor.oid = acl.grantor
+     WHERE relation.oid = 'storage.objects'::regclass
+       AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
+       AND CASE
+         WHEN acl.grantee = 0 THEN true
+         ELSE acl.grantee = 'anon'::regrole
+           OR pg_catalog.pg_has_role('anon', acl.grantee, 'USAGE')
+       END;
+
+    SELECT pg_catalog.string_agg(role_name.rolname, ', ')
+      INTO v_inherited_writers
+      FROM pg_catalog.pg_roles AS role_name
+     WHERE role_name.oid <> 'anon'::regrole
+       AND pg_catalog.pg_has_role('anon', role_name.oid, 'USAGE')
+       AND EXISTS (
+         SELECT 1
+           FROM pg_catalog.pg_class AS relation
+           CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(
+             relation.relacl, pg_catalog.acldefault('r', relation.relowner)
+           )) AS acl
+          WHERE relation.oid = 'storage.objects'::regclass
+            AND acl.grantee = role_name.oid
+            AND acl.privilege_type IN ('INSERT', 'UPDATE', 'DELETE')
+       );
+    RAISE EXCEPTION 'Anon Storage privileges are not read-only; stop'
+      USING DETAIL = pg_catalog.format(
+        'Remaining ACL sources: %s. Inherited writer roles: %s.',
+        COALESCE(v_acl_sources, 'not found in relation ACL'),
+        COALESCE(v_inherited_writers, 'none')
+      ),
+      HINT = 'Inspect storage.objects ACL grantors and anon role memberships; do not bypass this check.';
   END IF;
 END;
 $storage_acl_verify$;
