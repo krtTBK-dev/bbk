@@ -33,6 +33,14 @@ CREATE INDEX editorial_roles_journalist_capacity
   ON public.editorial_roles(status)
   WHERE role = 'journalist' AND status IN ('pending_approval', 'active');
 
+-- A write-locked gate serializes journalist capacity decisions and gives each
+-- RPC a post-wait command snapshot before it counts live roles/invitations.
+CREATE TABLE public.editorial_capacity_guard (
+  scope text PRIMARY KEY CHECK (scope = 'journalist'),
+  updated_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
+);
+INSERT INTO public.editorial_capacity_guard(scope) VALUES ('journalist');
+
 -- PII is isolated from role/authorization state. Email remains authoritative in
 -- auth.users and is never copied from browser metadata into an access decision.
 CREATE TABLE public.editorial_profiles (
@@ -173,10 +181,10 @@ GRANT EXECUTE ON FUNCTION public.is_bbk_assistant_chief_editor() TO authenticate
 GRANT EXECUTE ON FUNCTION public.is_bbk_journalist() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.is_bbk_editor() TO authenticated;
 
--- The client roles cannot mutate role/profile/invitation/audit/outbox tables.
+-- The client roles cannot mutate role/profile/invitation/audit/outbox/capacity tables.
 REVOKE ALL ON public.editorial_roles, public.editorial_profiles,
   public.editorial_invitations, public.editorial_role_audit,
-  public.editorial_auth_outbox FROM PUBLIC, anon, authenticated, service_role;
+  public.editorial_auth_outbox, public.editorial_capacity_guard FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.editorial_roles, public.editorial_profiles,
   public.editorial_invitations, public.editorial_role_audit TO authenticated;
 GRANT SELECT ON public.editorial_roles, public.editorial_profiles,
@@ -187,6 +195,7 @@ ALTER TABLE public.editorial_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_role_audit ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_auth_outbox ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.editorial_capacity_guard ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS editorial_roles_self_read ON public.editorial_roles;
 CREATE POLICY editorial_roles_self_or_editor_read ON public.editorial_roles FOR SELECT TO authenticated
   USING (user_id = (SELECT auth.uid()) OR public.is_bbk_editor());
@@ -289,17 +298,18 @@ BEGIN
     RAISE EXCEPTION 'Invitation email is invalid' USING ERRCODE='22023';
   END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
+  UPDATE public.editorial_capacity_guard SET updated_at=pg_catalog.clock_timestamp() WHERE scope='journalist';
   UPDATE public.editorial_invitations SET status='expired' WHERE status='pending' AND expires_at <= pg_catalog.now();
-  IF EXISTS (SELECT 1 FROM auth.users u
-              WHERE pg_catalog.lower(pg_catalog.btrim(u.email))=v_email) THEN
-    RAISE EXCEPTION 'This Auth identity already exists; operator review required before invitation' USING ERRCODE='55000';
-  END IF;
   SELECT (SELECT pg_catalog.count(*) FROM public.editorial_roles
            WHERE role='journalist' AND status IN ('pending_approval','active'))
        + (SELECT pg_catalog.count(*) FROM public.editorial_invitations
            WHERE target_role='journalist' AND status='pending' AND expires_at > pg_catalog.now())
     INTO v_reserved;
   IF v_reserved >= 3 THEN RAISE EXCEPTION 'All three journalist slots are active or reserved' USING ERRCODE='54000'; END IF;
+  IF EXISTS (SELECT 1 FROM auth.users u
+              WHERE pg_catalog.lower(pg_catalog.btrim(u.email))=v_email) THEN
+    RAISE EXCEPTION 'This Auth identity already exists; operator review required before invitation' USING ERRCODE='55000';
+  END IF;
   INSERT INTO public.editorial_invitations(email,target_role,created_by,expires_at)
   VALUES(v_email,'journalist',auth.uid(),pg_catalog.now()+interval '7 days') RETURNING id INTO v_id;
   INSERT INTO public.editorial_auth_outbox(invitation_id,operation) VALUES(v_id,'send_invitation');
@@ -326,6 +336,7 @@ BEGIN
     RAISE EXCEPTION 'Onboarding profile fields are invalid' USING ERRCODE='22023';
   END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
+  UPDATE public.editorial_capacity_guard SET updated_at=pg_catalog.clock_timestamp() WHERE scope='journalist';
   SELECT pg_catalog.lower(pg_catalog.btrim(u.email)), u.email_confirmed_at IS NOT NULL
     INTO v_email, v_confirmed FROM auth.users u WHERE u.id=auth.uid() FOR SHARE;
   IF NOT FOUND OR NOT v_confirmed THEN RAISE EXCEPTION 'Confirmed Auth identity required' USING ERRCODE='42501'; END IF;
@@ -373,6 +384,7 @@ DECLARE v_old text;
 BEGIN
   IF NOT public.is_bbk_editor() THEN RAISE EXCEPTION 'Active editor required' USING ERRCODE='42501'; END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
+  UPDATE public.editorial_capacity_guard SET updated_at=pg_catalog.clock_timestamp() WHERE scope='journalist';
   SELECT status INTO v_old FROM public.editorial_roles
    WHERE user_id=p_user_id AND role='journalist' FOR UPDATE;
   IF NOT FOUND OR v_old<>'pending_approval' THEN RAISE EXCEPTION 'Journalist is not awaiting approval' USING ERRCODE='55000'; END IF;
@@ -395,6 +407,7 @@ BEGIN
   IF p_status IS NULL OR p_status NOT IN ('suspended','terminated') OR NULLIF(pg_catalog.btrim(p_note),'') IS NULL
      OR pg_catalog.length(p_note)>1000 THEN RAISE EXCEPTION 'Status or note invalid' USING ERRCODE='22023'; END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
+  UPDATE public.editorial_capacity_guard SET updated_at=pg_catalog.clock_timestamp() WHERE scope='journalist';
   SELECT status INTO v_old FROM public.editorial_roles
    WHERE user_id=p_user_id AND role='journalist' FOR UPDATE;
   IF NOT FOUND OR v_old='terminated' THEN RAISE EXCEPTION 'Journalist not found or already terminated' USING ERRCODE='P0002'; END IF;
