@@ -37,7 +37,7 @@ export function CategoryManager() {
     };
     const ok = await saveCategory(category);
     setBusy(false);
-    if (!ok) { setError('Kategori tidak disimpan. Semak backend, slug dan artikel sedia ada.'); return; }
+    if (!ok) { setError('Kategori tidak disimpan. Semak mesej backend di bahagian atas halaman, slug dan artikel sedia ada.'); return; }
     setNotice('Kategori disimpan ke PostgreSQL melalui API editorial.');
     setForm(emptyForm());
   }

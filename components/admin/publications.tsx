@@ -76,6 +76,8 @@ export function PublicationManager() {
       setFeedback(field === 'lead'
         ? (enabled ? 'Artikel ditetapkan sebagai berita utama.' : 'Artikel tidak lagi menjadi berita utama.')
         : (enabled ? 'Artikel ditetapkan sebagai pilihan editor.' : 'Artikel dikeluarkan daripada pilihan editor.'));
+    } catch {
+      setError('Backend gagal menyimpan tetapan penempatan. Tiada kejayaan disahkan.');
     } finally {
       setPlacementBusy(false);
     }

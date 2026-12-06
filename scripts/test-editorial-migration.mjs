@@ -457,6 +457,8 @@ try {
     assert.equal(updated.rows[0].category.name, 'Liputan Ujian Dikemas Kini');
     const deactivated = await db.query('SELECT public.deactivate_editorial_category($1) AS category', [category.id]);
     assert.equal(deactivated.rows[0].category.active, false);
+    const missing = await db.query('SELECT public.deactivate_editorial_category($1) AS category', ['category-does-not-exist']);
+    assert.equal(missing.rows[0].category, null, 'API can map an absent category to HTTP 404 rather than reporting success');
   });
   const categoryRows = await db.query("SELECT name, active FROM public.public_editorial_categories WHERE slug = 'liputan-khas-ujian'");
   assert.equal(categoryRows.rows.length, 0, 'inactive categories must not appear in public view');
@@ -575,8 +577,28 @@ try {
     await assert.rejects(rpcSiteContent({ ...sitePayload, settings: { ...sitePayload.settings, organizationVerified: true } }), /Pengesahan organisasi dikawal/);
     await assert.rejects(rpcSiteContent({ ...sitePayload, unexpected: true }), /Kunci tetapan tidak dibenarkan/);
     await assert.rejects(rpcSiteContent({ ...sitePayload, announcements: [{ id: 'bad', text: 'bad', active: true, createdAt: 'now' }] }), /Senarai pengumuman tidak sah/);
-    const saved = await rpcSiteContent(sitePayload);
-    assert.equal(saved.rows[0].payload.announcements.length, 2);
+    const created = await rpcSiteContent(sitePayload);
+    assert.equal(created.rows[0].payload.announcements.length, 2);
+    const hiddenPayload = {
+      ...sitePayload,
+      announcements: sitePayload.announcements.map((item) => item.id === 'announcement-active' ? { ...item, active: false } : item),
+    };
+    await rpcSiteContent(hiddenPayload);
+    const toggled = await db.query("SELECT payload FROM public.editorial_site_content WHERE id='global'");
+    assert.equal(toggled.rows[0].payload.announcements.find((item) => item.id === 'announcement-active').active, false);
+    const restoredPayload = {
+      ...hiddenPayload,
+      announcements: hiddenPayload.announcements.map((item) => item.id === 'announcement-active' ? { ...item, active: true } : item),
+    };
+    await rpcSiteContent(restoredPayload);
+    const deletedPayload = {
+      ...restoredPayload,
+      announcements: restoredPayload.announcements.filter((item) => item.id !== 'announcement-hidden'),
+    };
+    await rpcSiteContent(deletedPayload);
+    const afterDelete = await db.query("SELECT payload FROM public.editorial_site_content WHERE id='global'");
+    assert.deepEqual(afterDelete.rows[0].payload.announcements.map((item) => item.id), ['announcement-active']);
+    assert.equal(afterDelete.rows[0].payload.announcements[0].active, true);
     await db.query("SELECT public.delete_editorial_article($1, $2)", ['article-atomic-1', 'Draf ujian dibuang untuk ujian acceptance']);
     assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_articles WHERE id='article-atomic-1' AND deleted_at IS NOT NULL")).rows[0].n, 1);
     assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_reviews WHERE payload->>'action'='deleted'")).rows[0].n, 1);
@@ -610,7 +632,7 @@ try {
     assert.equal(updated.rows[0].name, 'editorial/service-updated.png');
     assert.equal((await db.query("DELETE FROM storage.objects WHERE name='editorial/service-updated.png' RETURNING id")).rows.length, 1);
   });
-  console.log('PASS: site settings/announcements persist through guarded RPC; public view filters inactive notices');
+  console.log('PASS: portal settings persist; announcement add/toggle/delete round-trip through guarded RPC; inactive notices are filtered publicly');
   console.log('PASS: delete RPC soft-deletes article and atomically records review; audit failure rolls back soft-delete');
   console.log('PASS: Storage ACL/RLS matrix — anon read-only; authenticated non-editor read-only; Chief Editor insert/update/delete');
 

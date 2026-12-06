@@ -43,6 +43,7 @@ async function persistSiteContent(settings: PublicationSettings, announcements: 
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Kandungan laman gagal disimpan.'));
     if (result.code !== 'SAVED') throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan kandungan laman.');
+    setError('');
     return true;
   } catch (error) {
     setError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Kandungan laman gagal disimpan.'));
@@ -431,15 +432,20 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     return true;
   }, [state.announcements, state.settings]);
   const toggleAnnouncement: NewsroomContextValue['toggleAnnouncement'] = useCallback(async (id) => {
+    const existing = state.announcements.find((item) => item.id === id);
+    if (!existing) { setStorageError('Rekod editorial tidak ditemui: pengumuman tiada dalam data backend yang dimuatkan.'); return false; }
     const announcements = state.announcements.map((item) => item.id === id ? { ...item, active: !item.active } : item);
     if (!await persistSiteContent(state.settings, announcements, setStorageError)) return false;
     setState((current) => ({ ...current, announcements }));
+    setStorageError('');
     return true;
   }, [state.announcements, state.settings]);
   const deleteAnnouncement: NewsroomContextValue['deleteAnnouncement'] = useCallback(async (id) => {
+    if (!state.announcements.some((item) => item.id === id)) { setStorageError('Rekod editorial tidak ditemui: pengumuman tiada dalam data backend yang dimuatkan.'); return false; }
     const announcements = state.announcements.filter((item) => item.id !== id);
     if (!await persistSiteContent(state.settings, announcements, setStorageError)) return false;
     setState((current) => ({ ...current, announcements }));
+    setStorageError('');
     return true;
   }, [state.announcements, state.settings]);
   const saveCategory: NewsroomContextValue['saveCategory'] = useCallback(async (category) => {
