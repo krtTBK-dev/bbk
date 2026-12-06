@@ -3,18 +3,17 @@
 import Link from 'next/link';
 import { ArrowRight, CheckCircle2, FileText, Users } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
-import { categories } from '@/lib/data';
-import { getCategory } from '@/lib/utils';
 import { CompactHeadline, NewsListItem, StandardStory } from './news-card';
 
 export function CategoryView({ slug }: { slug: string }) {
-  const { publishedArticles, bureaus, hydrated } = useNewsroom();
-  const category = getCategory(slug);
+  const { publishedArticles, bureaus, categories, hydrated } = useNewsroom();
+  const category = categories.find((item) => item.slug === slug);
+  if (!hydrated) return <div className="page-loading"><span /><p>Menyemak kategori daripada backend…</p></div>;
   if (!category) return <main className="container empty-publication"><h1>Kategori tidak ditemui</h1><Link href="/">Kembali ke utama</Link></main>;
   const articles = publishedArticles.filter((article) => article.category === slug);
   const lead = articles[0];
   const bureau = bureaus.find((item) => item.id === category.bureauId);
-  const otherCategories = categories.filter((item) => item.slug !== slug);
+  const otherCategories = categories.filter((item) => item.slug !== slug && item.active !== false);
 
   return (
     <main className="category-page">
@@ -29,7 +28,7 @@ export function CategoryView({ slug }: { slug: string }) {
       </header>
       <div className="container category-content">
         <div className="category-main">
-          {!hydrated ? <div className="page-loading"><span /><p>Menyusun laporan…</p></div> : lead ? (
+          {lead ? (
             <>
               <section className="category-lead"><StandardStory article={lead} feature /><div className="category-secondary">{articles.slice(1, 3).map((article) => <CompactHeadline key={article.id} article={article} />)}</div></section>
               <div className="section-heading"><div><span className="eyebrow">ARKIB BAHAGIAN</span><h2>Liputan Terkini</h2></div></div>

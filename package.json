@@ -5,20 +5,49 @@
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
     "build": "next build",
+    "build:cloudflare": "opennextjs-cloudflare build",
+    "preview:cloudflare": "opennextjs-cloudflare preview",
     "start": "next start -H 0.0.0.0",
-    "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test:migration": "node scripts/test-editorial-migration.mjs",
+    "test:editorial:validation": "node --experimental-strip-types scripts/test-editorial-validation.mjs",
+    "test:editorial:rpc": "node --experimental-strip-types scripts/test-editorial-rpc.mjs",
+    "test:editorial:media-replacement": "node --experimental-strip-types scripts/test-editorial-media-replacement.mjs",
+    "test:editorial:runtime-identity": "node --experimental-strip-types scripts/test-editorial-runtime-identity.mjs",
+    "test:editorial:staging-guard": "node scripts/test-editorial-staging-target-guard.mjs",
+    "test:editorial-timeout": "node --experimental-strip-types scripts/test-editorial-fetch-timeout.mjs",
+    "import:public-snapshot": "node --experimental-strip-types scripts/import-public-snapshot.mjs",
+    "test:public-snapshot-import": "node --experimental-strip-types scripts/test-public-snapshot-import.mjs",
+    "test:editorial-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs",
+    "test:e2e": "playwright test",
+    "test:e2e:public": "playwright test e2e/public-portal.spec.ts",
+    "test:api": "playwright test e2e/public-portal.spec.ts --grep=\"anonymous users\"",
+    "test:e2e:local-editor": "node scripts/run-local-editor-e2e.mjs",
+    "test:e2e:staging-editor": "node scripts/run-editorial-staging-e2e.mjs",
+    "test:editorial:storage-integration": "node scripts/test-editorial-storage-integration.mjs",
+    "test:acceptance:local": "npm run test:migration && npm run test:e2e:public"
   },
   "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "latest",
     "next": "latest",
     "react": "latest",
     "react-dom": "latest"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.3.16",
+    "@opennextjs/cloudflare": "^1.20.20",
+    "@playwright/test": "^1.65.2",
+    "@sparticuz/chromium": "^158.0.0",
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
-    "typescript": "latest"
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.0",
+    "supabase": "^3.5.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.171.0"
   }
 }

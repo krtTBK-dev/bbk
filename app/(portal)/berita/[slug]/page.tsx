@@ -1,17 +1,47 @@
 import type { Metadata } from 'next';
 import { ArticleView } from '@/components/article-view';
-import { seedArticles } from '@/lib/data';
+import type { Article } from '@/lib/types';
+import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
+import { publicFallbackArticles } from '@/lib/public-fallback';
 
 interface PageProps { params: Promise<{ slug: string }> }
+export const dynamic = 'force-dynamic';
 
-export function generateStaticParams() {
-  return seedArticles.filter((article) => article.status === 'published').map((article) => ({ slug: article.slug }));
+async function getPublicArticle(slug: string): Promise<Article | null> {
+  if (!supabaseConfigured()) return null;
+  try {
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase
+      .from('public_editorial_articles')
+      .select('id,slug,published_at,payload')
+      .eq('slug', slug)
+      .maybeSingle();
+    if (error) return null;
+    if (!data) return null;
+    return {
+      ...(data.payload as Article),
+      id: data.id,
+      slug: data.slug,
+      status: 'published',
+      publishedAt: data.published_at,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const article = seedArticles.find((item) => item.slug === slug && item.status === 'published');
-  if (!article) return { title: 'Laporan Komuniti', description: 'Laporan komuniti Berita Bukit Kepayang.', robots: { index: false, follow: false } };
+  // Snapshot metadata is only for the explicitly unconfigured compatibility
+  // mode. Once Supabase is configured, missing/unavailable rows stay missing.
+  const article = supabaseConfigured()
+    ? await getPublicArticle(slug)
+    : publicFallbackArticles.find((item) => item.slug === slug) ?? null;
+  if (!article) return {
+    title: 'Laporan Komuniti',
+    description: 'Laporan komuniti Berita Bukit Kepayang.',
+    robots: { index: false, follow: false },
+  };
   return {
     title: article.title,
     description: article.summary,
@@ -22,7 +52,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
       images: [{ url: article.heroImage, alt: article.title }],
     },
     twitter: { card: 'summary_large_image', title: article.title, description: article.summary, images: [article.heroImage] },
-    robots: { index: false, follow: false },
+    robots: { index: true, follow: true },
   };
 }
 

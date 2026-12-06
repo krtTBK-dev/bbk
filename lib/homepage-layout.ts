@@ -1,30 +1,6 @@
 'use client';
 
-/**
- * HOMEPAGE VISUAL MANAGER — lapisan data
- * ======================================
- * Modul ini membolehkan editor menyusun, menyembunyikan dan membuang seksyen
- * muka hadapan TANPA mengubah kod. Ia hanya mengurus halaman `/`.
- *
- * SENI BINA STORAN
- * ----------------
- * Projek ini masih menggunakan localStorage (tiada backend). Modul ini
- * menyimpan DUA salinan susun atur:
- *
- *   draft      — kerja editor yang belum diterbitkan
- *   published  — susun atur yang benar-benar dibaca oleh muka hadapan awam
- *
- * Muka hadapan HANYA membaca `published`. Ini bermakna editor boleh mengubah
- * apa sahaja dalam modul dan pengunjung tidak melihat sebarang perubahan
- * sehingga butang "Terbitkan Perubahan" ditekan.
- *
- * Kunci storan berasingan daripada `bbk-newsroom-v19` supaya susun atur tidak
- * boleh merosakkan artikel, dan `resetDemo()` newsroom tidak memadamnya
- * secara tidak sengaja.
- */
-
-export const HOMEPAGE_LAYOUT_KEY = 'bbk-homepage-layout-v1';
-export const HOMEPAGE_LAYOUT_EVENT = 'bbk-homepage-layout-change';
+/** Metadata and default presentation configuration for the BBK home page. */
 
 export type HomepageSectionId =
   /* Zon muka hadapan (grid 2 kolum — kedudukan tetap) */
@@ -73,17 +49,6 @@ export interface HomepageSectionConfig {
   picks?: string[];
   showImage?: boolean;
   showSummary?: boolean;
-}
-
-export interface HomepageLayoutSnapshot {
-  sections: HomepageSectionConfig[];
-  publishedAt: string | null;
-  savedAt: string | null;
-}
-
-export interface HomepageLayoutStore {
-  draft: HomepageLayoutSnapshot;
-  published: HomepageLayoutSnapshot;
 }
 
 /** Metadata paparan untuk setiap seksyen (tidak disimpan — kod sahaja). */
@@ -263,85 +228,6 @@ function defaultsFor(id: HomepageSectionId): HomepageSectionConfig {
 
 export function createDefaultSections(): HomepageSectionConfig[] {
   return DEFAULT_ORDER.map(defaultsFor);
-}
-
-function blankSnapshot(): HomepageLayoutSnapshot {
-  return { sections: createDefaultSections(), publishedAt: null, savedAt: null };
-}
-
-/**
- * Gabungkan senarai tersimpan dengan metadata semasa:
- *  - id tidak dikenali dibuang (modul lama tidak boleh merosakkan halaman)
- *  - seksyen baharu ditambah di hujung supaya ia tetap muncul
- *  - nilai tidak sah dikembalikan ke lalai
- */
-export function normalizeSections(raw: unknown): HomepageSectionConfig[] {
-  const list = Array.isArray(raw) ? (raw as Partial<HomepageSectionConfig>[]) : [];
-  const seen = new Set<HomepageSectionId>();
-  const out: HomepageSectionConfig[] = [];
-
-  for (const item of list) {
-    const id = item?.id as HomepageSectionId | undefined;
-    if (!id || !META_BY_ID[id] || seen.has(id)) continue;
-    seen.add(id);
-    const def = defaultsFor(id);
-    const meta = META_BY_ID[id];
-    const limit = typeof item.limit === 'number' && meta.limitRange
-      ? Math.min(meta.limitRange[1], Math.max(meta.limitRange[0], Math.round(item.limit)))
-      : def.limit;
-    out.push({
-      id,
-      visible: item.visible !== false,
-      removed: item.removed === true,
-      title: typeof item.title === 'string' ? item.title.slice(0, 120) : def.title,
-      subtitle: typeof item.subtitle === 'string' ? item.subtitle.slice(0, 120) : def.subtitle,
-      limit,
-      picks: Array.isArray(item.picks) ? item.picks.filter((slug): slug is string => typeof slug === 'string').slice(0, 8) : def.picks,
-      showImage: item.showImage !== false,
-      showSummary: item.showSummary !== false,
-    });
-  }
-
-  /* Seksyen yang belum ada dalam storan (modul dikemas kini) ditambah di hujung. */
-  for (const id of DEFAULT_ORDER) {
-    if (!seen.has(id)) out.push(defaultsFor(id));
-  }
-  return out;
-}
-
-function normalizeSnapshot(raw: unknown): HomepageLayoutSnapshot {
-  const data = (raw ?? {}) as Partial<HomepageLayoutSnapshot>;
-  return {
-    sections: normalizeSections(data.sections),
-    publishedAt: typeof data.publishedAt === 'string' ? data.publishedAt : null,
-    savedAt: typeof data.savedAt === 'string' ? data.savedAt : null,
-  };
-}
-
-export function readLayoutStore(): HomepageLayoutStore {
-  if (typeof window === 'undefined') return { draft: blankSnapshot(), published: blankSnapshot() };
-  try {
-    const raw = window.localStorage.getItem(HOMEPAGE_LAYOUT_KEY);
-    if (!raw) return { draft: blankSnapshot(), published: blankSnapshot() };
-    const parsed = JSON.parse(raw) as Partial<HomepageLayoutStore>;
-    return {
-      draft: normalizeSnapshot(parsed.draft),
-      published: normalizeSnapshot(parsed.published),
-    };
-  } catch {
-    /* Storan rosak: kembali ke susunan asal, jangan biarkan halaman kosong. */
-    return { draft: blankSnapshot(), published: blankSnapshot() };
-  }
-}
-
-export function writeLayoutStore(store: HomepageLayoutStore) {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(HOMEPAGE_LAYOUT_KEY, JSON.stringify(store));
-  window.dispatchEvent(new CustomEvent(HOMEPAGE_LAYOUT_EVENT));
-}
-
-export function defaultStore(): HomepageLayoutStore {
-  return { draft: blankSnapshot(), published: blankSnapshot() };
 }
 
 /* ------------------------------------------------------------------ */

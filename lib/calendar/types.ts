@@ -1,10 +1,4 @@
-/**
- * MODEL DATA KALENDAR KOMUNITI (Pusingan 44)
- * ===========================================
- * Bentuk data ini direka supaya boleh dipindahkan terus kepada Supabase
- * kemudian: satu jadual `calendar_events`, satu jadual `holidays`.
- * Tiada medan khusus localStorage di dalamnya.
- */
+/** Jenis data kalendar awam; entri aktivitinya dijana daripada artikel Supabase. */
 
 export type CalendarEventStatus =
   | 'akan-datang'
@@ -22,7 +16,7 @@ export const STATUS_LABEL: Record<CalendarEventStatus, string> = {
 };
 
 /** Sumber rekod: dicipta editor atau dijana daripada artikel. */
-export type CalendarEventSource = 'editor' | 'artikel' | 'seed';
+export type CalendarEventSource = 'artikel' | 'seed';
 
 /** Jenis tarikh — membezakan tarikh kejadian daripada tarikh penerbitan. */
 export type CalendarDateKind =
@@ -71,12 +65,6 @@ export interface CalendarEvent {
   internalNote?: string;
 }
 
-export interface CalendarStore {
-  version: 2;
-  events: CalendarEvent[];
-  savedAt: string;
-}
-
 /** Medan yang boleh ditapis pada halaman awam. */
 export interface CalendarFilter {
   category: string; // 'semua' atau slug kategori
@@ -84,6 +72,3 @@ export interface CalendarFilter {
   month: string; // 'YYYY-MM' atau 'semua'
   status: 'semua' | 'akan-datang' | 'selesai' | 'cuti';
 }
-
-export const CALENDAR_KEY = 'bbk-calendar-v1';
-export const CALENDAR_EVENT = 'bbk-calendar-change';

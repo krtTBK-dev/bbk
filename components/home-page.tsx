@@ -4,11 +4,10 @@ import { Fragment, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowRight, BarChart3, Camera, ChevronRight, MapPin, MessageSquareText, Store } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
-import { categories } from '@/lib/data';
 import { useHomepageLayout } from '@/lib/use-homepage-layout';
 import { META_BY_ID, type HomepageSectionId } from '@/lib/homepage-layout';
-import { formatDate, getCategoryName } from '@/lib/utils';
-import { ArticleByline, CategoryLabel, CompactHeadline, DemoTag, LeadStory, NewsListItem, ParentDemoLabel, RecordKindTag, SecondaryStory, StandardStory } from './news-card';
+import { formatDate } from '@/lib/utils';
+import { ArticleByline, CategoryLabel, CompactHeadline, LeadStory, NewsListItem, RecordKindTag, SecondaryStory, StandardStory } from './news-card';
 import { MonthWidget } from './calendar/month-widget';
 
 function SectionHeading({ eyebrow, title, link, inverse = false }: { eyebrow?: string; title: string; link?: string; inverse?: boolean }) {
@@ -20,22 +19,10 @@ function SectionHeading({ eyebrow, title, link, inverse = false }: { eyebrow?: s
   );
 }
 
-/**
- * SUSUNAN EDITORIAL MUKA HADAPAN
- * -------------------------------
- * Sebelum ini setiap slot cuma mengambil `publishedArticles.slice(...)`.
- * Akibatnya susunan ditentukan oleh tarikh penerbitan sahaja: dua artikel
- * demo generik (futsal, perniagaan) menduduki slot "Tumpuan Editor" dan
- * "Berita Terkini", manakala artikel tempatan Bukit Kepayang yang lebih kuat
- * (laluan pendakian, Masjid Al-Ikhlas) tertolak ke bawah.
- *
- * Perbaikan: setiap slot mengutamakan artikel yang benar-benar berkaitan
- * Bukit Kepayang (`contentLabel` diisi = kandungan tempatan berasaskan sumber),
- * kemudian barulah artikel demo generik. Tiada artikel ditambah atau dibuang —
- * hanya keutamaan slot diubah.
- */
+/** Muka hadapan hanya menggunakan artikel yang diterbitkan daripada backend editorial. */
 export function HomePage() {
-  const { publishedArticles, analytics, hydrated } = useNewsroom();
+  const { publishedArticles, categories: allCategories, analytics, hydrated } = useNewsroom();
+  const categories = allCategories.filter((category) => category.active !== false);
   /* Susun atur yang DITERBITKAN oleh Homepage Visual Manager (draff tidak dibaca di sini). */
   const layout = useHomepageLayout();
   const lead = publishedArticles.find((article) => article.lead) ?? publishedArticles[0];
@@ -45,12 +32,7 @@ export function HomePage() {
   const others = publishedArticles.filter((article) => !localIds.has(article.id) && article.id !== lead?.id);
   const remaining = publishedArticles.filter((article) => article.id !== lead?.id);
   /**
-   * Slot editorial: utamakan artikel tempatan, kemudian demo generik sebagai
-   * pelengkap supaya susun atur akhbar tidak berlubang.
-   *
-   * Keutamaan baharu: LAPORAN RASMI KRT (label `rekod-terdahulu`) diberi
-   * keutamaan tertinggi supaya berita komuniti sebenar muncul di hadapan,
-   * manakala rencana kajian sumber awam menjadi bahan sokongan.
+   * Slot editorial mendahulukan rekod tempatan yang dikenal pasti oleh editor.
    */
   const isRecord = (article: { contentLabel?: string }) => article.contentLabel === 'rekod-terdahulu';
   /**
@@ -73,9 +55,7 @@ export function HomePage() {
   });
   /**
    * Tumpuan Editor — rekod rasmi KRT diutamakan, dan antara rekod itu yang
-   * paling BAHARU didahulukan. Ini menjadikan berita terkini komuniti
-   * (contoh: pertandingan bowling 23 Disember 2026) sebagai tumpuan editor,
-   * manakala rekod lama dan rencana kajian menjadi sokongan.
+   * paling baharu didahulukan.
    */
   /**
    * Urutan keutamaan editor pada muka hadapan.
@@ -257,8 +237,7 @@ export function HomePage() {
           {layout.get('laporan-khas')?.showImage !== false && <img src={special.heroImage} alt="" />}
           <div className="special-overlay" />
           <div className="special-content">
-            <div className="label-row"><CategoryLabel slug={special.category} inverse />{special.demo && <DemoTag />}</div>
-            {special.demo && <div className="special-demo-row"><ParentDemoLabel compact /></div>}
+            <div className="label-row"><CategoryLabel slug={special.category} inverse /></div>
             <h2><Link href={`/berita/${special.slug}`}>{special.title}</Link></h2>
             {layout.get('laporan-khas')?.showSummary !== false && <p>{special.summary}</p>}
             <ArticleByline article={special} inverse />
@@ -344,11 +323,10 @@ export function HomePage() {
               const blokLimit = layout.limitOf(id, 2);
               return (
                 <section className="category-block" key={id}>
-                  <div className="category-block-head"><h3>{layout.titleOf(id, getCategoryName(slug))}</h3><Link href={`/kategori/${slug}`} aria-label={`Lihat ${getCategoryName(slug)}`}><ChevronRight size={18} /></Link></div>
+                  <div className="category-block-head"><h3>{layout.titleOf(id, (categories.find((category) => category.slug === slug)?.name ?? slug))}</h3><Link href={`/kategori/${slug}`} aria-label={`Lihat ${(categories.find((category) => category.slug === slug)?.name ?? slug)}`}><ChevronRight size={18} /></Link></div>
                   <Link href={`/berita/${first.slug}`} className="category-block-image"><img src={first.heroImage} alt="" /></Link>
-                  <div className="label-row"><CategoryLabel slug={first.category} />{first.demo && <DemoTag />}</div>
-                  {first.demo && <div className="demo-label-row"><ParentDemoLabel compact /></div>}
-                  {!first.demo && first.recordKind && <div className="demo-label-row record-label-row"><RecordKindTag kind={first.recordKind} /></div>}
+                  <div className="label-row"><CategoryLabel slug={first.category} /></div>
+                  {first.recordKind && <div className="record-label-row"><RecordKindTag kind={first.recordKind} /></div>}
                   <h4><Link href={`/berita/${first.slug}`}>{first.title}</Link></h4>
                   <p>{first.summary}</p>
                   {articles.slice(1, 1 + blokLimit).map((article) => <CompactHeadline key={article.id} article={article} />)}

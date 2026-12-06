@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { ArrowUpRight, Mail } from 'lucide-react';
-import { categories } from '@/lib/data';
 import { useNewsroom } from '@/context/newsroom';
 
 export function SiteFooter() {
-  const { settings, bureaus } = useNewsroom();
+  const { settings, bureaus, categories } = useNewsroom();
+  const activeCategories = categories.filter((category) => category.active !== false);
   return (
     <footer className="site-footer">
       <div className="container footer-top">
@@ -16,7 +16,7 @@ export function SiteFooter() {
           <p className="footer-description">Akhbar digital komuniti yang merakam kehidupan, perkembangan dan suara penduduk Taman Bukit Kepayang.</p>
           {/* Logo rasmi organisasi media — berasingan daripada masthead akhbar. */}
           <Link href="/tentang-kami#logo-rasmi" className="footer-brandmark" aria-label="BBK — Media Rasmi KRT Taman Bukit Kepayang. Lihat butiran logo rasmi.">
-            <img src="/brand/bbk-logo-merah-transparent.png" alt="" width={1456} height={870} className="footer-brandmark-icon" />
+            <img src="/brand/bbk-logo-full-transparent.png" alt="" width={1406} height={827} className="footer-brandmark-icon" />
             <span className="footer-brandmark-text">
               <strong>BBK</strong>
               <small>Media Rasmi KRT Taman Bukit Kepayang</small>
@@ -40,12 +40,12 @@ export function SiteFooter() {
         </div>
         <div className="footer-column">
           <h3>Bahagian Berita</h3>
-          {categories.slice(0, 6).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
+          {activeCategories.slice(0, 6).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
           <Link href="/arkib">Arkib berita</Link>
         </div>
         <div className="footer-column">
           <h3>Komuniti</h3>
-          {categories.slice(6).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
+          {activeCategories.slice(6).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
           <Link href="/galeri">Galeri foto & video</Link>
           <Link href="/dunia-perniagaan-digital">Dunia Perniagaan &amp; Digital</Link>
         </div>
@@ -117,7 +117,7 @@ export function SiteFooter() {
         <div className="footer-publisher">
           {/* Logo rasmi BBK pada jalur penerbit — lokasi paling menonjol dalam footer. */}
           <Link href="/tentang-kami#logo-rasmi" className="footer-publisher-plate" aria-label="BBK — Media Rasmi KRT Taman Bukit Kepayang">
-            <img src="/brand/bbk-logo-merah-transparent.png" alt="BBK — Media Rasmi KRT Taman Bukit Kepayang" width={1456} height={870} />
+            <img src="/brand/bbk-logo-full-transparent.png" alt="BBK — Media Rasmi KRT Taman Bukit Kepayang" width={1406} height={827} />
           </Link>
           <div className="footer-publisher-text"><span className="eyebrow">TENTANG PENERBIT</span><strong>Kawasan Rukun Tetangga Taman Bukit Kepayang</strong></div>
         </div>

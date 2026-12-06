@@ -1,14 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
   DEFAULT_IDENTITY,
   FONT_STACK,
-  IDENTITY_EVENT,
-  defaultIdentityStore,
-  readIdentityStore,
   type IdentityConfig,
-  type IdentityStore,
 } from '@/lib/site-identity';
 
 /**
@@ -16,27 +12,8 @@ import {
  * sampai kepada pembaca sebelum "Terbitkan Perubahan" ditekan.
  */
 export function useSiteIdentity() {
-  const [store, setStore] = useState<IdentityStore>(defaultIdentityStore);
-  const [ready, setReady] = useState(false);
-
-  const reload = useCallback(() => setStore(readIdentityStore()), []);
-
-  useEffect(() => {
-    reload();
-    setReady(true);
-    const onChange = () => reload();
-    window.addEventListener(IDENTITY_EVENT, onChange);
-    window.addEventListener('storage', onChange);
-    return () => {
-      window.removeEventListener(IDENTITY_EVENT, onChange);
-      window.removeEventListener('storage', onChange);
-    };
-  }, [reload]);
-
-  const fallback = useMemo(() => DEFAULT_IDENTITY, []);
-  const config: IdentityConfig = ready ? store.published.config : fallback;
-
-  return { ready, config, publishedAt: store.published.publishedAt };
+  const config: IdentityConfig = useMemo(() => DEFAULT_IDENTITY, []);
+  return { ready: true, config, publishedAt: null };
 }
 
 /**

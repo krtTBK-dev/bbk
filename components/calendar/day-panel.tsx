@@ -7,10 +7,12 @@ import { hijriEventsOn, hijriLabel, isHijriVerified, toHijri } from '@/lib/calen
 import { holidaysOn } from '@/lib/calendar/holidays-my';
 import { coversDate } from '@/lib/calendar/events';
 import { DATE_KIND_LABEL, STATUS_LABEL, type CalendarEvent } from '@/lib/calendar/types';
-import { categories, initialBureaus } from '@/lib/data';
+import { categories as defaultCategories, initialBureaus } from '@/lib/data';
+import { useNewsroom } from '@/context/newsroom';
+import type { NewsCategory } from '@/lib/types';
 
-export function namaKategori(slug: string): string {
-  return categories.find((c) => c.slug === slug)?.name ?? slug;
+export function namaKategori(slug: string, categoryList: NewsCategory[] = defaultCategories): string {
+  return categoryList.find((c) => c.slug === slug)?.name ?? slug;
 }
 
 export function namaBiro(id?: string): string {
@@ -19,6 +21,7 @@ export function namaBiro(id?: string): string {
 }
 
 export function DayPanel({ iso, events }: { iso: string; events: CalendarEvent[] }) {
+  const { categories } = useNewsroom();
   const cuti = holidaysOn(iso);
   const hijri = toHijri(iso);
   const peristiwa = hijriEventsOn(iso);
@@ -75,7 +78,7 @@ export function DayPanel({ iso, events }: { iso: string; events: CalendarEvent[]
           {padaHari.map((e) => (
             <li key={e.id} className={`cal-event-item status-${e.status}`}>
               <div className="cal-event-top">
-                <span className="cal-event-cat">{namaKategori(e.category)}</span>
+                <span className="cal-event-cat">{namaKategori(e.category, categories)}</span>
                 <span className={`cal-status cal-status-${e.status}`}>{STATUS_LABEL[e.status]}</span>
               </div>
               <h4>{e.title}</h4>

@@ -1,52 +1,123 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { initialNewsroomState } from '@/lib/data';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { categories as defaultCategories, initialNewsroomState } from '@/lib/data';
+import { publicFallbackAnnouncements, publicFallbackArticles } from '@/lib/public-fallback';
 import { isPublicArticle, slugify, uid } from '@/lib/utils';
-import type { AnalyticsEvent, Announcement, Article, ArticleInput, ArticleStatus, Assignment, AssignmentStatus, EditorialReview, MediaAsset, NewsroomMessage, NewsroomState, PublicationSettings, Reporter } from '@/lib/types';
+import { EDITORIAL_INITIAL_FETCH_TIMEOUT_MS, withEditorialFetchTimeout } from '@/lib/editorial-fetch-timeout';
+import { formatEditorialApiError } from '@/lib/editorial/client-errors';
+import type { AnalyticsEvent, Announcement, Article, ArticleInput, ArticleStatus, Assignment, AssignmentStatus, EditorialReview, MediaAsset, NewsCategory, NewsroomMessage, NewsroomState, PublicationSettings, Reporter } from '@/lib/types';
 
-const STORAGE_KEY = 'bbk-newsroom-v19';   // v14: seed kini termasuk 4 laporan rasmi KRT
-/**
- * PEMBERSIHAN ARKIB DEMO
- * ----------------------
- * Semua artikel demo generik (17) dan artikel kajian sumber awam (6) serta
- * rekod KRT (6) telah dibuang daripada seed atas arahan editor: portal hanya
- * memaparkan kandungan berkaitan Bukit Kepayang.
- *
- * Pelayar yang pernah membuka portal masih menyimpan senarai lama dalam
- * localStorage. Tanpa langkah ini, mereka akan terus melihat kandungan lama
- * walaupun fail seed sudah dibersihkan.
- *
- * Artikel yang DICIPTA EDITOR (`demo: false` DAN tiada `recordKind`) TIDAK
- * disentuh — suntingan pengguna tidak hilang.
- */
-const SESSION_KEY = 'bbk-demo-session';
+const backendEnabled = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+
+async function persistArticle(article: Article, review: EditorialReview, setError: (message: string) => void): Promise<Article | null> {
+  if (!backendEnabled) { setError('Pangkalan data editorial belum dikonfigurasi. Perubahan tidak disimpan.'); return null; }
+  try {
+    const response = await fetch('/api/editorial/articles', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ article, review }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Perubahan artikel dan sejarah gagal disimpan.'));
+    if (result.code !== 'SAVED' || !result.article) {
+      throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan artikel; perubahan tidak dianggap berjaya.');
+    }
+    return result.article as Article;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Perubahan artikel gagal disimpan.';
+    setError(message.startsWith('Ralat input:') || message.startsWith('Kegagalan pangkalan data:')
+      ? message
+      : `Kegagalan pangkalan data: ${message}`);
+    return null;
+  }
+}
+
+async function persistSiteContent(settings: PublicationSettings, announcements: Announcement[], setError: (message: string) => void): Promise<boolean> {
+  if (!backendEnabled) { setError('Backend penerbitan belum dikonfigurasi.'); return false; }
+  try {
+    const response = await fetch('/api/editorial/site-content', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ settings, announcements }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Kandungan laman gagal disimpan.'));
+    if (result.code !== 'SAVED') throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan kandungan laman.');
+    setError('');
+    return true;
+  } catch (error) {
+    setError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Kandungan laman gagal disimpan.'));
+    return false;
+  }
+}
+
+async function persistCategory(category: NewsCategory, setError: (message: string) => void): Promise<NewsCategory | null> {
+  try {
+    const response = await fetch('/api/editorial/categories', {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ category }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Kategori gagal disimpan.'));
+    if (result.code !== 'SAVED' || !result.category) throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan kategori.');
+    return result.category as NewsCategory;
+  } catch (error) {
+    setError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Kategori gagal disimpan.'));
+    return null;
+  }
+}
+
+async function deactivateCategoryRequest(id: string, setError: (message: string) => void): Promise<NewsCategory | null> {
+  try {
+    const response = await fetch('/api/editorial/categories', {
+      method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Kategori gagal dinyahaktifkan.'));
+    if (result.code !== 'SAVED' || !result.category) throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan penyahaktifan kategori.');
+    return result.category as NewsCategory;
+  } catch (error) {
+    setError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Kategori gagal dinyahaktifkan.'));
+    return null;
+  }
+}
 
 type PublishAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract';
 
+export type BackendAvailability = 'disabled' | 'loading' | 'ready' | 'unavailable';
+export type PublicContentSource = 'none' | 'snapshot' | 'supabase';
+
 interface NewsroomContextValue extends NewsroomState {
   hydrated: boolean;
+  backendAvailability: BackendAvailability;
+  publicContentSource: PublicContentSource;
   storageError: string;
+  storageConfigured: boolean | null;
+  retryBackend: () => void;
   publishedArticles: Article[];
+  saveCategory: (category: NewsCategory) => Promise<boolean>;
+  deactivateCategory: (id: string) => Promise<boolean>;
   activeRole: 'editor' | 'reporter';
   activeReporterId: string;
   setActiveRole: (role: 'editor' | 'reporter') => void;
   setActiveReporterId: (id: string) => void;
   createAssignment: (input: Pick<Assignment, 'title' | 'reporterId' | 'category' | 'bureauId' | 'location' | 'coverageDate' | 'instructions' | 'priority'>) => void;
   updateAssignmentStatus: (id: string, status: AssignmentStatus) => void;
-  saveReport: (input: ArticleInput, reporterId: string, submit: boolean, articleId?: string) => string;
-  updateArticle: (id: string, patch: Partial<Article>, note?: string) => void;
-  reviewArticle: (id: string, action: 'revision_requested' | 'approved' | 'rejected', note: string) => void;
-  publishArticle: (id: string, action: PublishAction, options?: { date?: string; reason?: string }) => void;
-  addAnnouncement: (input: Pick<Announcement, 'text' | 'articleSlug' | 'priority'>) => void;
-  toggleAnnouncement: (id: string) => void;
-  deleteAnnouncement: (id: string) => void;
-  addMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly'>) => void;
-  deleteMedia: (id: string) => void;
+  saveReport: (input: ArticleInput, reporterId: string, submit: boolean, articleId?: string) => Promise<string | null>;
+  updateArticle: (id: string, patch: Partial<Article>, note?: string) => Promise<boolean>;
+  submitArticleForReview: (id: string, patch?: Partial<Article>) => Promise<boolean>;
+  reviewArticle: (id: string, action: 'revision_requested' | 'approved' | 'rejected', note: string, patch?: Partial<Article>) => Promise<boolean>;
+  publishArticle: (id: string, action: PublishAction, options?: { date?: string; reason?: string }) => Promise<boolean>;
+  deleteArticle: (id: string, note: string) => Promise<boolean>;
+  addAnnouncement: (input: Pick<Announcement, 'text' | 'articleSlug' | 'priority'>) => Promise<boolean>;
+  toggleAnnouncement: (id: string) => Promise<boolean>;
+  deleteAnnouncement: (id: string) => Promise<boolean>;
+  addMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly'>) => Promise<boolean>;
+  uploadMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly' | 'url'>, file: File, replaceId?: string) => Promise<boolean>;
+  deleteMedia: (id: string) => Promise<boolean>;
   trackEvent: (event: Pick<AnalyticsEvent, 'type' | 'articleId' | 'platform'>) => void;
   addMessage: (message: Pick<NewsroomMessage, 'type' | 'name' | 'contact' | 'subject' | 'message' | 'articleSlug' | 'attachments'>) => void;
   markMessageRead: (id: string) => void;
-  updateSettings: (settings: Partial<PublicationSettings>) => void;
+  updateSettings: (settings: Partial<PublicationSettings>) => Promise<boolean>;
   updateReporter: (id: string, patch: Partial<Reporter>) => void;
   /** Cipta rekod wartawan baharu (tanpa memadam apa-apa data editorial). */
   addReporter: (reporter: Omit<Reporter, 'role'>) => void;
@@ -57,13 +128,6 @@ interface NewsroomContextValue extends NewsroomState {
    */
   removeReporter: (id: string) => void;
   verifyBureauInformation: (verified: boolean) => void;
-  resetDemo: () => void;
-  /** Padam artikel secara kekal daripada senarai. Seed asal tidak akan muncul semula. */
-  deleteArticle: (id: string) => void;
-  /** Pulihkan artikel yang dipadam kembali ke senarai (jika masih dalam seed). */
-  restoreDeletedArticles: () => void;
-  /** Senarai id artikel yang editor padam secara kekal. */
-  deletedArticleIds: string[];
 }
 
 const NewsroomContext = createContext<NewsroomContextValue | null>(null);
@@ -73,146 +137,158 @@ function now() {
 }
 
 export function NewsroomProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<NewsroomState>(initialNewsroomState);
-  const [hydrated, setHydrated] = useState(false);
-  const [storageError, setStorageError] = useState('');
+  // A checked-in public snapshot is a compatibility mode only while Supabase
+  // is deliberately unconfigured. Once configured, do not render it during
+  // loading or when the backend is unavailable; persisted Supabase data is the
+  // only authoritative source for that deployment.
+  const [state, setState] = useState<NewsroomState>(() => ({
+    ...initialNewsroomState,
+    categories: backendEnabled ? [] : defaultCategories,
+    articles: backendEnabled ? [] : publicFallbackArticles,
+    announcements: backendEnabled ? [] : publicFallbackAnnouncements,
+  }));
+  const [hydrated, setHydrated] = useState(!backendEnabled);
+  const [backendAvailability, setBackendAvailability] = useState<BackendAvailability>(backendEnabled ? 'loading' : 'disabled');
+  const [publicContentSource, setPublicContentSource] = useState<PublicContentSource>(backendEnabled ? 'none' : 'snapshot');
+  const [storageError, setStorageError] = useState(backendEnabled ? '' : 'Backend belum aktif; portal menggunakan snapshot awam baca sahaja.');
+  const [storageConfigured, setStorageConfigured] = useState<boolean | null>(backendEnabled ? null : false);
+  const [retryCount, setRetryCount] = useState(0);
+  const retryBackend = useCallback(() => {
+    setBackendAvailability('loading');
+    setStorageError('');
+    setRetryCount((count) => count + 1);
+  }, []);
   const [activeRole, setActiveRoleState] = useState<'editor' | 'reporter'>('editor');
   const [activeReporterId, setActiveReporterIdState] = useState('reporter-1');
-  const [deletedArticleIds, setDeletedArticleIds] = useState<string[]>([]);
+  const mediaRef = useRef(state.media);
+  const reviewsRef = useRef(state.reviews);
+
+  useEffect(() => { mediaRef.current = state.media; }, [state.media]);
+  useEffect(() => { reviewsRef.current = state.reviews; }, [state.reviews]);
 
   useEffect(() => {
-    try {
-      /**
-       * HANYA kunci semasa dibaca. Kunci lama (v1–v10) TIDAK dibaca langsung
-       * kerana ia mengandungi arkib demo yang telah dibuang. Membacanya hanya
-       * membuka jalan untuk kandungan lama muncul semula.
-       */
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as NewsroomState;
-        const merged = { ...initialNewsroomState, ...parsed };
-        /**
-         * PEMBETULAN PENTING — JANGAN PERCAYA STATE TERSIMPAN
-         * ---------------------------------------------------
-         * Versi terdahulu menggabungkan (`{...seed, ...parsed}`) dan kemudian
-         * menapis. Cara itu membenarkan sisa kandungan lama (artikel demo
-         * generik, pengumuman "Contoh pengumuman: Ikuti liputan gotong-royong",
-         * ulasan, tugasan) terus dirender jika mana-mana satu langkah gagal —
-         * itulah sebabnya pelayar pengguna masih menunjukkan laman lama
-         * walaupun pelayan sudah menyajikan data baharu.
-         *
-         * SEKARANG: artikel diambil daripada SEED SAHAJA, ditambah artikel
-         * yang editor cipta sendiri. Tiada laluan lain. Data lama tidak boleh
-         * bocor ke paparan.
-         */
-        const currentSeedIds = new Set(initialNewsroomState.articles.map((article) => article.id));
-
-        /**
-         * (a) Artikel: seed + artikel editor. Selain itu dibuang.
-         *
-         * PEMBETULAN v13 — penapis lama menggunakan `!article.demo`. Semua
-         * artikel SEED membawa bendera `demo: true` (kerana ia memang bahan
-         * demonstrasi). Jika editor menyunting mana-mana artikel seed dan
-         * versi yang disimpan itu masuk ke cabang `editorArticles` (kerana
-         * id-nya tidak lagi sepadan, atau kerana `currentSeedIds` tidak
-         * mengandunginya), ia terus DITOLAK — jadi suntingan editor hilang.
-         *
-         * Penapis yang betul: kunci pada identiti, bukan pada bendera demo.
-         *   - id seed semasa            → bukan artikel editor (dikendalikan di (b))
-         *   - artikel editor bercakap   → dibuang (pelayar menyimpan draf wartawan)
-         *   - rekod KRT lama            → dibuang (sudah tidak wujud dalam sistem)
-         */
-        const editorArticles = (parsed.articles ?? []).filter(
-          (article) => !currentSeedIds.has(article.id) && !article.recordKind,
+    if (!backendEnabled) return;
+    let cancelled = false;
+    let activeController: AbortController | null = null;
+    const syncFromBackend = async () => {
+      if (cancelled) return;
+      const controller = new AbortController();
+      activeController = controller;
+      try {
+        const { articlePayload, content, categoryPayload } = await withEditorialFetchTimeout(
+          async (signal) => {
+            const [articleResponse, contentResponse, categoryResponse] = await Promise.all([
+              fetch('/api/editorial/articles', { cache: 'no-store', signal }),
+              fetch('/api/editorial/site-content', { cache: 'no-store', signal }),
+              fetch('/api/editorial/categories', { cache: 'no-store', signal }),
+            ]);
+            if (!articleResponse.ok) throw new Error('Kandungan editorial Supabase tidak dapat dimuat.');
+            if (!contentResponse.ok) throw new Error('Tetapan/pengumuman Supabase tidak dapat dimuat.');
+            if (!categoryResponse.ok) throw new Error('Kategori editorial Supabase tidak dapat dimuat.');
+            const [articles, siteContent, categories] = await Promise.all([
+              articleResponse.json(), contentResponse.json(), categoryResponse.json(),
+            ]);
+            return {
+              articlePayload: articles as { articles?: Article[] },
+              content: siteContent as { settings?: PublicationSettings; announcements?: Announcement[] },
+              categoryPayload: categories as { categories?: NewsCategory[] },
+            };
+          },
+          EDITORIAL_INITIAL_FETCH_TIMEOUT_MS,
+          controller.signal,
         );
-        merged.articles = [...initialNewsroomState.articles, ...editorArticles];
-
-        /** (b) Artikel yang editor ubah daripada seed: kekalkan suntingan teks + status. */
-        merged.articles = merged.articles.map((article) => {
-          const savedArticle = (parsed.articles ?? []).find((item) => item.id === article.id);
-          if (!savedArticle) return article;
-          return {
-            ...article,
-            title: savedArticle.title ?? article.title,
-            summary: savedArticle.summary ?? article.summary,
-            body: savedArticle.body ?? article.body,
-            status: savedArticle.status ?? article.status,
-            ...(savedArticle.publishedAt ? { publishedAt: savedArticle.publishedAt } : {}),
-            editorPick: typeof savedArticle.editorPick === 'boolean' ? savedArticle.editorPick : article.editorPick,
-            lead: typeof savedArticle.lead === 'boolean' ? savedArticle.lead : article.lead,
-          };
-        });
-
-        /** (c) Pengumuman & biro: SEED sahaja, ditambah pengumuman editor. */
-        const seedAnnouncementIds = new Set(initialNewsroomState.announcements.map((item) => item.id));
-        const editorAnnouncements = (merged.announcements ?? []).filter((item) => !seedAnnouncementIds.has(item.id));
-        merged.announcements = [...initialNewsroomState.announcements, ...editorAnnouncements];
-        merged.bureaus = initialNewsroomState.bureaus;
-
-        /** (d) Ulasan, tugasan, analitik: hanya yang merujuk artikel yang masih wujud. */
-        merged.reviews = (merged.reviews ?? []).filter((review) => currentSeedIds.has(review.articleId));
-        merged.assignments = (merged.assignments ?? []).filter(
-          (assignment) => !assignment.articleId || currentSeedIds.has(assignment.articleId),
-        );
-        merged.analytics = (merged.analytics ?? []).filter(
-          (event) => !event.articleId || currentSeedIds.has(event.articleId),
-        );
-        /** (e) Mesej & media editorial dikekalkan sepenuhnya. */
-
-        setState(merged);
-      }
-      const session = localStorage.getItem(SESSION_KEY);
-      if (session) {
-        const parsed = JSON.parse(session) as { role?: 'editor' | 'reporter'; reporterId?: string };
-        if (parsed.role) setActiveRoleState(parsed.role);
-        if (parsed.reporterId) setActiveReporterIdState(parsed.reporterId);
-      }
-    } catch {
-      setStorageError('Data tempatan tidak dapat dibaca. Data demonstrasi asal digunakan.');
-    } finally {
-      setHydrated(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      setStorageError('');
-    } catch {
-      setStorageError('Storan pelayar penuh. Perubahan terakhir mungkin tidak kekal; gunakan gambar yang lebih kecil.');
-    }
-  }, [state, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    const publishDue = () => {
-      setState((current) => {
-        const due = current.articles.filter((article) => article.status === 'scheduled' && article.scheduledAt && new Date(article.scheduledAt).getTime() <= Date.now());
-        if (!due.length) return current;
-        const timestamp = now();
-        return {
+        if (!Array.isArray(articlePayload.articles) || !content.settings || !Array.isArray(content.announcements)
+            || !Array.isArray(categoryPayload.categories)) {
+          throw new Error('Backend memulangkan struktur kandungan/kategori yang tidak sah; data terakhir dikekalkan.');
+        }
+        if (cancelled) return;
+        setState((current) => ({
           ...current,
-          articles: current.articles.map((article) => due.some((item) => item.id === article.id)
-            ? { ...article, status: 'published' as ArticleStatus, publishedAt: article.scheduledAt, updatedAt: timestamp }
-            : article),
-          reviews: [...current.reviews, ...due.map((article) => ({ id: uid('review'), articleId: article.id, editorName: 'Penjadual tempatan', action: 'published' as const, note: 'Jadual diproses semasa aplikasi dibuka pada peranti ini.', createdAt: timestamp }))],
-        };
-      });
+          // Successful Supabase responses are authoritative, including empty
+          // article, category, and announcement lists.
+          articles: articlePayload.articles!,
+          categories: categoryPayload.categories!,
+          settings: content.settings!,
+          announcements: content.announcements!,
+        }));
+        setPublicContentSource('supabase');
+        setBackendAvailability('ready');
+        setStorageError('');
+        if (window.location.pathname.startsWith('/admin')) {
+          try {
+            const { mediaResponse, reviewResponse, mediaPayload, reviewPayload } = await withEditorialFetchTimeout(
+              async (signal) => {
+                const [mediaResponse, reviewResponse] = await Promise.all([
+                  fetch('/api/editorial/media', { cache: 'no-store', signal }),
+                  fetch('/api/editorial/reviews', { cache: 'no-store', signal }),
+                ]);
+                const [mediaPayload, reviewPayload] = await Promise.all([
+                  mediaResponse.ok ? mediaResponse.json() : Promise.resolve(null),
+                  reviewResponse.ok ? reviewResponse.json() : Promise.resolve(null),
+                ]);
+                return { mediaResponse, reviewResponse, mediaPayload, reviewPayload };
+              },
+              EDITORIAL_INITIAL_FETCH_TIMEOUT_MS,
+              controller.signal,
+            );
+            if (mediaResponse.ok) {
+              const payload = mediaPayload as { media?: MediaAsset[]; storageConfigured?: boolean };
+              if (!Array.isArray(payload.media)) throw new Error('Backend memulangkan struktur pustaka media yang tidak sah.');
+              const preserveLastMedia = payload.media.length === 0 && mediaRef.current.length > 0;
+              if (!cancelled) {
+                if (!preserveLastMedia) setState((current) => ({ ...current, media: payload.media! }));
+                setStorageConfigured(payload.storageConfigured === true);
+                if (preserveLastMedia) setStorageError('Backend memulangkan pustaka media kosong sedangkan media telah dimuatkan. Paparan terakhir dikekalkan.');
+              }
+            } else if (!cancelled) {
+              setStorageConfigured(false);
+              setStorageError('Perpustakaan media tidak tersedia; kandungan awam masih dimuatkan.');
+            }
+            if (reviewResponse.ok) {
+              const payload = reviewPayload as { reviews?: EditorialReview[] };
+              if (!Array.isArray(payload.reviews)) throw new Error('Backend memulangkan struktur sejarah editorial yang tidak sah.');
+              const preserveLastReviews = payload.reviews.length === 0 && reviewsRef.current.length > 0;
+              if (!cancelled && !preserveLastReviews) setState((current) => ({ ...current, reviews: payload.reviews! }));
+              if (!cancelled && preserveLastReviews) setStorageError('Backend memulangkan sejarah editorial kosong sedangkan rekod telah dimuatkan. Paparan terakhir dikekalkan.');
+            } else if (!cancelled) {
+              setStorageError('Sejarah editorial tidak tersedia buat sementara.');
+            }
+          } catch (error) {
+            if (!cancelled) {
+              setStorageConfigured(false);
+              setStorageError(error instanceof Error
+                ? error.message
+                : 'Perkhidmatan media/sejarah editor tidak tersedia; kandungan awam masih dimuatkan.');
+            }
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          // Keep the last successful in-memory state on any failed sync.
+          setBackendAvailability('unavailable');
+          if (window.location.pathname.startsWith('/admin')) setStorageConfigured(false);
+          setStorageError(error instanceof Error ? error.message : 'Supabase tidak dapat dicapai.');
+        }
+      } finally {
+        if (activeController === controller) activeController = null;
+        if (!cancelled) setHydrated(true);
+      }
     };
-    publishDue();
-    const timer = window.setInterval(publishDue, 60_000);
-    return () => window.clearInterval(timer);
-  }, [hydrated]);
+    void syncFromBackend();
+    const timer = window.setInterval(() => { void syncFromBackend(); }, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      activeController?.abort();
+    };
+  }, [retryCount]);
 
   const setActiveRole = useCallback((role: 'editor' | 'reporter') => {
     setActiveRoleState(role);
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ role, reporterId: activeReporterId }));
-  }, [activeReporterId]);
+  }, []);
 
   const setActiveReporterId = useCallback((id: string) => {
     setActiveReporterIdState(id);
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ role: 'reporter', reporterId: id }));
     setActiveRoleState('reporter');
   }, []);
 
@@ -225,122 +301,259 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     setState((current) => ({ ...current, assignments: current.assignments.map((assignment) => assignment.id === id ? { ...assignment, status, updatedAt: now() } : assignment) }));
   }, []);
 
-  const saveReport = useCallback((input: ArticleInput, reporterId: string, submit: boolean, articleId?: string) => {
+  const saveReport = useCallback(async (input: ArticleInput, reporterId: string, submit: boolean, articleId?: string) => {
     const timestamp = now();
     const id = articleId || uid('article');
-    setState((current) => {
-      const reporter = current.reporters.find((item) => item.id === reporterId);
-      const existing = current.articles.find((item) => item.id === id);
-      const uniqueSlug = existing?.slug || `${slugify(input.title)}-${id.slice(-6)}`;
-      const article: Article = {
-        id,
-        slug: uniqueSlug,
-        title: input.title,
-        summary: input.summary,
-        body: input.body,
-        category: input.category,
-        bureauId: input.bureauId,
-        reporterId,
-        reporterName: reporter?.name ?? 'Wartawan',
-        heroImage: input.heroImage || '/images/ruang-komuniti.jpg',
-        imageCredit: input.imageCredit || 'Kredit gambar belum ditetapkan',
-        additionalImages: existing?.additionalImages ?? [],
-        coverageDate: input.coverageDate,
-        createdAt: existing?.createdAt ?? timestamp,
-        updatedAt: timestamp,
-        status: submit ? 'pending_review' : 'draft',
-        sources: input.sources,
-        editorPick: existing?.editorPick ?? false,
-        lead: existing?.lead ?? false,
-        specialReport: existing?.specialReport ?? false,
-        photoStory: existing?.photoStory ?? false,
-        sponsored: existing?.sponsored ?? false,
-        videoUrl: input.videoUrl,
-        quote: existing?.quote,
-        assignmentId: input.assignmentId || existing?.assignmentId,
-        scheduledAt: existing?.scheduledAt,
-        publishedAt: existing?.publishedAt,
-        correctionNote: existing?.correctionNote,
-        correctedAt: existing?.correctedAt,
-        reviewNote: submit ? undefined : existing?.reviewNote,
-        demo: false,
-      };
-      const review: EditorialReview | null = submit ? { id: uid('review'), articleId: id, editorName: reporter?.name ?? 'Wartawan', action: 'submitted', note: existing?.status === 'revision' ? 'Pembetulan dihantar semula kepada editor.' : 'Laporan dihantar untuk semakan editor.', createdAt: timestamp } : null;
-      return {
-        ...current,
-        articles: existing ? current.articles.map((item) => item.id === id ? article : item) : [article, ...current.articles],
-        reviews: review ? [review, ...current.reviews] : current.reviews,
-        assignments: input.assignmentId ? current.assignments.map((assignment) => assignment.id === input.assignmentId ? { ...assignment, status: submit ? 'pending_review' : 'in_coverage', articleId: id, updatedAt: timestamp } : assignment) : current.assignments,
-      };
-    });
+    const reporter = state.reporters.find((item) => item.id === reporterId);
+    const existing = state.articles.find((item) => item.id === id);
+    const uniqueSlug = existing?.slug || `${slugify(input.title)}-${id.slice(-6)}`;
+    const article: Article = {
+      id, slug: uniqueSlug, title: input.title, summary: input.summary, body: input.body,
+      category: input.category, bureauId: input.bureauId,
+      reporterId: backendEnabled ? 'chief-editor' : reporterId,
+      reporterName: backendEnabled ? 'Ketua Editor' : reporter?.name ?? 'Wartawan',
+      heroImage: input.heroImage?.trim() ?? '',
+      imageCredit: input.imageCredit?.trim() ?? '',
+      additionalImages: existing?.additionalImages ?? [], coverageDate: input.coverageDate,
+      createdAt: existing?.createdAt ?? timestamp, updatedAt: timestamp,
+      status: submit ? 'pending_review' : 'draft', sources: input.sources,
+      editorPick: existing?.editorPick ?? false, lead: existing?.lead ?? false,
+      specialReport: existing?.specialReport ?? false, photoStory: existing?.photoStory ?? false,
+      sponsored: existing?.sponsored ?? false, videoUrl: input.videoUrl, quote: existing?.quote,
+      assignmentId: input.assignmentId || existing?.assignmentId, scheduledAt: existing?.scheduledAt,
+      publishedAt: existing?.publishedAt, correctionNote: existing?.correctionNote,
+      correctedAt: existing?.correctedAt, reviewNote: submit ? undefined : existing?.reviewNote,
+    };
+    const review: EditorialReview = {
+      id: uid('review'), articleId: id, editorName: 'Ketua Editor',
+      action: submit ? 'submitted' : 'edited',
+      note: submit
+        ? (existing?.status === 'revision' ? 'Pembetulan dihantar semula kepada editor.' : 'Laporan dihantar untuk semakan editor.')
+        : (existing ? 'Draf dikemas kini.' : 'Draf baharu dicipta.'),
+      createdAt: timestamp,
+    };
+    const saved = await persistArticle(article, review, setStorageError);
+    if (!saved) return null;
+    setState((current) => ({
+      ...current,
+      articles: existing ? current.articles.map((item) => item.id === id ? saved : item) : [saved, ...current.articles],
+      reviews: [review, ...current.reviews],
+      assignments: input.assignmentId ? current.assignments.map((assignment) => assignment.id === input.assignmentId ? { ...assignment, status: submit ? 'pending_review' : 'in_coverage', articleId: id, updatedAt: timestamp } : assignment) : current.assignments,
+    }));
+    setStorageError('');
     return id;
-  }, []);
+  }, [state]);
 
-  const updateArticle = useCallback((id: string, patch: Partial<Article>, note = 'Kandungan dikemas kini oleh editor.') => {
+  const updateArticle = useCallback(async (id: string, patch: Partial<Article>, note = 'Kandungan dikemas kini oleh editor.') => {
     const timestamp = now();
-    setState((current) => ({
-      ...current,
-      articles: current.articles.map((article) => article.id === id ? { ...article, ...patch, id: article.id, updatedAt: timestamp } : article),
-      reviews: [{ id: uid('review'), articleId: id, editorName: current.settings.editorName, action: patch.correctionNote ? 'corrected' : 'edited', note, createdAt: timestamp }, ...current.reviews],
-    }));
-  }, []);
+    const changed = state.articles.find((article) => article.id === id);
+    if (!changed) { setStorageError('Artikel tidak ditemui; tiada perubahan disimpan.'); return false; }
+    const updated = { ...changed, ...patch, id: changed.id, updatedAt: timestamp };
+    const review: EditorialReview = {
+      id: uid('review'), articleId: id, editorName: 'Ketua Editor',
+      action: patch.correctionNote ? 'corrected' : 'edited', note, createdAt: timestamp,
+    };
+    const saved = await persistArticle(updated, review, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({ ...current, articles: current.articles.map((article) => article.id === id ? saved : article), reviews: [review, ...current.reviews] }));
+    setStorageError('');
+    return true;
+  }, [state]);
 
-  const reviewArticle: NewsroomContextValue['reviewArticle'] = useCallback((id, action, note) => {
+  const submitArticleForReview: NewsroomContextValue['submitArticleForReview'] = useCallback(async (id, patch = {}) => {
     const timestamp = now();
-    setState((current) => ({
-      ...current,
-      articles: current.articles.map((article) => article.id === id ? { ...article, status: action === 'approved' ? 'approved' : 'revision', reviewNote: note, updatedAt: timestamp } : article),
-      assignments: current.assignments.map((assignment) => assignment.articleId === id ? { ...assignment, status: action === 'approved' ? 'approved' : 'revision', updatedAt: timestamp } : assignment),
-      reviews: [{ id: uid('review'), articleId: id, editorName: current.settings.editorName, action, note: note || (action === 'approved' ? 'Diluluskan editor.' : 'Pembetulan diperlukan.'), createdAt: timestamp }, ...current.reviews],
-    }));
-  }, []);
-
-  const publishArticle: NewsroomContextValue['publishArticle'] = useCallback((id, action, options) => {
-    const timestamp = now();
-    setState((current) => {
-      const status: ArticleStatus = action === 'now' ? 'published' : action === 'schedule' ? 'scheduled' : action === 'draft' ? 'draft' : action === 'archive' ? 'archived' : 'retracted';
-      const reviewAction: EditorialReview['action'] = action === 'now' ? 'published' : action === 'schedule' ? 'scheduled' : action === 'draft' ? 'edited' : action === 'archive' ? 'archived' : 'retracted';
-      const note = options?.reason || (action === 'now' ? 'Diterbitkan oleh editor.' : action === 'schedule' ? `Dijadualkan pada ${options?.date}.` : action === 'draft' ? 'Disimpan semula sebagai draf.' : 'Status penerbitan dikemas kini.');
-      return {
-        ...current,
-        articles: current.articles.map((article) => {
-          if (article.id !== id) return article;
-          const clearingLead = action === 'archive' || action === 'retract' || action === 'draft';
-          return { ...article, status, publishedAt: action === 'now' ? timestamp : article.publishedAt, scheduledAt: action === 'schedule' ? options?.date : article.scheduledAt, lead: clearingLead ? false : article.lead, editorPick: clearingLead ? false : article.editorPick, reviewNote: options?.reason ?? article.reviewNote, updatedAt: timestamp };
-        }),
-        assignments: current.assignments.map((assignment) => assignment.articleId === id && action === 'now' ? { ...assignment, status: 'completed', updatedAt: timestamp } : assignment),
-        reviews: [{ id: uid('review'), articleId: id, editorName: current.settings.editorName, action: reviewAction, note, createdAt: timestamp }, ...current.reviews],
-      };
-    });
-  }, []);
-
-  const addAnnouncement: NewsroomContextValue['addAnnouncement'] = useCallback((input) => {
-    setState((current) => ({ ...current, announcements: [{ ...input, id: uid('announcement'), active: true, createdAt: now() }, ...current.announcements] }));
-  }, []);
-  const toggleAnnouncement = useCallback((id: string) => setState((current) => ({ ...current, announcements: current.announcements.map((item) => item.id === id ? { ...item, active: !item.active } : item) })), []);
-  const deleteAnnouncement = useCallback((id: string) => setState((current) => ({ ...current, announcements: current.announcements.filter((item) => item.id !== id) })), []);
-  const addMedia: NewsroomContextValue['addMedia'] = useCallback((asset) => setState((current) => ({ ...current, media: [{ ...asset, id: uid('media'), createdAt: now(), localOnly: true }, ...current.media] })), []);
-  const deleteMedia = useCallback((id: string) => setState((current) => ({ ...current, media: current.media.filter((asset) => asset.id !== id) })), []);
-
-  const trackEvent: NewsroomContextValue['trackEvent'] = useCallback((event) => {
-    try {
-      let readerId = localStorage.getItem('bbk-reader-id');
-      if (!readerId) {
-        readerId = uid('reader');
-        localStorage.setItem('bbk-reader-id', readerId);
-      }
-      const source = document.referrer ? new URL(document.referrer).hostname : 'langsung/tempatan';
-      setState((current) => ({ ...current, analytics: [...current.analytics.slice(-4999), { ...event, id: uid('event'), readerId, source, createdAt: now() }] }));
-    } catch {
-      // Analytics is optional and must never block reading.
+    const changed = state.articles.find((article) => article.id === id);
+    if (!changed) { setStorageError('Rekod editorial tidak ditemui: artikel tiada; tiada penghantaran dibuat.'); return false; }
+    if (!['draft', 'revision'].includes(changed.status)) {
+      setStorageError('Artikel tidak berada dalam status draf atau pembetulan; tiada penghantaran dibuat.');
+      return false;
     }
+    const updated: Article = { ...changed, ...patch, id: changed.id, status: 'pending_review', reviewNote: undefined, updatedAt: timestamp };
+    const review: EditorialReview = {
+      id: uid('review'), articleId: id, editorName: 'Ketua Editor', action: 'submitted',
+      note: 'Artikel dihantar untuk semakan editorial oleh Ketua Editor.', createdAt: timestamp,
+    };
+    const saved = await persistArticle(updated, review, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({ ...current, articles: current.articles.map((article) => article.id === id ? saved : article), reviews: [review, ...current.reviews] }));
+    setStorageError('');
+    return true;
+  }, [state]);
+
+  const reviewArticle: NewsroomContextValue['reviewArticle'] = useCallback(async (id, action, note, patch = {}) => {
+    const timestamp = now();
+    const changed = state.articles.find((article) => article.id === id);
+    if (!changed) { setStorageError('Artikel tidak ditemui; tiada keputusan disimpan.'); return false; }
+    const updated = { ...changed, ...patch, status: action === 'approved' ? 'approved' as const : 'revision' as const, reviewNote: note, updatedAt: timestamp };
+    const review: EditorialReview = {
+      id: uid('review'), articleId: id, editorName: 'Ketua Editor', action,
+      note: note || (action === 'approved' ? 'Diluluskan editor.' : 'Pembetulan diperlukan.'), createdAt: timestamp,
+    };
+    const saved = await persistArticle(updated, review, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({
+      ...current,
+      articles: current.articles.map((article) => article.id === id ? saved : article),
+      assignments: current.assignments.map((assignment) => assignment.articleId === id ? { ...assignment, status: action === 'approved' ? 'approved' : 'revision', updatedAt: timestamp } : assignment),
+      reviews: [review, ...current.reviews],
+    }));
+    setStorageError('');
+    return true;
+  }, [state]);
+
+  const publishArticle: NewsroomContextValue['publishArticle'] = useCallback(async (id, action, options) => {
+    const timestamp = now();
+    const status: ArticleStatus = action === 'now' ? 'published' : action === 'schedule' ? 'scheduled' : action === 'draft' ? 'draft' : action === 'archive' ? 'archived' : 'retracted';
+    const reviewAction: EditorialReview['action'] = action === 'now' ? 'published' : action === 'schedule' ? 'scheduled' : action === 'draft' ? 'edited' : action === 'archive' ? 'archived' : 'retracted';
+    const note = options?.reason || (action === 'now' ? 'Diterbitkan oleh editor.' : action === 'schedule' ? `Dijadualkan pada ${options?.date}.` : action === 'draft' ? 'Disimpan semula sebagai draf.' : 'Status penerbitan dikemas kini.');
+    const article = state.articles.find((item) => item.id === id);
+    if (!article) { setStorageError('Artikel tidak ditemui; status tidak berubah.'); return false; }
+    const clearingLead = action === 'archive' || action === 'retract' || action === 'draft';
+    const updated: Article = { ...article, status, publishedAt: action === 'now' ? timestamp : action === 'draft' ? undefined : article.publishedAt, scheduledAt: action === 'schedule' ? options?.date : article.scheduledAt, lead: clearingLead ? false : article.lead, editorPick: clearingLead ? false : article.editorPick, reviewNote: options?.reason ?? article.reviewNote, updatedAt: timestamp };
+    const review: EditorialReview = { id: uid('review'), articleId: id, editorName: 'Ketua Editor', action: reviewAction, note, createdAt: timestamp };
+    const saved = await persistArticle(updated, review, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({
+      ...current,
+      articles: current.articles.map((item) => item.id === id ? saved : item),
+      assignments: current.assignments.map((assignment) => assignment.articleId === id && action === 'now' ? { ...assignment, status: 'completed', updatedAt: timestamp } : assignment),
+      reviews: [review, ...current.reviews],
+    }));
+    setStorageError('');
+    return true;
+  }, [state]);
+
+  const deleteArticle: NewsroomContextValue['deleteArticle'] = useCallback(async (id, note) => {
+    try {
+      const response = await fetch('/api/editorial/articles', {
+        method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, note }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Artikel tidak dapat dipadam.'));
+      if (result.ok !== true || result.code !== 'SAVED') {
+        throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan pemadaman; artikel dikekalkan dalam paparan.');
+      }
+      setState((current) => ({ ...current, articles: current.articles.filter((article) => article.id !== id) }));
+      setStorageError('');
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Artikel tidak dapat dipadam.';
+      setStorageError(message.startsWith('Ralat input:') || message.startsWith('Kegagalan pangkalan data:') || message.startsWith('Rekod editorial tidak ditemui:')
+        ? message
+        : `Kegagalan pangkalan data: ${message}`);
+      return false;
+    }
+  }, []);
+
+  const addAnnouncement: NewsroomContextValue['addAnnouncement'] = useCallback(async (input) => {
+    const announcement: Announcement = { ...input, id: uid('announcement'), active: true, createdAt: now() };
+    const announcements = [announcement, ...state.announcements];
+    if (!await persistSiteContent(state.settings, announcements, setStorageError)) return false;
+    setState((current) => ({ ...current, announcements }));
+    return true;
+  }, [state.announcements, state.settings]);
+  const toggleAnnouncement: NewsroomContextValue['toggleAnnouncement'] = useCallback(async (id) => {
+    const existing = state.announcements.find((item) => item.id === id);
+    if (!existing) { setStorageError('Rekod editorial tidak ditemui: pengumuman tiada dalam data backend yang dimuatkan.'); return false; }
+    const announcements = state.announcements.map((item) => item.id === id ? { ...item, active: !item.active } : item);
+    if (!await persistSiteContent(state.settings, announcements, setStorageError)) return false;
+    setState((current) => ({ ...current, announcements }));
+    setStorageError('');
+    return true;
+  }, [state.announcements, state.settings]);
+  const deleteAnnouncement: NewsroomContextValue['deleteAnnouncement'] = useCallback(async (id) => {
+    if (!state.announcements.some((item) => item.id === id)) { setStorageError('Rekod editorial tidak ditemui: pengumuman tiada dalam data backend yang dimuatkan.'); return false; }
+    const announcements = state.announcements.filter((item) => item.id !== id);
+    if (!await persistSiteContent(state.settings, announcements, setStorageError)) return false;
+    setState((current) => ({ ...current, announcements }));
+    setStorageError('');
+    return true;
+  }, [state.announcements, state.settings]);
+  const saveCategory: NewsroomContextValue['saveCategory'] = useCallback(async (category) => {
+    const saved = await persistCategory(category, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({ ...current, categories: [...current.categories.filter((item) => item.id !== saved.id), saved].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)) }));
+    setStorageError('');
+    return true;
+  }, []);
+  const deactivateCategory: NewsroomContextValue['deactivateCategory'] = useCallback(async (id) => {
+    const saved = await deactivateCategoryRequest(id, setStorageError);
+    if (!saved) return false;
+    setState((current) => ({ ...current, categories: current.categories.map((item) => item.id === id ? saved : item) }));
+    setStorageError('');
+    return true;
+  }, []);
+  const addMedia: NewsroomContextValue['addMedia'] = useCallback(async (asset) => {
+    if (!backendEnabled) { setStorageError('Media tidak disimpan kerana backend editorial belum dikonfigurasi.'); return false; }
+    const mediaAsset: MediaAsset = { ...asset, id: uid('media'), createdAt: now(), localOnly: false };
+    try {
+      const response = await fetch('/api/editorial/media', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(mediaAsset) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Media gagal disimpan.'));
+      if (!result.asset || typeof result.asset.id !== 'string') throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan simpanan media.');
+      setState((current) => ({ ...current, media: [result.asset as MediaAsset, ...current.media] }));
+      setStorageError('');
+      return true;
+    } catch (error) {
+      setStorageError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Media gagal disimpan.'));
+      return false;
+    }
+  }, []);
+
+  const uploadMedia: NewsroomContextValue['uploadMedia'] = useCallback(async (asset, file, replaceId) => {
+    if (!backendEnabled) { setStorageError('Muat naik media memerlukan backend editorial.'); return false; }
+    const form = new FormData();
+    form.set('file', file);
+    Object.entries(asset).forEach(([key, value]) => form.set(key, String(value)));
+    if (replaceId) form.set('replaceId', replaceId);
+    try {
+      const response = await fetch('/api/editorial/media', { method: 'POST', body: form });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Muat naik media gagal.'));
+      if (!result.asset || typeof result.asset.id !== 'string') throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan muat naik media.');
+      setState((current) => ({
+        ...current,
+        media: replaceId
+          ? current.media.map((item) => item.id === replaceId ? result.asset as MediaAsset : item)
+          : [result.asset as MediaAsset, ...current.media],
+      }));
+      setStorageError('');
+      return true;
+    } catch (error) {
+      setStorageError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Muat naik media gagal.'));
+      return false;
+    }
+  }, []);
+
+  const deleteMedia = useCallback(async (id: string) => {
+    try {
+      const response = await fetch('/api/editorial/media', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Media gagal dipadam di Supabase.'));
+      if (result.ok !== true) throw new Error('Kegagalan pangkalan data: backend tidak mengesahkan pemadaman media.');
+      setState((current) => ({ ...current, media: current.media.filter((asset) => asset.id !== id) }));
+      setStorageError('');
+      return true;
+    } catch (error) {
+      setStorageError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Media gagal dipadam.'));
+      return false;
+    }
+  }, []);
+
+  const trackEvent: NewsroomContextValue['trackEvent'] = useCallback(() => {
+    // Analytics persistence is not enabled; do not create device-local metrics.
   }, []);
 
   const addMessage: NewsroomContextValue['addMessage'] = useCallback((message) => {
     setState((current) => ({ ...current, messages: [{ ...message, id: uid('message'), createdAt: now(), read: false }, ...current.messages] }));
   }, []);
   const markMessageRead = useCallback((id: string) => setState((current) => ({ ...current, messages: current.messages.map((message) => message.id === id ? { ...message, read: true } : message) })), []);
-  const updateSettings = useCallback((settings: Partial<PublicationSettings>) => setState((current) => ({ ...current, settings: { ...current.settings, ...settings } })), []);
+  const updateSettings: NewsroomContextValue['updateSettings'] = useCallback(async (patch) => {
+    const settings = { ...state.settings, ...patch };
+    if (!await persistSiteContent(settings, state.announcements, setStorageError)) return false;
+    setState((current) => ({ ...current, settings }));
+    return true;
+  }, [state.settings, state.announcements]);
   const updateReporter = useCallback((id: string, patch: Partial<Reporter>) => {
     setState((current) => ({
       ...current,
@@ -360,38 +573,13 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     setState((current) => ({ ...current, reporters: current.reporters.filter((reporter) => reporter.id !== id) }));
   }, []);
   const verifyBureauInformation = useCallback((verified: boolean) => setState((current) => ({ ...current, bureaus: current.bureaus.map((bureau) => ({ ...bureau, verified })), settings: { ...current.settings, organizationVerified: verified } })), []);
-  const deleteArticle: NewsroomContextValue['deleteArticle'] = useCallback((id) => {
-    setState((current) => ({ ...current, articles: current.articles.filter((article) => article.id !== id) }));
-    setDeletedArticleIds((current) => {
-      const next = current.includes(id) ? current : [...current, id];
-      try { localStorage.setItem('bbk-deleted-seed-ids', JSON.stringify(next)); } catch { /* storan tidak tersedia */ }
-      return next;
-    });
-  }, []);
-
-  const restoreDeletedArticles: NewsroomContextValue['restoreDeletedArticles'] = useCallback(() => {
-    setState((current) => {
-      const existing = new Set(current.articles.map((article) => article.id));
-      const restored = initialNewsroomState.articles.filter((article) => !existing.has(article.id));
-      return { ...current, articles: [...restored, ...current.articles] };
-    });
-    setDeletedArticleIds([]);
-    try { localStorage.removeItem('bbk-deleted-seed-ids'); } catch { /* storan tidak tersedia */ }
-  }, []);
-
-  const resetDemo = useCallback(() => {
-    localStorage.removeItem(STORAGE_KEY);
-    setState(initialNewsroomState);
-  }, []);
-
   const publishedArticles = useMemo(() => state.articles.filter((article) => isPublicArticle(article)).sort((a, b) => new Date(b.publishedAt!).getTime() - new Date(a.publishedAt!).getTime()), [state.articles]);
 
   const value: NewsroomContextValue = {
-    ...state, hydrated, storageError, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
-    createAssignment, updateAssignmentStatus, saveReport, updateArticle, reviewArticle, publishArticle,
-    addAnnouncement, toggleAnnouncement, deleteAnnouncement, addMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
-    deleteArticle, restoreDeletedArticles, deletedArticleIds,
-    updateSettings, updateReporter, addReporter, removeReporter, verifyBureauInformation, resetDemo,
+    ...state, hydrated, backendAvailability, publicContentSource, storageError, storageConfigured, retryBackend, publishedArticles, activeRole, activeReporterId, setActiveRole, setActiveReporterId,
+    createAssignment, updateAssignmentStatus, saveReport, updateArticle, submitArticleForReview, reviewArticle, publishArticle, deleteArticle,
+    addAnnouncement, toggleAnnouncement, deleteAnnouncement, saveCategory, deactivateCategory, addMedia, uploadMedia, deleteMedia, trackEvent, addMessage, markMessageRead,
+    updateSettings, updateReporter, addReporter, removeReporter, verifyBureauInformation,
   };
 
   return <NewsroomContext.Provider value={value}>{children}</NewsroomContext.Provider>;

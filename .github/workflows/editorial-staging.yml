@@ -1,0 +1,130 @@
+name: Editorial staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Select staging bootstrap or deploy-and-test
+        required: true
+        type: choice
+        options:
+          - bootstrap-schema
+          - deploy-and-e2e
+
+permissions:
+  contents: read
+
+concurrency:
+  group: editorial-staging
+  cancel-in-progress: false
+
+jobs:
+  bootstrap-schema:
+    if: inputs.operation == 'bootstrap-schema'
+    runs-on: ubuntu-latest
+    environment: editorial-staging
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify the staging-only schema file digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f supabase/staging/0001_editorial_bootstrap.sql
+          echo 'ccb1da40b2945d7074b169938a2e53fedbc3889e81e622dca8fd5ec639b224bc  supabase/staging/0001_editorial_bootstrap.sql' | sha256sum --check --status
+          if [ -d supabase/migrations ] && find supabase/migrations -maxdepth 1 -type f -print -quit | grep -q .; then
+            echo 'Refusing to apply any unrelated migration in this staging bootstrap job.' >&2
+            exit 1
+          fi
+      - name: Apply the separately named staging bootstrap
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
+          STAGING_DB_PASSWORD: ${{ secrets.BBK_STAGING_DB_PASSWORD }}
+          STAGING_PROJECT_REF: xoilwpfffnhzemvftwxs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo 'Missing GitHub environment secret: BBK_STAGING_SUPABASE_ACCESS_TOKEN' >&2; exit 2; fi
+          if [ -z "$STAGING_DB_PASSWORD" ]; then echo 'Missing GitHub environment secret: BBK_STAGING_DB_PASSWORD' >&2; exit 2; fi
+          test "$STAGING_PROJECT_REF" = 'xoilwpfffnhzemvftwxs'
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          npx supabase init --workdir "$workdir" --yes >/dev/null
+          sed -i 's/"project_id": ".*"/"project_id": "bbk-staging"/' "$workdir/supabase/config.jsonc"
+          mkdir -p "$workdir/supabase/migrations"
+          cp supabase/staging/0001_editorial_bootstrap.sql "$workdir/supabase/migrations/20261206130000_bbk_editorial_staging_bootstrap.sql"
+          npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
+
+  deploy-and-e2e:
+    if: inputs.operation == 'deploy-and-e2e'
+    runs-on: ubuntu-latest
+    environment: editorial-staging
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Validate staging settings before build or deployment
+        env:
+          STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          STAGING_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
+          STAGING_SUPABASE_URL: ${{ vars.BBK_STAGING_SUPABASE_URL }}
+          PRODUCTION_APP_HOSTS: ${{ vars.BBK_PRODUCTION_APP_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$STAGING_SUPABASE_URL" = 'https://xoilwpfffnhzemvftwxs.supabase.co'
+          test -n "$STAGING_APP_URL"
+          test -n "$STAGING_HOST"
+          test -n "$PRODUCTION_APP_HOSTS"
+          node -e 'const u=new URL(process.env.STAGING_APP_URL);if(u.protocol!=="https:"||u.hostname!==process.env.STAGING_HOST)process.exit(1);if(process.env.PRODUCTION_APP_HOSTS.split(",").map(x=>x.trim().toLowerCase()).includes(u.hostname.toLowerCase()))process.exit(1)'
+      - name: Build isolated staging Worker
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.BBK_STAGING_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_SITE_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          BBK_DEPLOYMENT_ENVIRONMENT: staging
+          SUPABASE_MEDIA_BUCKET: newsroom-media
+        run: npm run build:cloudflare
+      - name: Deploy only the named staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_STAGING_CLOUDFLARE_ACCOUNT_ID }}
+          STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          STAGING_SUPABASE_URL: ${{ vars.BBK_STAGING_SUPABASE_URL }}
+          STAGING_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx wrangler deploy --env staging \
+            --var "NEXT_PUBLIC_SUPABASE_URL:$STAGING_SUPABASE_URL" \
+            --var "NEXT_PUBLIC_SUPABASE_ANON_KEY:$STAGING_ANON_KEY" \
+            --var "NEXT_PUBLIC_SITE_URL:$STAGING_APP_URL" \
+            --var 'BBK_DEPLOYMENT_ENVIRONMENT:staging' \
+            --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run guarded browser-to-API-to-Supabase acceptance and recovery
+        env:
+          BBK_E2E_TARGET: staging
+          BBK_E2E_STAGING_MUTATION_APPROVAL: ${{ secrets.BBK_STAGING_MUTATION_APPROVAL }}
+          BBK_E2E_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          BBK_E2E_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
+          BBK_E2E_PRODUCTION_APP_HOSTS: ${{ vars.BBK_PRODUCTION_APP_HOSTS }}
+          BBK_E2E_PROJECT_REF: xoilwpfffnhzemvftwxs
+          BBK_E2E_SUPABASE_URL: ${{ vars.BBK_STAGING_SUPABASE_URL }}
+          BBK_E2E_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
+          BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY }}
+          BBK_E2E_EDITOR_EMAIL: ${{ secrets.BBK_STAGING_EDITOR_EMAIL }}
+          BBK_E2E_EDITOR_PASSWORD: ${{ secrets.BBK_STAGING_EDITOR_PASSWORD }}
+        run: npm run test:e2e:staging-editor

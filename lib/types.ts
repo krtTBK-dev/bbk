@@ -28,6 +28,8 @@ export interface NewsCategory {
   slug: string;
   bureauId?: string;
   description: string;
+  active?: boolean;
+  sortOrder?: number;
 }
 
 export interface Bureau {
@@ -81,7 +83,10 @@ export interface Article {
   createdAt: string;
   updatedAt: string;
   status: ArticleStatus;
+  /** Nota sumber/temu bual dalaman; tidak disertakan dalam paparan awam. */
   sources: string;
+  /** Atribusi sumber yang telah disemak khusus untuk penerbitan awam. */
+  publicSources?: string;
   correctionNote?: string;
   correctedAt?: string;
   reviewNote?: string;
@@ -93,15 +98,7 @@ export interface Article {
   videoUrl?: string;
   quote?: ArticleQuote;
   assignmentId?: string;
-  demo: boolean;
-  /**
-   * Label integriti kandungan untuk artikel berasaskan kajian sumber awam.
-   * Berasingan daripada `demo` supaya editor boleh membezakan:
-   *  - 'kajian-sumber-awam' : bahan demo yang dibina daripada sumber awam
-   *  - 'rencana-latar'      : rencana latar (bukan laporan kejadian)
-   *  - 'rekod-terdahulu'    : rekod berita yang telah diterbitkan sebelum ini
-   * Jika kosong, portal memaparkan label DEMO biasa sahaja.
-   */
+  /** Klasifikasi sumber/editorial yang boleh digunakan dalam pemilihan kandungan muka hadapan. */
   contentLabel?: ContentLabel;
   /** Tarikh asal rekod/kejadian bagi artikel 'rekod-terdahulu'. */
   recordDate?: string;
@@ -111,7 +108,6 @@ export interface Article {
    *  - 'aktiviti'  : REKOD AKTIVITI KRT
    *  - 'mesyuarat' : REKOD MESYUARAT KRT
    *  - 'arkib'     : ARKIB KOMUNITI
-   * Artikel `demo` tidak menggunakan medan ini.
    */
   recordKind?: RecordKind;
   /** Butiran ringkas laporan asal (tarikh, tempat, penganjur, kehadiran). */
@@ -158,7 +154,8 @@ export interface RecordMeta {
   pengerusi?: string;
   pencatat?: string;
   hadir?: string;
-  dokumen: string;
+  /** Rujukan dokumen dalaman; sengaja tidak diwajibkan atau didedahkan pada paparan awam. */
+  dokumen?: string;
 }
 
 export interface Assignment {
@@ -181,7 +178,7 @@ export interface EditorialReview {
   id: string;
   articleId: string;
   editorName: string;
-  action: 'submitted' | 'edited' | 'revision_requested' | 'approved' | 'rejected' | 'published' | 'scheduled' | 'archived' | 'retracted' | 'corrected';
+  action: 'submitted' | 'edited' | 'revision_requested' | 'approved' | 'rejected' | 'published' | 'scheduled' | 'archived' | 'retracted' | 'corrected' | 'deleted';
   note: string;
   createdAt: string;
 }
@@ -200,6 +197,8 @@ export interface MediaAsset {
   name: string;
   type: 'image' | 'video' | 'poster';
   url: string;
+  /** Storage object path when the asset was uploaded to newsroom-media. */
+  storagePath?: string;
   credit: string;
   category: string;
   createdAt: string;
@@ -224,11 +223,7 @@ export interface NewsroomMessage {
   subject: string;
   message: string;
   articleSlug?: string;
-  /**
-   * Metadata lampiran (nama, saiz, jenis). Fail TIDAK disimpan dalam
-   * localStorage — hanya butirannya dicatat supaya editor tahu lampiran
-   * pernah dipilih. Storan pelayar tidak sesuai untuk fail binari.
-   */
+  /** Metadata pilihan lampiran sahaja; fail tidak dihantar atau disimpan oleh laman ini. */
   attachments?: { name: string; size: number; type: string }[];
   createdAt: string;
   read: boolean;
@@ -241,10 +236,10 @@ export interface PublicationSettings {
   instagramUrl: string;
   whatsappUrl: string;
   contactEmail: string;
-  demoNotice: boolean;
 }
 
 export interface NewsroomState {
+  categories: NewsCategory[];
   articles: Article[];
   assignments: Assignment[];
   reviews: EditorialReview[];
