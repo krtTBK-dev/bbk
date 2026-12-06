@@ -10,6 +10,10 @@ const expectedRef = process.env.BBK_EXPECTED_PROJECT_REF;
 const appUrl = process.env.BBK_APP_URL;
 const editorEmail = process.env.BBK_ACCEPTANCE_EDITOR_EMAIL;
 const editorPassword = process.env.BBK_ACCEPTANCE_EDITOR_PASSWORD;
+const assistantEmail = process.env.BBK_ACCEPTANCE_ASSISTANT_EMAIL;
+const assistantPassword = process.env.BBK_ACCEPTANCE_ASSISTANT_PASSWORD;
+const journalistEmail = process.env.BBK_ACCEPTANCE_JOURNALIST_EMAIL;
+const journalistPassword = process.env.BBK_ACCEPTANCE_JOURNALIST_PASSWORD;
 const stagingConfirmation = process.env.BBK_ACCEPTANCE_STAGING_CONFIRMATION;
 
 function required(name, value) {
@@ -34,6 +38,10 @@ if (projectRef === productionRef || expectedRef === productionRef) throw new Err
 if (app.hostname.toLowerCase() === 'bbk.krtbukitkepayang.workers.dev') throw new Error('Refusing to request the known BBK production Worker hostname.');
 if (projectRef !== expectedRef) throw new Error('SUPABASE_URL ref does not match BBK_EXPECTED_PROJECT_REF.');
 if (editorEmail.trim().toLowerCase() !== 'krtbukitkepayang@gmail.com') throw new Error('Acceptance editor email must be the official Chief Editor address.');
+if (Boolean(assistantEmail) !== Boolean(assistantPassword)) throw new Error('Supply both Assistant email and password, or neither.');
+if (Boolean(journalistEmail) !== Boolean(journalistPassword)) throw new Error('Supply both Journalist email and password, or neither.');
+if (assistantEmail && assistantEmail.trim().toLowerCase() === editorEmail.trim().toLowerCase()) throw new Error('Assistant identity must differ from Chief identity.');
+if (journalistEmail && [editorEmail, assistantEmail].some((email) => email?.trim().toLowerCase() === journalistEmail.trim().toLowerCase())) throw new Error('Journalist identity must differ from editor identities.');
 
 const base = supabase.origin;
 const appBase = app.origin;
@@ -72,21 +80,34 @@ async function cleanup(path, options, label) {
     process.exitCode = 1;
   }
 }
-async function login(password) {
+async function loginIdentity(email, password) {
   return must('/auth/v1/token?grant_type=password', {
-    method: 'POST', body: { email: editorEmail, password },
+    method: 'POST', body: { email, password },
   });
 }
+async function login(password) { return loginIdentity(editorEmail, password); }
 
 const mediaId = `acceptance_${randomUUID().replaceAll('-', '')}`;
 const articleId = `acceptance_${randomUUID().replaceAll('-', '')}`;
 const slug = `bbk-acceptance-${randomUUID().slice(0, 8)}`;
 const storagePath = `editorial/${randomUUID()}.png`;
+const assistantStoragePath = `editorial/${randomUUID()}.png`;
+const journalistStoragePath = `editorial/${randomUUID()}.png`;
+const journalistArticleId = `acceptance_${randomUUID().replaceAll('-', '')}`;
+const journalistArticleSlug = `bbk-writer-acceptance-${randomUUID().slice(0, 8)}`;
+const journalistDraftId = `acceptance_${randomUUID().replaceAll('-', '')}`;
+const journalistDraftSlug = `bbk-writer-draft-${randomUUID().slice(0, 8)}`;
 let accessToken;
+let assistantToken;
+let journalistToken;
 let originalSiteContent;
 let mediaObjectCreated = false;
 let mediaRowCreated = false;
 let articleCreated = false;
+let assistantStorageCreated = false;
+let journalistStorageCreated = false;
+let journalistArticleCreated = false;
+let journalistDraftCreated = false;
 let testSitePayload;
 
 async function saveArticle(status, title, action, token) {
@@ -232,6 +253,89 @@ try {
   } else {
     console.log('SKIP: authenticated non-editor denial (no pre-existing non-editor staging credentials supplied; no user was created).');
   }
+
+  if (assistantEmail) {
+    const assistant = await loginIdentity(assistantEmail, assistantPassword);
+    assistantToken = assistant.access_token;
+    check(Boolean(assistant.user?.email_confirmed_at), 'Assistant Auth identity is confirmed.');
+    const assistantRoles = await must(`/rest/v1/editorial_roles?select=role,status&user_id=eq.${encodeURIComponent(assistant.user.id)}`, { token: assistantToken });
+    check(assistantRoles.some((row) => row.role === 'assistant_chief_editor' && row.status === 'active'), 'Assistant has active database role.');
+    check(await rpc('is_bbk_editor', {}, assistantToken) === true, 'Assistant receives editor operational predicate.');
+    check(await rpc('is_bbk_chief_editor', {}, assistantToken) === false, 'Assistant is not granted Chief hierarchy predicate.');
+    const hierarchyAttempt = await request('/rest/v1/rpc/bbk_invite_assistant_chief', {
+      token: assistantToken, method: 'POST', body: { p_email: `denied-${randomUUID()}@example.invalid` },
+    });
+    check(!hierarchyAttempt.response.ok, 'Assistant cannot invite or replace the Chief/Assistant hierarchy.');
+    await rpc('save_editorial_site_content', { p_payload: testSitePayload }, assistantToken);
+    pass('real Assistant JWT: confirmed identity, active role, same editor predicate, hierarchy restriction and shared editor RPC');
+
+    const pngAssistant = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lHcAAAAASUVORK5CYII=', 'base64');
+    const assistantUpload = await request(`/storage/v1/object/newsroom-media/${assistantStoragePath}`, {
+      method: 'POST', token: assistantToken, body: pngAssistant,
+      headers: { 'content-type': 'image/png', 'x-upsert': 'false' },
+    });
+    check(assistantUpload.response.ok, 'Assistant can upload through the editor Storage policy.');
+    assistantStorageCreated = true;
+    pass('real Assistant JWT has the same allowed Storage upload capability');
+  } else {
+    console.log('SKIP: Assistant Auth/RBAC/Storage acceptance (no pre-existing Assistant credentials supplied; no account was created).');
+  }
+
+  if (journalistEmail) {
+    const journalist = await loginIdentity(journalistEmail, journalistPassword);
+    journalistToken = journalist.access_token;
+    check(Boolean(journalist.user?.email_confirmed_at), 'Journalist Auth identity is confirmed.');
+    const journalistRoles = await must(`/rest/v1/editorial_roles?select=role,status&user_id=eq.${encodeURIComponent(journalist.user.id)}`, { token: journalistToken });
+    check(journalistRoles.some((row) => row.role === 'journalist' && row.status === 'active'), 'Journalist has active database role.');
+    check(await rpc('is_bbk_journalist', {}, journalistToken) === true, 'active Journalist database predicate is true.');
+    check(await rpc('is_bbk_editor', {}, journalistToken) === false, 'Journalist is not an editor.');
+
+    const now = new Date().toISOString();
+    const writerDraft = {
+      id: journalistDraftId, slug: journalistDraftSlug, title: 'BBK Writer Acceptance Draft',
+      summary: 'Draf wartawan ujian staging.', body: 'Kandungan ujian; jangan diterbitkan.',
+      category: 'berita-komuniti', reporterId: 'client-spoof', reporterName: 'Client Spoof',
+      status: 'published', createdAt: now, updatedAt: now,
+    };
+    const savedWriterDraft = await rpc('bbk_save_journalist_article', { p_article: writerDraft, p_action: 'save_draft' }, journalistToken);
+    journalistDraftCreated = true;
+    check(savedWriterDraft?.status === 'draft' && savedWriterDraft.reporterId === journalist.user.id,
+      'journalist save assigns author and draft state from the server, not request payload');
+    const ownArticleRows = await must(`/rest/v1/editorial_articles?select=id,author_user_id,status&id=eq.${encodeURIComponent(journalistDraftId)}`, { token: journalistToken });
+    check(ownArticleRows.length === 1 && ownArticleRows[0].author_user_id === journalist.user.id, 'PostgREST RLS exposes the journalist own article.');
+    const otherAuthorRows = await must(`/rest/v1/editorial_articles?select=id&id=eq.${encodeURIComponent(articleId)}`, { token: journalistToken });
+    check(otherAuthorRows.length === 0, 'PostgREST RLS hides the Chief test article from the Journalist.');
+
+    const editorWrite = await request('/rest/v1/rpc/save_editorial_change', {
+      token: journalistToken, method: 'POST', body: { p_article: {}, p_review: {} },
+    });
+    check(!editorWrite.response.ok, 'Journalist cannot call the editor approval/publish RPC.');
+    const publishAttempt = await request('/rest/v1/rpc/bbk_save_journalist_article', {
+      token: journalistToken, method: 'POST', body: { p_article: writerDraft, p_action: 'publish' },
+    });
+    check(!publishAttempt.response.ok, 'Journalist cannot publish using the own-article RPC.');
+
+    const writerSubmission = { ...writerDraft, id: journalistArticleId, slug: journalistArticleSlug, title: 'BBK Writer Acceptance Submission' };
+    const writerSubmitted = await rpc('bbk_save_journalist_article', { p_article: writerSubmission, p_action: 'submit' }, journalistToken);
+    journalistArticleCreated = true;
+    check(writerSubmitted?.status === 'pending_review', 'Journalist submission enters pending_review, not published.');
+    const deleteWriterDraft = await request('/rest/v1/rpc/bbk_delete_journalist_article', {
+      token: journalistToken, method: 'POST', body: { p_article_id: journalistDraftId, p_note: 'Acceptance cleanup draft' },
+    });
+    check(deleteWriterDraft.response.ok && deleteWriterDraft.data === true, 'Journalist can delete only own draft via server RPC.');
+    journalistDraftCreated = false;
+
+    const writerPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lHcAAAAASUVORK5CYII=', 'base64');
+    const writerUpload = await request(`/storage/v1/object/newsroom-media/${journalistStoragePath}`, {
+      method: 'POST', token: journalistToken, body: writerPng,
+      headers: { 'content-type': 'image/png', 'x-upsert': 'false' },
+    });
+    if (writerUpload.response.ok) journalistStorageCreated = true;
+    check(!writerUpload.response.ok, 'Journalist cannot upload to editor-only Storage.');
+    pass('real Journalist JWT: active role, own-row RLS, server-assigned author, submit-only workflow, no approval/publish or Storage write');
+  } else {
+    console.log('SKIP: Journalist Auth/RLS/workflow/Storage acceptance (no pre-existing Journalist credentials supplied; no account was created).');
+  }
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'Acceptance test failed.');
   process.exitCode = 1;
@@ -251,6 +355,22 @@ try {
     if (mediaObjectCreated) {
       await cleanup(`/storage/v1/object/newsroom-media/${storagePath}`, { token: accessToken, method: 'DELETE' }, 'remove temporary test image');
     }
+    if (assistantStorageCreated && assistantToken) {
+      await cleanup(`/storage/v1/object/newsroom-media/${assistantStoragePath}`, { token: assistantToken, method: 'DELETE' }, 'remove temporary Assistant test image');
+    }
+    if (journalistStorageCreated) {
+      await cleanup(`/storage/v1/object/newsroom-media/${journalistStoragePath}`, { token: accessToken, method: 'DELETE' }, 'remove unexpected Journalist test image');
+    }
+    if (journalistArticleCreated) {
+      await cleanup('/rest/v1/rpc/delete_editorial_article', {
+        token: accessToken, method: 'POST', body: { p_article_id: journalistArticleId, p_note: 'Pembersihan automatik artikel wartawan ujian acceptance.' },
+      }, 'soft-delete Journalist submission');
+    }
+    if (journalistDraftCreated) {
+      await cleanup('/rest/v1/rpc/delete_editorial_article', {
+        token: accessToken, method: 'POST', body: { p_article_id: journalistDraftId, p_note: 'Pembersihan automatik draf wartawan ujian acceptance.' },
+      }, 'soft-delete Journalist draft');
+    }
     if (originalSiteContent) {
       const restored = await request('/rest/v1/rpc/save_editorial_site_content', {
         token: accessToken, method: 'POST', body: { p_payload: originalSiteContent },
@@ -262,4 +382,6 @@ try {
     }
     await cleanup('/auth/v1/logout', { token: accessToken, method: 'POST' }, 'logout test session');
   }
+  if (assistantToken) await cleanup('/auth/v1/logout', { token: assistantToken, method: 'POST' }, 'logout Assistant acceptance session');
+  if (journalistToken) await cleanup('/auth/v1/logout', { token: journalistToken, method: 'POST' }, 'logout Journalist acceptance session');
 }
