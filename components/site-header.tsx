@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
 import { CategoryTicker, type TickerItem } from '@/components/category-ticker';
 import { cx, formatDate, todayLongDate, truncate } from '@/lib/utils';
+import { categories as fallbackCategories } from '@/lib/data';
 
 /**
  * Tarikh hari ini dikira dengan zon masa MALAYSIA secara eksplisit.
@@ -34,8 +35,11 @@ export function SiteHeader() {
   const isHomePage = pathname === '/' || pathname === '';
   const router = useRouter();
   const { announcements, publishedArticles, settings, categories, backendAvailability, publicContentSource, storageError, retryBackend } = useNewsroom();
+  // Keep public taxonomy navigation usable while a configured backend is loading
+  // or unavailable. A successful empty Supabase response stays authoritative.
+  const navigationCategories = backendAvailability === 'ready' || categories.length > 0 ? categories : fallbackCategories;
   const navItems: TickerItem[] = [
-    ...categories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
+    ...navigationCategories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
     { href: '/laporan-khas', label: 'Laporan Khas' },
     { href: '/arkib', label: 'Arkib' },
   ];
@@ -230,14 +234,14 @@ export function SiteHeader() {
             <div className="drawer-head"><strong>BERITA BUKIT KEPAYANG</strong><button className="icon-button" onClick={() => setMenuOpen(false)} aria-label="Tutup"><X /></button></div>
             <button className="drawer-search" onClick={() => { setMenuOpen(false); setSearchOpen(true); }}><Search size={18} /> Cari berita</button>
             <nav className="drawer-nav">
-              <Link href="/">Utama</Link>
-              {categories.filter((category) => category.active !== false).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
-              <Link href="/galeri">Galeri Foto & Video</Link>
-              <Link href="/laporan-khas">Laporan Khas</Link>
-              <Link href="/dunia-perniagaan-digital">Dunia Perniagaan &amp; Digital</Link>
-              <Link href="/arkib">Arkib Berita</Link>
+              <Link href="/" onClick={() => setMenuOpen(false)}>Utama</Link>
+              {navigationCategories.filter((category) => category.active !== false).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`} onClick={() => setMenuOpen(false)}>{category.name}</Link>)}
+              <Link href="/galeri" onClick={() => setMenuOpen(false)}>Galeri Foto & Video</Link>
+              <Link href="/laporan-khas" onClick={() => setMenuOpen(false)}>Laporan Khas</Link>
+              <Link href="/dunia-perniagaan-digital" onClick={() => setMenuOpen(false)}>Dunia Perniagaan &amp; Digital</Link>
+              <Link href="/arkib" onClick={() => setMenuOpen(false)}>Arkib Berita</Link>
             </nav>
-            <div className="drawer-footer"><Link href="/tentang-kami">Tentang kami</Link><Link href="/polisi-editorial">Polisi editorial</Link><Link href="/admin">Masuk newsroom</Link></div>
+            <div className="drawer-footer"><Link href="/tentang-kami" onClick={() => setMenuOpen(false)}>Tentang kami</Link><Link href="/polisi-editorial" onClick={() => setMenuOpen(false)}>Polisi editorial</Link><Link href="/admin" onClick={() => setMenuOpen(false)}>Masuk newsroom</Link></div>
           </div>
         </div>
       )}

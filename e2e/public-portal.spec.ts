@@ -44,6 +44,7 @@ test('configured backend failure hides snapshots and recovers on retry', async (
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toBeVisible();
   await expect(page.locator('.public-source-status')).toContainText('Backend Supabase tidak tersedia');
+  await expect(page.locator('.main-nav').getByRole('link', { name: 'Ekonomi' })).toHaveCount(1);
   await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: 'Cuba semula' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Kandungan Supabase selepas pemulihan' })).toBeVisible();
@@ -70,6 +71,7 @@ test('slow configured backend is aborted at the initial fetch deadline', async (
 });
 
 test('homepage restores the checked-in public edition without Supabase', async ({ page }) => {
+  test.skip(process.env.BBK_E2E_MOCK_BACKEND === '1', 'This assertion requires the deliberately unconfigured backend mode.');
   const runtimeErrors: string[] = [];
   page.on('pageerror', (error) => runtimeErrors.push(error.message));
   const response = await page.goto('/');
@@ -81,6 +83,7 @@ test('homepage restores the checked-in public edition without Supabase', async (
 });
 
 test('original full article, category, archive and gallery content is available', async ({ page }) => {
+  test.skip(process.env.BBK_E2E_MOCK_BACKEND === '1', 'This snapshot assertion requires the deliberately unconfigured backend mode.');
   await page.goto('/berita/bukit-kepayang-khazanah-hijau-di-tengah-pembangunan');
   await expect(page.getByRole('heading', { name: 'Bukit Kepayang: khazanah hijau di tengah pembangunan' })).toBeVisible();
   await expect(page.locator('.article-body')).toContainText('Penduduk yang ingin mendaki dinasihatkan menyemak keadaan semasa terlebih dahulu.');
@@ -97,6 +100,7 @@ test('original full article, category, archive and gallery content is available'
 });
 
 test('all 14 snapshot articles open with full text and a loaded original image', async ({ page }) => {
+  test.skip(process.env.BBK_E2E_MOCK_BACKEND === '1', 'Snapshot articles are not authoritative in configured backend mode.');
   expect(publicFallbackArticles).toHaveLength(14);
   for (const article of publicFallbackArticles) {
     await page.goto(`/berita/${article.slug}`);
@@ -119,6 +123,7 @@ test('public routes render without requiring a visitor account', async ({ page }
 });
 
 test('anonymous users cannot enter the newsroom or mutate editorial data', async ({ page }) => {
+  test.skip(process.env.BBK_E2E_MOCK_BACKEND === '1', 'This response assertion requires Supabase to be deliberately unconfigured.');
   await page.goto('/admin');
   await expect(page).toHaveURL(/\/login\?error=configuration/);
   await expect(page.getByRole('heading', { name: 'Log masuk newsroom' })).toBeVisible();
@@ -152,7 +157,12 @@ test('mobile public pages have no horizontal page overflow and the menu opens', 
   }
   await page.goto('/');
   await page.getByRole('button', { name: 'Buka menu' }).click();
-  await expect(page.getByRole('navigation', { name: /mudah|menu|kategori/i }).first()).toBeVisible();
+  const drawer = page.getByRole('dialog', { name: 'Menu navigasi' });
+  await expect(drawer).toBeVisible();
+  await drawer.locator('.drawer-nav').getByRole('link', { name: 'Berita Komuniti' }).click();
+  await expect(page).toHaveURL(/\/kategori\/berita-komuniti$/);
+  await expect(drawer).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');
 });
 
 test('unknown and retracted article URLs show a non-public empty state', async ({ page }) => {
