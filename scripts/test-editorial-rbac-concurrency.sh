@@ -322,6 +322,7 @@ if [[ "$winning_uid" == "$j3a" ]]; then loser_uid="$j3b"; loser_email="$j3b_emai
 race_pair 'competing onboarding requests for the last journalist seat (one invitation, two identities)' \
   "$winning_uid" "$winning_email" "$claim" "$loser_uid" "$loser_email" "$claim" '42501|55000|23505'
 expect_auth_sqlstate 'accepted invitation cannot be claimed a second time' "$winning_uid" "$winning_email" "$claim" '42501'
+auth_call "$chief" "$chief_email" "SELECT public.bbk_approve_journalist('$winning_uid')" >/dev/null
 
 counts="$(psqlx -c "SELECT (SELECT count(*) FROM public.editorial_roles WHERE role='chief_editor' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE role='assistant_chief_editor' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE role='journalist' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE status='active')")"
 [[ "$counts" == '1,1,3,5' ]] || { echo "FAIL: active role counts are $counts, expected 1,1,3,5" >&2; exit 1; }
