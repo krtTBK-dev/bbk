@@ -71,6 +71,11 @@ CREATE TABLE public.editorial_invitations (
 );
 CREATE UNIQUE INDEX editorial_invitations_one_pending_per_email
   ON public.editorial_invitations(email) WHERE status = 'pending';
+-- Defense in depth: a stale transaction snapshot must never reserve the sole
+-- pending Chief/Assistant invitation twice, even if a caller bypasses locks.
+CREATE UNIQUE INDEX editorial_invitations_one_pending_office
+  ON public.editorial_invitations(target_role)
+  WHERE status = 'pending' AND target_role IN ('chief_editor','assistant_chief_editor');
 CREATE INDEX editorial_invitations_capacity
   ON public.editorial_invitations(target_role, expires_at) WHERE status = 'pending';
 

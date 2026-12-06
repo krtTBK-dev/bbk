@@ -42,6 +42,7 @@ chief_email="chief-${run}@${email_domain}"
 j1_email="j1-${run}@${email_domain}"
 j2_email="j2-${run}@${email_domain}"
 asst_email="assistant-${run}@${email_domain}"
+asst2_email="assistant-alt-${run}@${email_domain}"
 j3a_email="j3a-${run}@${email_domain}"
 j3b_email="j3b-${run}@${email_domain}"
 expired_email="expired-${run}@${email_domain}"
@@ -130,14 +131,15 @@ race_pair() {
 
 race_pair 'unique Assistant office reservation' "$chief" "$chief_email" \
   "SELECT public.bbk_invite_assistant_chief('$asst_email')" "$chief" "$chief_email" \
-  "SELECT public.bbk_invite_assistant_chief('$asst_email')" '55000|23505'
+  "SELECT public.bbk_invite_assistant_chief('$asst2_email')" '55000|23505'
 
-assistant_invite="$(psqlx -c "SELECT id FROM public.editorial_invitations WHERE email='$asst_email' AND status='pending'")"
-[[ -n "$assistant_invite" ]] || { echo 'FAIL: Assistant invitation reservation missing' >&2; exit 1; }
-psqlx -c "INSERT INTO auth.users(id,email,email_confirmed_at) VALUES('$asst','$asst_email',now())" >/dev/null
-auth_call "$asst" "$asst_email" "SELECT public.bbk_complete_editorial_onboarding('$assistant_invite','$asst_email'::text,34::smallint,'prefer_not_to_say',NULL,'+60123456789')" >/dev/null
+assistant_email="$(psqlx -c "SELECT email FROM public.editorial_invitations WHERE target_role='assistant_chief_editor' AND status='pending'")"
+[[ -n "$assistant_email" ]] || { echo 'FAIL: Assistant invitation reservation missing' >&2; exit 1; }
+assistant_invite="$(psqlx -c "SELECT id FROM public.editorial_invitations WHERE email='$assistant_email' AND status='pending'")"
+psqlx -c "INSERT INTO auth.users(id,email,email_confirmed_at) VALUES('$asst','$assistant_email',now())" >/dev/null
+auth_call "$asst" "$assistant_email" "SELECT public.bbk_complete_editorial_onboarding('$assistant_invite','$assistant_email'::text,34::smallint,'prefer_not_to_say',NULL,'+60123456789')" >/dev/null
 auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status('$asst','suspended','native suspension test')" >/dev/null
-assistant_suspended="$(auth_call "$asst" "$asst_email" "SELECT public.is_bbk_editor()" 2>/dev/null | tail -n 1)"
+assistant_suspended="$(auth_call "$asst" "$assistant_email" "SELECT public.is_bbk_editor()" 2>/dev/null | tail -n 1)"
 [[ "$assistant_suspended" == f ]] || { echo 'FAIL: suspended Assistant retained editor access' >&2; exit 1; }
 auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status('$asst','active','native reactivation test')" >/dev/null
 chief_status_acl="$(psqlx -c "SELECT (NOT has_function_privilege('authenticated','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE') AND has_function_privilege('service_role','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE'))::text")"
