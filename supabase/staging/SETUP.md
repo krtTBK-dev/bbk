@@ -4,7 +4,7 @@ This target is **only** Supabase project `xoilwpfffnhzemvftwxs` (`bbk-staging`, 
 
 ## 1. Bootstrap the empty staging database
 
-Use GitHub Actions → **Editorial staging** → `Run workflow` → `bootstrap-schema`, with GitHub environment `editorial-staging` configured first. The workflow checks the project ref, a pinned SHA-256 digest, and refuses unrelated migrations. It applies only `supabase/staging/0001_editorial_bootstrap.sql` to the fixed staging project.
+Use GitHub Actions → **Editorial staging** → `Run workflow` → `bootstrap-schema`, with GitHub environment `editorial-staging` configured first. If this branch-only workflow is not available in the Actions UI because it is not on the default branch (we must not merge it to `main`), its guarded branch trigger accepts only a commit subject beginning `[staging-bootstrap]`. For deployment/E2E the subject must begin `[staging-deploy-and-e2e]`. Ordinary branch commits do not run either job. The workflow checks the project ref, a pinned SHA-256 digest, and refuses unrelated migrations. It applies only `supabase/staging/0001_editorial_bootstrap.sql` to the fixed staging project.
 
 Required environment values/secrets are listed in the workflow and must be stored in the GitHub environment, never in this file, a commit, or chat:
 

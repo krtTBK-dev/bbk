@@ -1,6 +1,15 @@
 name: Editorial staging
 
 on:
+  push:
+    branches:
+      - arena/645367b9-bbk
+    paths:
+      - '.github/workflows/editorial-staging.yml'
+      - 'wrangler.jsonc'
+      - 'supabase/staging/**'
+      - 'scripts/run-editorial-staging-e2e.mjs'
+      - 'e2e/editorial-workflow.spec.ts'
   workflow_dispatch:
     inputs:
       operation:
@@ -20,7 +29,7 @@ concurrency:
 
 jobs:
   bootstrap-schema:
-    if: inputs.operation == 'bootstrap-schema'
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.operation == 'bootstrap-schema') || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[staging-bootstrap]')) }}
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 20
@@ -64,7 +73,7 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes --log-level error
 
   deploy-and-e2e:
-    if: inputs.operation == 'deploy-and-e2e'
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.operation == 'deploy-and-e2e') || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[staging-deploy-and-e2e]')) }}
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 45
