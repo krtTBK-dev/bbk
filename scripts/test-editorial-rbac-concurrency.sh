@@ -254,10 +254,28 @@ chief_access_probe="$(auth_call "$chief" "$chief_email" "SELECT (SELECT status F
 chief_access="$(printf '%s\n' "$chief_access_probe" | grep '|' | tail -n 1 | awk -F'|' '{print $2}')"
 echo "EVIDENCE CHIEF ACCESS PROBE: status=${chief_status_after_suspend:-NONE}; transcript=${chief_access_probe//$'\n'/;}"
 [[ "$chief_status_after_suspend" == 'chief_editor:suspended' && "$chief_access" == false ]] || { echo 'FAIL: suspended Chief retained editor authorization' >&2; exit 1; }
-chief_reactivate_output="$(service_call "SELECT public.bbk_set_chief_editor_status('$chief','active','operator reactivation test')")"
+chief_reactivate_log="$(mktemp)"
+chief_reactivate_rc=0
+psqlx >"$chief_reactivate_log" 2>&1 <<SQL || chief_reactivate_rc=$?
+\set VERBOSITY verbose
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT set_config('request.jwt.claim.role','service_role',true);
+SELECT set_config('request.jwt.claim.sub','',true);
+SELECT set_config('request.jwt.claims','{"role":"service_role","sub":""}',true);
+SELECT public.bbk_set_chief_editor_status('$chief','active','operator reactivation test');
+SELECT 'SAME_TRANSACTION_STATUS='||role||':'||status FROM public.editorial_roles WHERE user_id='$chief';
+COMMIT;
+\echo TRANSACTION_RESULT=COMMIT
+SELECT 'POST_COMMIT_STATUS='||role||':'||status FROM public.editorial_roles WHERE user_id='$chief';
+SQL
+chief_reactivate_output="$(tr '\n' ';' <"$chief_reactivate_log")"
+echo "EVIDENCE CHIEF REACTIVATION EXIT=${chief_reactivate_rc} TRANSCRIPT=${chief_reactivate_output}"
+rm -f "$chief_reactivate_log"
+[[ "$chief_reactivate_rc" -eq 0 ]] || { echo 'FAIL: Chief reactivation RPC transaction failed' >&2; exit 1; }
 chief_status_after_reactivation="$(psqlx -c "SELECT role||':'||status FROM public.editorial_roles WHERE user_id='$chief'")"
 chief_reactivation_probe="$(auth_call "$chief" "$chief_email" "SELECT (SELECT status FROM public.editorial_roles WHERE user_id=auth.uid())||'|'||public.is_bbk_editor()" 2>/dev/null)"
-echo "EVIDENCE CHIEF REACTIVATION RPC: ${chief_reactivate_output//$'\n'/;} status=${chief_status_after_reactivation:-NONE}; probe=${chief_reactivation_probe//$'\n'/;}"
+echo "EVIDENCE CHIEF REACTIVATION STATUS: status=${chief_status_after_reactivation:-NONE}; probe=${chief_reactivation_probe//$'\n'/;}"
 [[ "$chief_status_after_reactivation" == 'chief_editor:active' && "$chief_reactivation_probe" == *'active|true'* ]] || { echo 'FAIL: Chief reactivation did not restore database editor authorization' >&2; exit 1; }
 echo 'PASS: Assistant suspension/reactivation and service-role-only Chief suspension queue Auth changes; DB role predicates deny suspended sessions immediately'
 expect_auth_sqlstate 'existing Auth identity with editorial role cannot be reinvited' "$chief" "$chief_email" "SELECT public.bbk_invite_journalist('$j1_email')" '55000'
