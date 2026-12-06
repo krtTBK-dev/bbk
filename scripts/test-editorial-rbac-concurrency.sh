@@ -19,14 +19,14 @@ psqlx() { psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -A -t "$@"; }
 
 # Both preflight assertions protect existing data. Do not relax these for a live DB.
 preflight="$(psqlx -c "SELECT (to_regprocedure('public.bbk_invite_journalist(text)') IS NOT NULL AND to_regprocedure('public.bbk_complete_editorial_onboarding(uuid,text,smallint,text,text,text)') IS NOT NULL AND to_regprocedure('public.bbk_resign_chief_editor(text)') IS NOT NULL AND to_regclass('public.editorial_roles') IS NOT NULL)::text")"
-[[ "$preflight" == t ]] || { echo 'BLOCKED: draft 0003 RPCs/tables are not installed.' >&2; exit 2; }
+[[ "$preflight" == true ]] || { echo 'BLOCKED: draft 0003 RPCs/tables are not installed.' >&2; exit 2; }
 lineage="$(psqlx -c "SELECT (to_regprocedure('public.bbk_invite_initial_chief(text)') IS NOT NULL AND to_regprocedure('public.bootstrap_bbk_staging_chief_editor(uuid)') IS NULL AND to_regprocedure('public.editorial_staging_recovery_probe()') IS NULL AND to_regprocedure('public.cleanup_editorial_staging_test_media(text)') IS NOT NULL)::text")"
-[[ "$lineage" == t ]] || { echo 'FAIL: 0003 replacement/removal/retention function lineage is incorrect.' >&2; exit 1; }
+[[ "$lineage" == true ]] || { echo 'FAIL: 0003 replacement/removal/retention function lineage is incorrect.' >&2; exit 1; }
 cleanup_acl="$(psqlx -c "SELECT (NOT has_function_privilege('anon','public.cleanup_editorial_staging_test_media(text)','EXECUTE') AND NOT has_function_privilege('authenticated','public.cleanup_editorial_staging_test_media(text)','EXECUTE') AND has_function_privilege('service_role','public.cleanup_editorial_staging_test_media(text)','EXECUTE'))::text")"
-[[ "$cleanup_acl" == t ]] || { echo 'FAIL: retained test cleanup RPC ACL is not service_role-only.' >&2; exit 1; }
+[[ "$cleanup_acl" == true ]] || { echo 'FAIL: retained test cleanup RPC ACL is not service_role-only.' >&2; exit 1; }
 echo 'EVIDENCE SQL: 0003 replacement/removal/retention and service-only cleanup ACL -> true'
 empty="$(psqlx -c "SELECT ((SELECT count(*) FROM public.editorial_roles)=0 AND (SELECT count(*) FROM public.editorial_invitations)=0)::text")"
-[[ "$empty" == t ]] || { echo 'REFUSED: role/invitation tables are not empty; use a fresh disposable DB.' >&2; exit 2; }
+[[ "$empty" == true ]] || { echo 'REFUSED: role/invitation tables are not empty; use a fresh disposable DB.' >&2; exit 2; }
 
 run="$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
 email_domain='bbk-rbac-test.invalid'
@@ -141,7 +141,7 @@ assistant_suspended="$(auth_call "$asst" "$asst_email" "SELECT public.is_bbk_edi
 [[ "$assistant_suspended" == f ]] || { echo 'FAIL: suspended Assistant retained editor access' >&2; exit 1; }
 auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status('$asst','active','native reactivation test')" >/dev/null
 chief_status_acl="$(psqlx -c "SELECT (NOT has_function_privilege('authenticated','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE') AND has_function_privilege('service_role','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE'))::text")"
-[[ "$chief_status_acl" == t ]] || { echo 'FAIL: Chief suspension RPC is not service_role-only' >&2; exit 1; }
+[[ "$chief_status_acl" == true ]] || { echo 'FAIL: Chief suspension RPC is not service_role-only' >&2; exit 1; }
 expect_auth_sqlstate 'authenticated editor cannot suspend Chief' "$chief" "$chief_email" "SELECT public.bbk_set_chief_editor_status('$chief','suspended','denial test')" '42501'
 service_call "SELECT public.bbk_set_chief_editor_status('$chief','suspended','operator suspension test')" >/dev/null
 chief_access="$(auth_call "$chief" "$chief_email" "SELECT public.is_bbk_chief_editor()" 2>/dev/null | tail -n 1)"

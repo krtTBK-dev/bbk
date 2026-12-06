@@ -110,6 +110,12 @@ jobs:
             echo '### Native PostgreSQL RBAC concurrency result'
             echo "Exit code: $test_rc"
             echo 'The test log artifact contains SQLSTATE evidence for expected rejected transactions and final invariant queries.'
+            if [[ "$test_rc" -ne 0 ]]; then
+              echo '#### Failure log tail'
+              echo '```text'
+              tail -n 100 "$log"
+              echo '```'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$test_rc"
 
