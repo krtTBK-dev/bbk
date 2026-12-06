@@ -202,8 +202,25 @@ rm -f "$assistant_onboarding_log"
 assistant_role_state="$(psqlx -c "SELECT role||':'||status FROM public.editorial_roles WHERE user_id='$asst'")"
 echo "EVIDENCE SQL: assistant role after explicit onboarding commit -> ${assistant_role_state:-NONE}"
 [[ "$assistant_role_state" == 'assistant_chief_editor:active' ]] || { echo 'FAIL: Assistant onboarding did not persist the active role' >&2; exit 1; }
-assistant_suspend_output="$(auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status('$asst','suspended','native suspension test')")"
-echo "EVIDENCE ASSISTANT SUSPEND RPC: ${assistant_suspend_output//$'\n'/;}"
+assistant_suspend_log="$(mktemp)"
+assistant_suspend_rc=0
+psqlx >"$assistant_suspend_log" 2>&1 <<SQL || assistant_suspend_rc=$?
+\set VERBOSITY verbose
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.role','authenticated',true);
+SELECT set_config('request.jwt.claim.sub','$chief',true);
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"$chief","email":"$chief_email"}',true);
+SELECT public.bbk_set_assistant_chief_status('$asst','suspended','native suspension test');
+SELECT 'SAME_TRANSACTION_STATUS='||role||':'||status FROM public.editorial_roles WHERE user_id='$asst';
+COMMIT;
+\echo TRANSACTION_RESULT=COMMIT
+SELECT 'POST_COMMIT_STATUS='||role||':'||status FROM public.editorial_roles WHERE user_id='$asst';
+SQL
+assistant_suspend_output="$(tr '\n' ';' <"$assistant_suspend_log")"
+echo "EVIDENCE ASSISTANT SUSPEND EXIT=${assistant_suspend_rc} TRANSCRIPT=${assistant_suspend_output}"
+rm -f "$assistant_suspend_log"
+[[ "$assistant_suspend_rc" -eq 0 ]] || { echo 'FAIL: Assistant suspension RPC transaction failed' >&2; exit 1; }
 assistant_status_after_suspend="$(psqlx -c "SELECT role||':'||status FROM public.editorial_roles WHERE user_id='$asst'")"
 assistant_access_probe="$(auth_call "$asst" "$assistant_email" "SELECT auth.uid()::text||'|'||current_setting('request.jwt.claim.role')||'|'||(SELECT status FROM public.editorial_roles WHERE user_id=auth.uid())||'|'||public.is_bbk_editor()" 2>/dev/null)"
 assistant_suspended="$(printf '%s\n' "$assistant_access_probe" | grep '|' | tail -n 1 | awk -F'|' '{print $4}')"
