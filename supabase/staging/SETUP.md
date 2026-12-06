@@ -8,7 +8,6 @@ The workflow checks the project ref, a pinned SHA-256 digest, and applies only `
 
 Required environment values/secrets are listed in the workflow and must be stored in the GitHub environment, never in this file, a commit, or chat:
 
-- Variables: `BBK_STAGING_PROJECT_REF=xoilwpfffnhzemvftwxs`.
 - Secrets: `BBK_STAGING_SUPABASE_ACCESS_TOKEN` (database-write scope limited to this staging project) and `BBK_STAGING_DB_PASSWORD`.
 
 The first migration attempt through the Supabase management connector returned a SQL syntax error and was rolled back. Follow-up inspection confirmed the staging project still has zero public tables, no `newsroom-media` bucket, no Storage policies, and no migration history. Use the checked-in workflow, which submits the exact reviewed file rather than a reconstructed SQL fragment.
@@ -46,7 +45,6 @@ Configure GitHub environment `editorial-staging`:
 
 **Variables**
 
-- `BBK_STAGING_PROJECT_REF` — exactly `xoilwpfffnhzemvftwxs`.
 - `BBK_STAGING_SUPABASE_URL` — exactly `https://xoilwpfffnhzemvftwxs.supabase.co`.
 - `BBK_STAGING_APP_URL` — the HTTPS URL of the dedicated `bbk-editorial-staging` Worker.
 - `BBK_STAGING_APP_HOST` — its exact hostname, matching the URL.

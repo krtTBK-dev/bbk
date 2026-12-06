@@ -31,13 +31,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Verify the staging-only schema target and file digest
-        env:
-          STAGING_PROJECT_REF: ${{ vars.BBK_STAGING_PROJECT_REF }}
+      - name: Verify the staging-only schema file digest
         shell: bash
         run: |
           set -euo pipefail
-          test "$STAGING_PROJECT_REF" = 'xoilwpfffnhzemvftwxs'
           test -f supabase/staging/0001_editorial_bootstrap.sql
           echo 'ccb1da40b2945d7074b169938a2e53fedbc3889e81e622dca8fd5ec639b224bc  supabase/staging/0001_editorial_bootstrap.sql' | sha256sum --check --status
           if [ -d supabase/migrations ] && find supabase/migrations -maxdepth 1 -type f -print -quit | grep -q .; then
@@ -48,7 +45,7 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
           STAGING_DB_PASSWORD: ${{ secrets.BBK_STAGING_DB_PASSWORD }}
-          STAGING_PROJECT_REF: ${{ vars.BBK_STAGING_PROJECT_REF }}
+          STAGING_PROJECT_REF: xoilwpfffnhzemvftwxs
         shell: bash
         run: |
           set -euo pipefail
@@ -80,12 +77,10 @@ jobs:
           STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
           STAGING_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
           STAGING_SUPABASE_URL: ${{ vars.BBK_STAGING_SUPABASE_URL }}
-          STAGING_PROJECT_REF: ${{ vars.BBK_STAGING_PROJECT_REF }}
           PRODUCTION_APP_HOSTS: ${{ vars.BBK_PRODUCTION_APP_HOSTS }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$STAGING_PROJECT_REF" = 'xoilwpfffnhzemvftwxs'
           test "$STAGING_SUPABASE_URL" = 'https://xoilwpfffnhzemvftwxs.supabase.co'
           test -n "$STAGING_APP_URL"
           test -n "$STAGING_HOST"
@@ -126,7 +121,7 @@ jobs:
           BBK_E2E_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
           BBK_E2E_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
           BBK_E2E_PRODUCTION_APP_HOSTS: ${{ vars.BBK_PRODUCTION_APP_HOSTS }}
-          BBK_E2E_PROJECT_REF: ${{ vars.BBK_STAGING_PROJECT_REF }}
+          BBK_E2E_PROJECT_REF: xoilwpfffnhzemvftwxs
           BBK_E2E_SUPABASE_URL: ${{ vars.BBK_STAGING_SUPABASE_URL }}
           BBK_E2E_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
           BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY }}
