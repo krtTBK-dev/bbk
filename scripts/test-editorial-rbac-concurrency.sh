@@ -128,9 +128,14 @@ race_pair() {
   echo "PASS: $label — one of two concurrent calls commits; loser receives expected database refusal"
 }
 
-auth_call "$chief" "$chief_email" "SELECT public.bbk_invite_assistant_chief('$asst_email')" >/dev/null
+assistant_rpc_output="$(auth_call "$chief" "$chief_email" "SELECT public.bbk_invite_assistant_chief('$asst_email')")"
+echo "EVIDENCE ASSISTANT INVITE RPC OUTPUT: ${assistant_rpc_output//$'\n'/;}"
 assistant_email="$(psqlx -c "SELECT email FROM public.editorial_invitations WHERE target_role='assistant_chief_editor' AND status='pending'")"
-[[ -n "$assistant_email" ]] || { echo 'FAIL: Assistant invitation reservation missing' >&2; exit 1; }
+if [[ -z "$assistant_email" ]]; then
+  psqlx -c "SELECT 'ASSISTANT_AFTER_RPC|'||id||'|'||email||'|'||target_role||'|'||status||'|'||created_at::text||'|'||COALESCE(accepted_at::text,'NULL') FROM public.editorial_invitations WHERE target_role='assistant_chief_editor' ORDER BY created_at,id"
+  echo 'FAIL: Assistant invitation reservation missing after successful RPC connection transcript' >&2
+  exit 1
+fi
 assistant_invite="$(psqlx -c "SELECT id FROM public.editorial_invitations WHERE email='$assistant_email' AND status='pending'")"
 psqlx -c "INSERT INTO auth.users(id,email,email_confirmed_at) VALUES('$asst','$assistant_email',now())" >/dev/null
 auth_call "$asst" "$assistant_email" "SELECT public.bbk_complete_editorial_onboarding('$assistant_invite','$assistant_email'::text,34::smallint,'prefer_not_to_say',NULL,'+60123456789')" >/dev/null
