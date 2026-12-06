@@ -72,6 +72,10 @@ INSERT INTO auth.users(id,email,email_confirmed_at) VALUES
  ('$extra','extra-${run}@${email_domain}',now());
 INSERT INTO public.editorial_roles(user_id,role,status) VALUES
  ('$chief','chief_editor','active'),('$j1','journalist','active'),('$j2','journalist','active');
+-- The CI fixture seeds live roles after migration; mirror the migration's
+-- existing-journalist slot backfill for these two pre-existing reporters.
+UPDATE public.editorial_journalist_slots SET user_id='$j1' WHERE slot_number=1;
+UPDATE public.editorial_journalist_slots SET user_id='$j2' WHERE slot_number=2;
 COMMIT;
 SQL
 seeded=1
