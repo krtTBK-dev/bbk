@@ -308,6 +308,9 @@ expect_auth_sqlstate 'accepted invitation cannot be claimed a second time' "$win
 counts="$(psqlx -c "SELECT (SELECT count(*) FROM public.editorial_roles WHERE role='chief_editor' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE role='assistant_chief_editor' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE role='journalist' AND status='active')||','||(SELECT count(*) FROM public.editorial_roles WHERE status='active')")"
 [[ "$counts" == '1,1,3,5' ]] || { echo "FAIL: active role counts are $counts, expected 1,1,3,5" >&2; exit 1; }
 echo "EVIDENCE SQL: active count by invariant (Chief,Assistant,Journalists,total) -> $counts"
+slot_counts="$(psqlx -c "SELECT (SELECT count(*) FROM public.editorial_journalist_slots WHERE user_id IS NOT NULL)||','||(SELECT count(*) FROM public.editorial_journalist_slots WHERE invitation_id IS NOT NULL)")"
+[[ "$slot_counts" == '3,0' ]] || { echo "FAIL: journalist slot ledger is $slot_counts, expected 3 assigned and 0 reserved invitations" >&2; exit 1; }
+echo "EVIDENCE SQL: journalist capacity slots (assigned,reserved) -> $slot_counts"
 echo 'PASS: database state is exactly one active Chief, one Assistant, three Journalists, five active total'
 
 # The partial unique office index and per-user primary key are last-line integrity

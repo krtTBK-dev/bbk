@@ -33,14 +33,6 @@ CREATE INDEX editorial_roles_journalist_capacity
   ON public.editorial_roles(status)
   WHERE role = 'journalist' AND status IN ('pending_approval', 'active');
 
--- A write-locked gate serializes journalist capacity decisions and gives each
--- RPC a post-wait command snapshot before it counts live roles/invitations.
-CREATE TABLE public.editorial_capacity_guard (
-  scope text PRIMARY KEY CHECK (scope = 'journalist'),
-  updated_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
-);
-INSERT INTO public.editorial_capacity_guard(scope) VALUES ('journalist');
-
 -- PII is isolated from role/authorization state. Email remains authoritative in
 -- auth.users and is never copied from browser metadata into an access decision.
 CREATE TABLE public.editorial_profiles (
@@ -81,6 +73,35 @@ CREATE UNIQUE INDEX editorial_invitations_one_pending_per_email
   ON public.editorial_invitations(email) WHERE status = 'pending';
 CREATE INDEX editorial_invitations_capacity
   ON public.editorial_invitations(target_role, expires_at) WHERE status = 'pending';
+
+-- Three concrete slot rows make journalist capacity an integrity constraint,
+-- not a count-then-insert race across MVCC snapshots.
+CREATE TABLE public.editorial_journalist_slots (
+  slot_number smallint PRIMARY KEY CHECK (slot_number BETWEEN 1 AND 3),
+  invitation_id uuid UNIQUE REFERENCES public.editorial_invitations(id) ON DELETE SET NULL,
+  user_id uuid UNIQUE REFERENCES auth.users(id) ON DELETE SET NULL,
+  CHECK (invitation_id IS NULL OR user_id IS NULL)
+);
+INSERT INTO public.editorial_journalist_slots(slot_number) VALUES (1),(2),(3);
+DO $journalist_slot_backfill$
+DECLARE v_existing integer; v_row record;
+BEGIN
+  SELECT pg_catalog.count(*) INTO v_existing FROM public.editorial_roles
+   WHERE role='journalist' AND status IN ('pending_approval','active');
+  IF v_existing > 3 THEN
+    RAISE EXCEPTION 'Existing journalist assignments exceed the three-slot limit' USING ERRCODE='54000';
+  END IF;
+  FOR v_row IN
+    SELECT user_id, pg_catalog.row_number() OVER (ORDER BY user_id)::smallint AS slot_number
+      FROM public.editorial_roles
+     WHERE role='journalist' AND status IN ('pending_approval','active')
+     ORDER BY user_id
+  LOOP
+    UPDATE public.editorial_journalist_slots SET user_id=v_row.user_id
+     WHERE slot_number=v_row.slot_number;
+  END LOOP;
+END;
+$journalist_slot_backfill$;
 
 -- Outbox makes email invitation/session revocation retryable after the role
 -- transaction commits. A server-only worker calls Supabase Auth Admin API.
@@ -184,7 +205,7 @@ GRANT EXECUTE ON FUNCTION public.is_bbk_editor() TO authenticated;
 -- The client roles cannot mutate role/profile/invitation/audit/outbox/capacity tables.
 REVOKE ALL ON public.editorial_roles, public.editorial_profiles,
   public.editorial_invitations, public.editorial_role_audit,
-  public.editorial_auth_outbox, public.editorial_capacity_guard FROM PUBLIC, anon, authenticated, service_role;
+  public.editorial_auth_outbox, public.editorial_journalist_slots FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.editorial_roles, public.editorial_profiles,
   public.editorial_invitations, public.editorial_role_audit TO authenticated;
 GRANT SELECT ON public.editorial_roles, public.editorial_profiles,
@@ -195,7 +216,7 @@ ALTER TABLE public.editorial_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_role_audit ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.editorial_auth_outbox ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.editorial_capacity_guard ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.editorial_journalist_slots ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS editorial_roles_self_read ON public.editorial_roles;
 CREATE POLICY editorial_roles_self_or_editor_read ON public.editorial_roles FOR SELECT TO authenticated
   USING (user_id = (SELECT auth.uid()) OR public.is_bbk_editor());
@@ -241,8 +262,12 @@ BEGIN
     RAISE EXCEPTION 'Invitation email is invalid' USING ERRCODE = '22023';
   END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
-  UPDATE public.editorial_invitations SET status='expired'
-   WHERE status='pending' AND expires_at <= pg_catalog.now();
+  WITH expired AS (
+    UPDATE public.editorial_invitations SET status='expired'
+     WHERE status='pending' AND expires_at <= pg_catalog.now() RETURNING id
+  )
+  UPDATE public.editorial_journalist_slots s SET invitation_id=NULL
+   FROM expired e WHERE s.invitation_id=e.id;
   IF EXISTS (SELECT 1 FROM auth.users u
               WHERE pg_catalog.lower(pg_catalog.btrim(u.email))=v_email) THEN
     RAISE EXCEPTION 'This Auth identity already exists; operator review required before invitation' USING ERRCODE='55000';
@@ -270,7 +295,12 @@ BEGIN
     RAISE EXCEPTION 'Invitation email is invalid' USING ERRCODE='22023';
   END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
-  UPDATE public.editorial_invitations SET status='expired' WHERE status='pending' AND expires_at <= pg_catalog.now();
+  WITH expired AS (
+    UPDATE public.editorial_invitations SET status='expired'
+     WHERE status='pending' AND expires_at <= pg_catalog.now() RETURNING id
+  )
+  UPDATE public.editorial_journalist_slots s SET invitation_id=NULL
+   FROM expired e WHERE s.invitation_id=e.id;
   IF EXISTS (SELECT 1 FROM auth.users u
               WHERE pg_catalog.lower(pg_catalog.btrim(u.email))=v_email) THEN
     RAISE EXCEPTION 'This Auth identity already exists; operator review required before invitation' USING ERRCODE='55000';
@@ -291,27 +321,30 @@ $function$;
 CREATE FUNCTION public.bbk_invite_journalist(p_email text)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
-DECLARE v_id uuid; v_email text := pg_catalog.lower(pg_catalog.btrim(p_email)); v_reserved bigint;
+DECLARE v_id uuid; v_email text := pg_catalog.lower(pg_catalog.btrim(p_email)); v_slot smallint;
 BEGIN
   IF NOT public.is_bbk_editor() THEN RAISE EXCEPTION 'Active editor required' USING ERRCODE='42501'; END IF;
   IF v_email IS NULL OR v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' THEN
     RAISE EXCEPTION 'Invitation email is invalid' USING ERRCODE='22023';
   END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
-  UPDATE public.editorial_capacity_guard SET updated_at=pg_catalog.clock_timestamp() WHERE scope='journalist';
-  UPDATE public.editorial_invitations SET status='expired' WHERE status='pending' AND expires_at <= pg_catalog.now();
-  SELECT (SELECT pg_catalog.count(*) FROM public.editorial_roles
-           WHERE role='journalist' AND status IN ('pending_approval','active'))
-       + (SELECT pg_catalog.count(*) FROM public.editorial_invitations
-           WHERE target_role='journalist' AND status='pending' AND expires_at > pg_catalog.now())
-    INTO v_reserved;
-  IF v_reserved >= 3 THEN RAISE EXCEPTION 'All three journalist slots are active or reserved' USING ERRCODE='54000'; END IF;
+  WITH expired AS (
+    UPDATE public.editorial_invitations SET status='expired'
+     WHERE status='pending' AND expires_at <= pg_catalog.now() RETURNING id
+  )
+  UPDATE public.editorial_journalist_slots s SET invitation_id=NULL
+   FROM expired e WHERE s.invitation_id=e.id;
+  SELECT slot_number INTO v_slot FROM public.editorial_journalist_slots
+   WHERE invitation_id IS NULL AND user_id IS NULL
+   ORDER BY slot_number LIMIT 1 FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'All three journalist slots are active or reserved' USING ERRCODE='54000'; END IF;
   IF EXISTS (SELECT 1 FROM auth.users u
               WHERE pg_catalog.lower(pg_catalog.btrim(u.email))=v_email) THEN
     RAISE EXCEPTION 'This Auth identity already exists; operator review required before invitation' USING ERRCODE='55000';
   END IF;
   INSERT INTO public.editorial_invitations(email,target_role,created_by,expires_at)
   VALUES(v_email,'journalist',auth.uid(),pg_catalog.now()+interval '7 days') RETURNING id INTO v_id;
+  UPDATE public.editorial_journalist_slots SET invitation_id=v_id WHERE slot_number=v_slot;
   INSERT INTO public.editorial_auth_outbox(invitation_id,operation) VALUES(v_id,'send_invitation');
   INSERT INTO public.editorial_role_audit(actor_user_id,invitation_id,event,new_role,new_status)
   VALUES(auth.uid(),v_id,'journalist_invited','journalist','pending');
@@ -324,7 +357,7 @@ CREATE FUNCTION public.bbk_complete_editorial_onboarding(
   p_gender_detail text, p_phone text
 ) RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
-DECLARE v_inv public.editorial_invitations%ROWTYPE; v_email text; v_confirmed boolean; v_status text; v_role text; v_used bigint;
+DECLARE v_inv public.editorial_invitations%ROWTYPE; v_email text; v_confirmed boolean; v_status text; v_role text; v_slot smallint;
 BEGIN
   IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Authenticated invite recipient required' USING ERRCODE='42501'; END IF;
   IF NULLIF(pg_catalog.btrim(p_full_name),'') IS NULL OR pg_catalog.length(pg_catalog.btrim(p_full_name))>120
@@ -336,7 +369,6 @@ BEGIN
     RAISE EXCEPTION 'Onboarding profile fields are invalid' USING ERRCODE='22023';
   END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
-  UPDATE public.editorial_capacity_guard SET updated_at=pg_catalog.clock_timestamp() WHERE scope='journalist';
   SELECT pg_catalog.lower(pg_catalog.btrim(u.email)), u.email_confirmed_at IS NOT NULL
     INTO v_email, v_confirmed FROM auth.users u WHERE u.id=auth.uid() FOR SHARE;
   IF NOT FOUND OR NOT v_confirmed THEN RAISE EXCEPTION 'Confirmed Auth identity required' USING ERRCODE='42501'; END IF;
@@ -356,12 +388,9 @@ BEGIN
       OR EXISTS (SELECT 1 FROM public.editorial_roles WHERE role='assistant_chief_editor' AND status<>'terminated')
     ) THEN RAISE EXCEPTION 'Assistant Editor slot unavailable' USING ERRCODE='55000';
   ELSIF v_role='journalist' THEN
-    SELECT (SELECT pg_catalog.count(*) FROM public.editorial_roles
-             WHERE role='journalist' AND status IN ('pending_approval','active'))
-         + (SELECT pg_catalog.count(*) FROM public.editorial_invitations
-             WHERE target_role='journalist' AND status='pending' AND expires_at>pg_catalog.now() AND id<>v_inv.id)
-      INTO v_used;
-    IF v_used >= 3 THEN RAISE EXCEPTION 'All three journalist slots are active or reserved' USING ERRCODE='54000'; END IF;
+    SELECT slot_number INTO v_slot FROM public.editorial_journalist_slots
+     WHERE invitation_id=v_inv.id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Journalist invitation has no reserved capacity slot' USING ERRCODE='55000'; END IF;
     v_status := 'pending_approval';
   ELSE
     v_status := 'active';
@@ -369,6 +398,9 @@ BEGIN
   UPDATE public.editorial_invitations SET status='accepted',accepted_user_id=auth.uid(),accepted_at=pg_catalog.now()
    WHERE id=v_inv.id;
   INSERT INTO public.editorial_roles(user_id,role,status) VALUES(auth.uid(),v_role,v_status);
+  IF v_role='journalist' THEN
+    UPDATE public.editorial_journalist_slots SET invitation_id=NULL,user_id=auth.uid() WHERE slot_number=v_slot;
+  END IF;
   INSERT INTO public.editorial_profiles(user_id,full_name,age,gender,gender_detail,phone)
   VALUES(auth.uid(),pg_catalog.btrim(p_full_name),p_age,p_gender,NULLIF(pg_catalog.btrim(p_gender_detail),''),p_phone);
   INSERT INTO public.editorial_role_audit(actor_user_id,subject_user_id,invitation_id,event,new_role,new_status)
@@ -384,7 +416,6 @@ DECLARE v_old text;
 BEGIN
   IF NOT public.is_bbk_editor() THEN RAISE EXCEPTION 'Active editor required' USING ERRCODE='42501'; END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
-  UPDATE public.editorial_capacity_guard SET updated_at=pg_catalog.clock_timestamp() WHERE scope='journalist';
   SELECT status INTO v_old FROM public.editorial_roles
    WHERE user_id=p_user_id AND role='journalist' FOR UPDATE;
   IF NOT FOUND OR v_old<>'pending_approval' THEN RAISE EXCEPTION 'Journalist is not awaiting approval' USING ERRCODE='55000'; END IF;
@@ -407,11 +438,11 @@ BEGIN
   IF p_status IS NULL OR p_status NOT IN ('suspended','terminated') OR NULLIF(pg_catalog.btrim(p_note),'') IS NULL
      OR pg_catalog.length(p_note)>1000 THEN RAISE EXCEPTION 'Status or note invalid' USING ERRCODE='22023'; END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
-  UPDATE public.editorial_capacity_guard SET updated_at=pg_catalog.clock_timestamp() WHERE scope='journalist';
   SELECT status INTO v_old FROM public.editorial_roles
    WHERE user_id=p_user_id AND role='journalist' FOR UPDATE;
   IF NOT FOUND OR v_old='terminated' THEN RAISE EXCEPTION 'Journalist not found or already terminated' USING ERRCODE='P0002'; END IF;
   UPDATE public.editorial_roles SET status=p_status WHERE user_id=p_user_id;
+  UPDATE public.editorial_journalist_slots SET user_id=NULL WHERE user_id=p_user_id;
   v_event := CASE WHEN p_status='suspended' THEN 'journalist_suspended' ELSE 'journalist_terminated' END;
   INSERT INTO public.editorial_role_audit(actor_user_id,subject_user_id,event,old_role,old_status,new_role,new_status,note)
   VALUES(auth.uid(),p_user_id,v_event,'journalist',v_old,'journalist',p_status,pg_catalog.btrim(p_note));
