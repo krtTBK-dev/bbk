@@ -123,9 +123,9 @@ ORDER BY c.relname;
 -- Nama objek yang migration/rollback khususnya jangkakan.
 SELECT x.object_name, pg_catalog.to_regclass('public.' || x.object_name) AS existing_object
 FROM (VALUES
- ('editorial_roles'), ('editorial_articles'), ('editorial_media'),
+ ('editorial_roles'), ('editorial_categories'), ('editorial_articles'), ('editorial_media'),
  ('editorial_reviews'), ('editorial_site_content'), ('editorial_install_manifest'),
- ('public_editorial_articles'), ('public_site_content')
+ ('public_editorial_articles'), ('public_editorial_categories'), ('public_site_content')
 ) AS x(object_name)
 ORDER BY x.object_name;
 
@@ -149,9 +149,9 @@ Jika execution error/connection terputus, jangan ulang buta: periksa migration h
 ```sql
 SELECT x.object_name, pg_catalog.to_regclass('public.' || x.object_name) AS installed_object
 FROM (VALUES
- ('editorial_roles'), ('editorial_articles'), ('editorial_media'),
+ ('editorial_roles'), ('editorial_categories'), ('editorial_articles'), ('editorial_media'),
  ('editorial_reviews'), ('editorial_site_content'), ('editorial_install_manifest'),
- ('public_editorial_articles'), ('public_site_content')
+ ('public_editorial_articles'), ('public_editorial_categories'), ('public_site_content')
 ) AS x(object_name)
 ORDER BY x.object_name;
 
@@ -159,9 +159,35 @@ SELECT c.relname, c.relrowsecurity
 FROM pg_catalog.pg_class AS c
 JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public'
-  AND c.relname IN ('editorial_roles','editorial_articles','editorial_media',
+  AND c.relname IN ('editorial_roles','editorial_categories','editorial_articles','editorial_media',
                     'editorial_reviews','editorial_site_content','editorial_install_manifest')
 ORDER BY c.relname;
+
+SELECT policyname, schemaname, tablename, permissive, roles, cmd, qual, with_check
+FROM pg_catalog.pg_policies
+WHERE schemaname = 'public'
+  AND tablename IN (
+    'editorial_roles','editorial_categories','editorial_articles','editorial_media',
+    'editorial_reviews','editorial_site_content','editorial_install_manifest'
+  )
+ORDER BY tablename, policyname;
+
+SELECT expected.signature, p.oid::regprocedure AS installed_function,
+       owner_role.rolname AS owner, p.prosecdef, p.proconfig,
+       pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_execute,
+       pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_execute,
+       pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_execute
+FROM (VALUES
+  ('public.is_bbk_chief_editor()'),
+  ('public.save_editorial_category(jsonb)'),
+  ('public.deactivate_editorial_category(text)'),
+  ('public.save_editorial_change(jsonb,jsonb)'),
+  ('public.delete_editorial_article(text,text)'),
+  ('public.save_editorial_site_content(jsonb)')
+) AS expected(signature)
+LEFT JOIN pg_catalog.pg_proc AS p ON p.oid = pg_catalog.to_regprocedure(expected.signature)
+LEFT JOIN pg_catalog.pg_roles AS owner_role ON owner_role.oid = p.proowner
+ORDER BY expected.signature;
 
 SELECT policyname, schemaname, tablename, permissive, roles, cmd, qual, with_check
 FROM pg_catalog.pg_policies
@@ -185,7 +211,7 @@ JOIN storage.buckets AS b ON b.id = 'newsroom-media'
 WHERE m.id = '0004_editorial_baseline_hardened';
 ```
 
-Jangkaan: 8 nama objek wujud; keenam-enam jadual mempunyai `relrowsecurity=true`; tepat empat policy Storage dengan definition/roles yang disemak dalam migration; manifest mempunyai satu row; `storage_policy_oids` sama dengan `current_policy_oids`; bucket public `true`, limit `10485760`, MIME `image/jpeg,image/png,image/webp,image/gif`. Jika tak tepat: freeze writes dan pilih diagnosis/forward repair, jangan grant policy tambahan secara spontan.
+Jangkaan: kesemua 10 nama relasi wujud (7 jadual dan 3 view); ketujuh-tujuh jadual mempunyai `relrowsecurity=true`; tepat 6 policy `public` yang disenaraikan dan 4 policy Storage dengan definition/roles yang disemak dalam migration; manifest mempunyai satu row; `storage_policy_oids` sama dengan `current_policy_oids`; bucket public `true`, limit `10485760`, MIME `image/jpeg,image/png,image/webp,image/gif`. Keenam-enam fungsi RPC/helper wujud, owner `postgres`, `SECURITY DEFINER`, `search_path=pg_catalog`; `anon` dan `service_role` tiada EXECUTE, dan `authenticated` hanya EXECUTE fungsi yang memang diberi grant oleh migration. `ensure_rls` kekal enabled dan menunjuk `public.rls_auto_enable()` selepas remediation. Jika tak tepat: freeze writes dan pilih diagnosis/forward repair, jangan grant policy tambahan secara spontan.
 
 ## 6. Provision satu akaun Ketua Editor sahaja
 

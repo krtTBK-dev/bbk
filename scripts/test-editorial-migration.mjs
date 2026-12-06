@@ -101,6 +101,33 @@ try {
   await occupiedBucketDb.close();
 }
 
+// A pre-existing storage.objects policy can combine permissively with new
+// policies, so the fresh-baseline migration must refuse that unknown state.
+const occupiedStoragePolicyDb = new PGlite();
+try {
+  await occupiedStoragePolicyDb.exec(`
+    CREATE ROLE anon NOLOGIN;
+    CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    CREATE SCHEMA storage;
+    CREATE TABLE storage.buckets (
+      id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL,
+      file_size_limit bigint, allowed_mime_types text[],
+      created_at timestamptz NOT NULL DEFAULT pg_catalog.now()
+    );
+    CREATE TABLE storage.objects (id uuid PRIMARY KEY, bucket_id text NOT NULL, name text NOT NULL);
+    ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    CREATE POLICY preexisting_storage_policy ON storage.objects FOR ALL TO authenticated USING (true) WITH CHECK (true);
+  `);
+  await assert.rejects(occupiedStoragePolicyDb.exec(migration), /Existing storage.objects policies found/);
+  await occupiedStoragePolicyDb.exec('ROLLBACK');
+  assert.equal((await occupiedStoragePolicyDb.query("SELECT pg_catalog.to_regclass('public.editorial_roles') IS NULL AS absent")).rows[0].absent, true);
+  assert.equal((await occupiedStoragePolicyDb.query("SELECT count(*)::int AS n FROM storage.buckets WHERE id='newsroom-media'")).rows[0].n, 0);
+  console.log('PASS: migration refuses unknown pre-existing storage.objects policies atomically');
+} finally {
+  await occupiedStoragePolicyDb.close();
+}
+
 // Local rehearsal of the fail-closed function replacement and ACL transaction.
 const rlsAutoDb = new PGlite();
 try {
@@ -202,6 +229,12 @@ try {
       ('${officialId}','krtbukitkepayang@gmail.com',pg_catalog.now()),
       ('${strangerId}','someone-else@example.test',pg_catalog.now());
   `);
+  const storageServicePrivilegesBefore = (await db.query(`
+    SELECT pg_catalog.has_table_privilege('service_role','storage.objects','SELECT') AS select,
+           pg_catalog.has_table_privilege('service_role','storage.objects','INSERT') AS insert,
+           pg_catalog.has_table_privilege('service_role','storage.objects','UPDATE') AS update,
+           pg_catalog.has_table_privilege('service_role','storage.objects','DELETE') AS delete
+  `)).rows[0];
   await db.exec(migration);
   await db.exec(`INSERT INTO public.editorial_roles(user_id,role) VALUES ('${officialId}','chief_editor')`);
 
@@ -245,6 +278,26 @@ try {
   assert.equal((await db.query("SELECT pg_catalog.to_regprocedure('public.rls_auto_enable()') IS NULL AS absent")).rows[0].absent, true);
   const storagePolicyCount = await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_policies WHERE schemaname='storage' AND tablename='objects' AND policyname LIKE 'newsroom_media_%'");
   assert.equal(storagePolicyCount.rows[0].n, 4);
+  const storageAcl = (await db.query(`
+    SELECT pg_catalog.has_table_privilege('anon','storage.objects','SELECT') AS anon_select,
+           pg_catalog.has_table_privilege('anon','storage.objects','INSERT') AS anon_insert,
+           pg_catalog.has_table_privilege('anon','storage.objects','UPDATE') AS anon_update,
+           pg_catalog.has_table_privilege('anon','storage.objects','DELETE') AS anon_delete,
+           pg_catalog.has_table_privilege('authenticated','storage.objects','INSERT') AS auth_insert,
+           pg_catalog.has_table_privilege('authenticated','storage.objects','UPDATE') AS auth_update,
+           pg_catalog.has_table_privilege('authenticated','storage.objects','DELETE') AS auth_delete
+  `)).rows[0];
+  assert.deepEqual(storageAcl, {
+    anon_select: true, anon_insert: false, anon_update: false, anon_delete: false,
+    auth_insert: true, auth_update: true, auth_delete: true,
+  });
+  const storageServicePrivilegesAfter = (await db.query(`
+    SELECT pg_catalog.has_table_privilege('service_role','storage.objects','SELECT') AS select,
+           pg_catalog.has_table_privilege('service_role','storage.objects','INSERT') AS insert,
+           pg_catalog.has_table_privilege('service_role','storage.objects','UPDATE') AS update,
+           pg_catalog.has_table_privilege('service_role','storage.objects','DELETE') AS delete
+  `)).rows[0];
+  assert.deepEqual(storageServicePrivilegesAfter, storageServicePrivilegesBefore, 'migration must not alter service_role Storage ACL');
   assert.deepEqual((await db.query("SELECT public, file_size_limit, allowed_mime_types FROM storage.buckets WHERE id='newsroom-media'")).rows[0], {
     public: true, file_size_limit: 10485760, allowed_mime_types: ['image/jpeg','image/png','image/webp','image/gif'],
   });
@@ -321,9 +374,13 @@ try {
     assert.equal(deactivated.rows[0].category.active, false);
   });
   const categoryRows = await db.query("SELECT name, active FROM public.public_editorial_categories WHERE slug = 'liputan-khas-ujian'");
-  assert.equal(categoryRows.rows[0].name, 'Liputan Ujian Dikemas Kini');
-  assert.equal(categoryRows.rows[0].active, false);
-  console.log('PASS: category create/update/deactivate persists through Chief Editor RPC and public projection');
+  assert.equal(categoryRows.rows.length, 0, 'inactive categories must not appear in public view');
+  await asRole('authenticated', officialClaims, async () => {
+    const internalCategory = await db.query("SELECT name, active FROM public.editorial_categories WHERE slug = 'liputan-khas-ujian'");
+    assert.equal(internalCategory.rows[0].name, 'Liputan Ujian Dikemas Kini');
+    assert.equal(internalCategory.rows[0].active, false, 'Chief Editor retains access to inactive category');
+  });
+  console.log('PASS: inactive category hidden from public view but visible to Chief Editor');
 
   const first = article({ id: 'article-atomic-1', slug: 'atomic-1' });
   const firstReview = review('review-atomic-1', first.id);
@@ -354,10 +411,41 @@ try {
     // view must return only approved top-level and nested metadata fields.
     const publicArticle = article({
       id: 'article-public-1', slug: 'public-1', status: 'published',
-      extra: { publishedAt: new Date().toISOString(), title: 'Approved public title', contentLabel: 'kajian-sumber-awam' },
+      extra: {
+        publishedAt: new Date().toISOString(), title: 'Approved public title', contentLabel: 'kajian-sumber-awam',
+        heroImage: { url: '/private.jpg', imageSourceUrl: 'PRIVATE', notes: 'PRIVATE' },
+        additionalImages: ['/public-additional.jpg', { url: '/private-additional.jpg', imageSourceUrl: 'PRIVATE', sourceNotes: 'PRIVATE' }, ['/nested/private.jpg']],
+        publicSources: { label: 'Public source', sourceNotes: 'PRIVATE', internal: { notes: 'PRIVATE' } },
+        imageCaptions: ['Caption awam', { text: 'PRIVATE', notes: 'PRIVATE' }, ['PRIVATE']],
+        quote: { text: 'Petikan awam', speaker: 'Wakil', designation: { title: 'PRIVATE', notes: 'PRIVATE' }, sourceNotes: 'PRIVATE', nested: { imageSourceUrl: 'PRIVATE' } },
+      },
     });
     await rpcSave(publicArticle, review('review-public-1', publicArticle.id, 'published'));
-    const unpublished = { ...publicArticle, status: 'draft', publishedAt: undefined };
+    const sanitizedProjection = (await db.query("SELECT payload FROM public.public_editorial_articles WHERE slug='public-1'")).rows[0].payload;
+    assert.equal(Object.hasOwn(sanitizedProjection, 'heroImage'), false, 'object-valued heroImage must be omitted');
+    assert.deepEqual(sanitizedProjection.additionalImages, ['/public-additional.jpg']);
+    assert.equal(Object.hasOwn(sanitizedProjection, 'publicSources'), false, 'object-valued publicSources must be omitted');
+    assert.deepEqual(sanitizedProjection.imageCaptions, ['Caption awam']);
+    assert.deepEqual(sanitizedProjection.quote, { text: 'Petikan awam', speaker: 'Wakil' });
+    assert.doesNotMatch(JSON.stringify(sanitizedProjection), /PRIVATE|imageSourceUrl|sourceNotes/);
+
+    const safePublicArticle = {
+      ...publicArticle,
+      heroImage: '/public-hero.jpg',
+      additionalImages: ['/public-additional.jpg'],
+      publicSources: 'Dokumen awam KRT',
+      imageCaptions: ['Kapsyen awam'],
+      quote: { text: 'Kenyataan awam', speaker: 'Wakil KRT', designation: 'Jurucakap' },
+    };
+    await rpcSave(safePublicArticle, review('review-public-safe', publicArticle.id, 'edited'));
+    const allowlistedProjection = (await db.query("SELECT payload FROM public.public_editorial_articles WHERE slug='public-1'")).rows[0].payload;
+    assert.equal(allowlistedProjection.heroImage, '/public-hero.jpg');
+    assert.deepEqual(allowlistedProjection.additionalImages, ['/public-additional.jpg']);
+    assert.equal(allowlistedProjection.publicSources, 'Dokumen awam KRT');
+    assert.deepEqual(allowlistedProjection.imageCaptions, ['Kapsyen awam']);
+    assert.deepEqual(allowlistedProjection.quote, { text: 'Kenyataan awam', speaker: 'Wakil KRT', designation: 'Jurucakap' });
+
+    const unpublished = { ...safePublicArticle, status: 'draft', publishedAt: undefined };
     await rpcSave(unpublished, review('review-unpublish', publicArticle.id, 'edited'));
     assert.equal((await db.query("SELECT count(*)::int AS n FROM public.public_editorial_articles WHERE slug='public-1'")).rows[0].n, 0);
     const scheduled = { ...unpublished, status: 'scheduled', scheduledAt: '2099-01-01T00:00:00Z' };
@@ -414,14 +502,25 @@ try {
     assert.equal(site.rows[0].payload.announcements.length, 1);
     assert.equal(site.rows[0].payload.announcements[0].text, 'Pengumuman umum');
     assert.equal((await db.query("SELECT count(*)::int AS n FROM storage.objects WHERE bucket_id='newsroom-media'")).rows[0].n, 1);
-    await assert.rejects(db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','anonymous.png')"), /row-level security policy/);
+    await assert.rejects(db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','anonymous.png')"), /permission denied/);
+    await assert.rejects(db.query("UPDATE storage.objects SET name='anonymous-update.png' WHERE name='editorial/test.png'"), /permission denied/);
+    await assert.rejects(db.query("DELETE FROM storage.objects WHERE name='editorial/test.png'"), /permission denied/);
   });
   await asRole('authenticated', strangerClaims, async () => {
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM storage.objects WHERE bucket_id='newsroom-media'")).rows[0].n, 1, 'public-read policy applies to authenticated non-editor too');
     await assert.rejects(db.query("INSERT INTO storage.objects(bucket_id,name) VALUES ('newsroom-media','stranger.png')"), /row-level security policy/);
+    assert.equal((await db.query("UPDATE storage.objects SET name='stranger-update.png' WHERE name='editorial/test.png' RETURNING id")).rows.length, 0);
+    assert.equal((await db.query("DELETE FROM storage.objects WHERE name='editorial/test.png' RETURNING id")).rows.length, 0);
+  });
+  await asRole('authenticated', officialClaims, async () => {
+    const updated = await db.query("UPDATE storage.objects SET name='editorial/updated.png' WHERE name='editorial/test.png' RETURNING name");
+    assert.equal(updated.rows[0].name, 'editorial/updated.png');
+    const deleted = await db.query("DELETE FROM storage.objects WHERE name='editorial/updated.png' RETURNING id");
+    assert.equal(deleted.rows.length, 1);
   });
   console.log('PASS: site settings/announcements persist through guarded RPC; public view filters inactive notices');
   console.log('PASS: delete RPC soft-deletes article and atomically records review; audit failure rolls back soft-delete');
-  console.log('PASS: Storage bucket restricts object writes to Chief Editor and allows public reads');
+  console.log('PASS: Storage ACL/RLS matrix — anon read-only; authenticated non-editor read-only; Chief Editor insert/update/delete');
 
   await asRole('anon', null, async () => {
     const publicRow = await db.query("SELECT payload FROM public.public_editorial_articles WHERE slug='public-1'");
@@ -437,7 +536,7 @@ try {
 
   await asRole('authenticated', officialClaims, async () => {
     assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_articles')).rows[0].n, 2);
-    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 6);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_reviews')).rows[0].n, 7);
   });
 
   console.log('PASS: candidate migration applies in isolated PGlite PostgreSQL');
@@ -446,7 +545,7 @@ try {
   console.log('PASS: direct table writes denied; other authenticated user cannot alter editor article');
   console.log('PASS: article+review RPC is atomic on review failure');
   console.log('PASS: publish → unpublish → schedule → republish updates persistence and public projection');
-  console.log('PASS: public projection excludes internal fields and sanitizes recordMeta');
+  console.log('PASS: public projection excludes internal fields, sanitizes recordMeta, and strips nested JSON keys from media/source/caption/quote fields');
 
   await assert.rejects(db.exec(rollback), /Editorial data exists; destructive rollback refused/);
   await db.exec('ROLLBACK');
@@ -460,7 +559,14 @@ try {
   assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_articles') IS NULL AS gone")).rows[0].gone, true);
   assert.equal((await db.query("SELECT pg_catalog.to_regclass('public.editorial_install_manifest') IS NULL AS gone")).rows[0].gone, true);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM auth.users')).rows[0].n, 2);
-  console.log('PASS: rollback succeeds with original Storage policy definitions and retains Auth accounts');
+  const anonStoragePrivilegesAfterRollback = (await db.query(`
+    SELECT pg_catalog.has_table_privilege('anon','storage.objects','SELECT') AS can_select,
+           pg_catalog.has_table_privilege('anon','storage.objects','INSERT') AS can_insert,
+           pg_catalog.has_table_privilege('anon','storage.objects','UPDATE') AS can_update,
+           pg_catalog.has_table_privilege('anon','storage.objects','DELETE') AS can_delete
+  `)).rows[0];
+  assert.deepEqual(anonStoragePrivilegesAfterRollback, { can_select: true, can_insert: false, can_update: false, can_delete: false });
+  console.log('PASS: rollback removes baseline but retains anon Storage read-only hardening and Auth accounts');
 
   // Reinstall in the isolated PGlite instance to exercise rollback refusal paths.
   await db.exec(migration);

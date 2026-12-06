@@ -4,6 +4,8 @@
 -- objects and confirm editorial tables/content and the Storage bucket are empty
 -- and site settings remain at their initial values. Otherwise restore from
 -- the approved snapshot or ship a forward repair; do not drop live content.
+-- The anon Storage write revocation is intentional hardening and is retained
+-- after rollback; this file never restores anon INSERT/UPDATE/DELETE rights.
 
 BEGIN;
 
@@ -22,6 +24,12 @@ BEGIN
      OR pg_catalog.to_regclass('storage.buckets') IS NULL
      OR pg_catalog.to_regclass('storage.objects') IS NULL THEN
     RAISE EXCEPTION 'Expected 0004 objects are incomplete; stop and inspect manually';
+  END IF;
+
+  IF pg_catalog.has_table_privilege('anon', 'storage.objects', 'INSERT')
+     OR pg_catalog.has_table_privilege('anon', 'storage.objects', 'UPDATE')
+     OR pg_catalog.has_table_privilege('anon', 'storage.objects', 'DELETE') THEN
+    RAISE EXCEPTION 'Anon Storage write privileges are present; refusing rollback';
   END IF;
 
   -- Refuse changed/replaced buckets or policies. Policy OIDs in the manifest

@@ -21,6 +21,20 @@ BEGIN
   IF EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'newsroom-media') THEN
     RAISE EXCEPTION 'newsroom-media bucket already exists; stop and inspect ownership';
   END IF;
+  -- Storage policies are permissive by default and combine with OR. Refuse an
+  -- unknown policy baseline rather than let a pre-existing policy widen access
+  -- to the new public bucket or weaken the Chief Editor write boundary.
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_policy
+    WHERE polrelid = 'storage.objects'::regclass
+  ) THEN
+    RAISE EXCEPTION 'Existing storage.objects policies found; inspect before installing newsroom-media policies';
+  END IF;
+  IF NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'UPDATE')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'storage.objects', 'DELETE') THEN
+    RAISE EXCEPTION 'Authenticated Storage DML grants are missing; inspect platform grants before continuing';
+  END IF;
 END;
 $bucket_preflight$;
 
@@ -207,6 +221,10 @@ BEGIN
     RAISE EXCEPTION 'Susunan kategori di luar julat' USING ERRCODE = '22023';
   END IF;
 
+  -- Serialize all category mutations before reading active-category invariants.
+  -- The xact lock is held until commit/rollback, including concurrent sessions.
+  PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 4);
+
   SELECT c.slug INTO v_old_slug FROM public.editorial_categories AS c WHERE c.id = v_id;
   IF FOUND AND v_old_slug <> v_slug AND EXISTS (
     SELECT 1 FROM public.editorial_articles AS a
@@ -251,6 +269,9 @@ BEGIN
   IF NULLIF(pg_catalog.btrim(p_category_id), '') IS NULL OR pg_catalog.length(p_category_id) > 120 THEN
     RAISE EXCEPTION 'ID kategori tidak sah' USING ERRCODE = '22023';
   END IF;
+  -- Use the same transaction-scoped lock as save_editorial_category so the
+  -- last-active-category check cannot race with another category mutation.
+  PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 4);
   IF (SELECT pg_catalog.count(*) FROM public.editorial_categories WHERE active IS TRUE) <= 1
      AND EXISTS (SELECT 1 FROM public.editorial_categories WHERE id = p_category_id AND active IS TRUE) THEN
     RAISE EXCEPTION 'Sekurang-kurangnya satu kategori mesti kekal aktif' USING ERRCODE = '55000';
@@ -524,7 +545,8 @@ CREATE POLICY editorial_categories_chief_editor_read
 
 CREATE VIEW public.public_editorial_categories WITH (security_barrier = true) AS
 SELECT id, name, slug, bureau_id, description, active, sort_order
-FROM public.editorial_categories;
+FROM public.editorial_categories
+WHERE active IS TRUE;
 ALTER VIEW public.public_editorial_categories OWNER TO postgres;
 REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_categories
   FROM PUBLIC, anon, authenticated, service_role;
@@ -593,14 +615,42 @@ SELECT a.id, a.slug, a.published_at,
          SELECT pg_catalog.jsonb_object_agg(kv.key, kv.value)
          FROM pg_catalog.jsonb_each(a.payload) AS kv(key, value)
          WHERE kv.key = ANY (ARRAY[
-           'title','summary','body','category','bureauId','reporterName',
-           'heroImage','imageCredit','additionalImages','coverageDate',
-           'createdAt','updatedAt','publicSources','correctionNote','correctedAt',
-           'contentLabel',
-           'editorPick','lead','specialReport','photoStory','sponsored',
-           'videoUrl','quote','recordDate','recordKind','imageCaptions'
+           'title','summary','body','category','bureauId',
+           'imageCredit','coverageDate','createdAt','updatedAt',
+           'correctionNote','correctedAt','contentLabel',
+           'videoUrl','recordDate','recordKind'
          ])
        ), '{}'::jsonb)
+       -- These fields accept nested JSON at write time, so project them with
+       -- type checks and per-field allowlists rather than copying raw values.
+       || pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+         'heroImage', CASE
+           WHEN pg_catalog.jsonb_typeof(a.payload->'heroImage') = 'string'
+           THEN a.payload->'heroImage' END,
+         'additionalImages', CASE
+           WHEN pg_catalog.jsonb_typeof(a.payload->'additionalImages') = 'array' THEN COALESCE((
+             SELECT pg_catalog.jsonb_agg(img.value ORDER BY img.ordinality)
+             FROM pg_catalog.jsonb_array_elements(a.payload->'additionalImages') WITH ORDINALITY AS img(value, ordinality)
+             WHERE pg_catalog.jsonb_typeof(img.value) = 'string'
+           ), '[]'::jsonb) END,
+         'publicSources', CASE
+           WHEN pg_catalog.jsonb_typeof(a.payload->'publicSources') = 'string'
+           THEN a.payload->'publicSources' END,
+         'imageCaptions', CASE
+           WHEN pg_catalog.jsonb_typeof(a.payload->'imageCaptions') = 'array' THEN COALESCE((
+             SELECT pg_catalog.jsonb_agg(caption.value ORDER BY caption.ordinality)
+             FROM pg_catalog.jsonb_array_elements(a.payload->'imageCaptions') WITH ORDINALITY AS caption(value, ordinality)
+             WHERE pg_catalog.jsonb_typeof(caption.value) = 'string'
+           ), '[]'::jsonb) END,
+         'quote', CASE
+           WHEN pg_catalog.jsonb_typeof(a.payload->'quote') = 'object' THEN NULLIF(
+             pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+               'text', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{quote,text}') = 'string' THEN a.payload #> '{quote,text}' END,
+               'speaker', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{quote,speaker}') = 'string' THEN a.payload #> '{quote,speaker}' END,
+               'designation', CASE WHEN pg_catalog.jsonb_typeof(a.payload #> '{quote,designation}') = 'string' THEN a.payload #> '{quote,designation}' END
+             )), '{}'::jsonb)
+         END
+       ))
        || CASE
          WHEN pg_catalog.jsonb_typeof(a.payload->'recordMeta') = 'object' THEN
            CASE
@@ -633,8 +683,23 @@ REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_articles
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
 
--- Public reads are intentional for published image assets; only the one
--- authenticated Chief Editor may create, update, or remove objects in this bucket.
+-- Public reads are intentional for published image assets. Authenticated roles
+-- need table privileges for Storage API calls, but RLS below limits writes to
+-- the Chief Editor. Anon retains SELECT only; service_role grants are untouched.
+REVOKE INSERT, UPDATE, DELETE ON TABLE storage.objects FROM anon;
+GRANT SELECT ON TABLE storage.objects TO anon, authenticated;
+GRANT INSERT, UPDATE, DELETE ON TABLE storage.objects TO authenticated;
+DO $storage_acl_verify$
+BEGIN
+  IF pg_catalog.has_table_privilege('anon', 'storage.objects', 'INSERT')
+     OR pg_catalog.has_table_privilege('anon', 'storage.objects', 'UPDATE')
+     OR pg_catalog.has_table_privilege('anon', 'storage.objects', 'DELETE')
+     OR NOT pg_catalog.has_table_privilege('anon', 'storage.objects', 'SELECT') THEN
+    RAISE EXCEPTION 'Anon Storage privileges are not read-only; stop';
+  END IF;
+END;
+$storage_acl_verify$;
+
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES ('newsroom-media', 'newsroom-media', true, 10485760, ARRAY['image/jpeg','image/png','image/webp','image/gif']);
 DO $storage_preflight$
