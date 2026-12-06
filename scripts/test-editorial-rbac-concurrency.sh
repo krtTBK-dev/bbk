@@ -78,6 +78,9 @@ UPDATE public.editorial_journalist_slots SET user_id='$j1' WHERE slot_number=1;
 UPDATE public.editorial_journalist_slots SET user_id='$j2' WHERE slot_number=2;
 COMMIT;
 SQL
+baseline_slot_state="$(psqlx -c "SELECT (SELECT count(*) FROM public.editorial_journalist_slots WHERE user_id IS NOT NULL)||','||(SELECT count(*) FROM public.editorial_journalist_slots WHERE invitation_id IS NOT NULL)")"
+echo "EVIDENCE SQL: initial journalist slot ledger (assigned,reserved) -> $baseline_slot_state"
+[[ "$baseline_slot_state" == '2,0' ]] || { echo 'FAIL: initial journalist slot backfill fixture is inconsistent' >&2; exit 1; }
 seeded=1
 
 auth_call() {
@@ -142,6 +145,10 @@ race_pair() {
   [[ $s1 -eq 0 ]] && successes=$((successes+1)) || failures=$((failures+1))
   [[ $s2 -eq 0 ]] && successes=$((successes+1)) || failures=$((failures+1))
   if [[ $successes -ne 1 || $failures -ne 1 ]]; then
+    if [[ "$label" == 'third journalist slot reservation' ]]; then
+      psqlx -c "SELECT 'SLOT|'||slot_number||'|'||COALESCE(invitation_id::text,'-')||'|'||COALESCE(user_id::text,'-') FROM public.editorial_journalist_slots ORDER BY slot_number" >&2
+      psqlx -c "SELECT 'CAPACITY|'||(SELECT count(*) FROM public.editorial_roles WHERE role='journalist' AND status IN ('pending_approval','active'))||'|'||(SELECT count(*) FROM public.editorial_invitations WHERE target_role='journalist' AND status='pending')" >&2
+    fi
     cat "$dir"/*.out "$dir"/*.err >&2
     rm -rf "$dir"
     echo "FAIL: $label expected exactly one commit and one SQL refusal; got success=$successes failure=$failures" >&2
