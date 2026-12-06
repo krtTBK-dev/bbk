@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { categories, initialNewsroomState } from '../lib/data';
 import { publicFallbackArticles } from '../lib/public-fallback';
 
 const publicRoutes = [
@@ -6,6 +7,16 @@ const publicRoutes = [
   '/kategori/berita-komuniti', '/tentang-kami', '/aduan',
   '/hubungi-editor', '/laporan-khas', '/polisi-editorial', '/polisi-privasi',
 ];
+
+test('a successful empty Supabase response replaces the temporary snapshot', async ({ page }) => {
+  test.skip(process.env.BBK_E2E_MOCK_BACKEND !== '1', 'Run this case with BBK_E2E_MOCK_BACKEND=1.');
+  await page.route('**/api/editorial/articles', (route) => route.fulfill({ json: { articles: [] } }));
+  await page.route('**/api/editorial/site-content', (route) => route.fulfill({ json: { settings: initialNewsroomState.settings, announcements: [] } }));
+  await page.route('**/api/editorial/categories', (route) => route.fulfill({ json: { categories } }));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toBeVisible();
+  await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false })).toHaveCount(0);
+});
 
 test('homepage restores the checked-in public edition without Supabase', async ({ page }) => {
   const runtimeErrors: string[] = [];

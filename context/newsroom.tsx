@@ -123,9 +123,9 @@ function now() {
 }
 
 export function NewsroomProvider({ children }: { children: ReactNode }) {
-  // Keep the last checked-in public content visible on first render and when
-  // the editorial backend is unavailable or has no published rows. Supabase
-  // replaces this snapshot only when it returns actual public content.
+  // Keep the checked-in snapshot visible on first render and when the
+  // editorial backend is unavailable. Any successful Supabase response,
+  // including an empty publication list, becomes authoritative.
   const [state, setState] = useState<NewsroomState>(() => ({
     ...initialNewsroomState,
     categories: defaultCategories,
@@ -139,13 +139,9 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const [storageConfigured, setStorageConfigured] = useState<boolean | null>(backendEnabled ? null : false);
   const [activeRole, setActiveRoleState] = useState<'editor' | 'reporter'>('editor');
   const [activeReporterId, setActiveReporterIdState] = useState('reporter-1');
-  const articlesRef = useRef(state.articles);
-  const announcementsRef = useRef(state.announcements);
   const mediaRef = useRef(state.media);
   const reviewsRef = useRef(state.reviews);
 
-  useEffect(() => { articlesRef.current = state.articles; }, [state.articles]);
-  useEffect(() => { announcementsRef.current = state.announcements; }, [state.announcements]);
   useEffect(() => { mediaRef.current = state.media; }, [state.media]);
   useEffect(() => { reviewsRef.current = state.reviews; }, [state.reviews]);
 
@@ -170,27 +166,22 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
           throw new Error('Backend memulangkan struktur kandungan/kategori yang tidak sah; data terakhir dikekalkan.');
         }
         if (cancelled) return;
-        const articles = articlePayload.articles;
-        const preserveLastArticles = articles.length === 0 && articlesRef.current.length > 0;
-        const preserveLastAnnouncements = content.announcements.length === 0 && announcementsRef.current.length > 0;
         const useDefaultCategories = categoryPayload.categories.length === 0;
         setState((current) => ({
           ...current,
-          articles: preserveLastArticles ? current.articles : articles,
+          // A successful Supabase response is authoritative, including a valid
+          // empty result. The public snapshot is only for disabled/unavailable
+          // backend states; it must not masquerade as persisted editorial data.
+          articles: articlePayload.articles!,
           categories: useDefaultCategories ? defaultCategories : categoryPayload.categories!,
           settings: content.settings!,
-          announcements: preserveLastAnnouncements ? current.announcements : content.announcements!,
+          announcements: content.announcements!,
         }));
-        const preservedSnapshot = preserveLastArticles || preserveLastAnnouncements || useDefaultCategories;
-        setPublicContentSource(preservedSnapshot ? 'snapshot' : 'supabase');
-        setBackendAvailability(preservedSnapshot ? 'unavailable' : 'ready');
-        setStorageError(preserveLastArticles
-          ? 'Backend memulangkan senarai artikel kosong; snapshot awam dikekalkan supaya kandungan sedia ada tidak hilang.'
-          : preserveLastAnnouncements
-            ? 'Backend memulangkan senarai pengumuman kosong; snapshot awam dikekalkan.'
-            : useDefaultCategories
-              ? 'Backend memulangkan kategori kosong; taksonomi portal sedia ada dikekalkan.'
-              : '');
+        setPublicContentSource('supabase');
+        setBackendAvailability(useDefaultCategories ? 'unavailable' : 'ready');
+        setStorageError(useDefaultCategories
+          ? 'Backend memulangkan kategori kosong; taksonomi portal sementara dikekalkan sehingga kategori disimpan di Supabase.'
+          : '');
         if (window.location.pathname.startsWith('/admin')) {
           try {
             const [mediaResponse, reviewResponse] = await Promise.all([

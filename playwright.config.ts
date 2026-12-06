@@ -3,6 +3,8 @@ import { defineConfig } from '@playwright/test';
 const port = 3100;
 const baseURL = process.env.BBK_E2E_LOCAL_URL || `http://127.0.0.1:${port}`;
 const localEditorTarget = process.env.BBK_E2E_TARGET === 'local';
+const mockBackend = process.env.BBK_E2E_MOCK_BACKEND === '1';
+if (mockBackend && localEditorTarget) throw new Error('Mock backend mode cannot be combined with local-editor E2E.');
 
 if (localEditorTarget) {
   const localProjectRef = process.env.BBK_E2E_PROJECT_REF ?? '';
@@ -56,8 +58,8 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       NEXT_PUBLIC_SITE_URL: baseURL,
-      NEXT_PUBLIC_SUPABASE_URL: localEditorTarget ? process.env.BBK_E2E_SUPABASE_URL ?? '' : '',
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: localEditorTarget ? process.env.BBK_E2E_SUPABASE_ANON_KEY ?? '' : '',
+      NEXT_PUBLIC_SUPABASE_URL: localEditorTarget ? process.env.BBK_E2E_SUPABASE_URL ?? '' : mockBackend ? 'https://bbk-e2e.invalid' : '',
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: localEditorTarget ? process.env.BBK_E2E_SUPABASE_ANON_KEY ?? '' : mockBackend ? 'bbk-e2e-only-not-a-secret' : '',
       SUPABASE_URL: '',
       SUPABASE_SERVICE_ROLE_KEY: '',
     },
