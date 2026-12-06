@@ -230,8 +230,25 @@ auth_call "$chief" "$chief_email" "SELECT public.bbk_set_assistant_chief_status(
 chief_status_acl="$(psqlx -c "SELECT (NOT has_function_privilege('authenticated','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE') AND has_function_privilege('service_role','public.bbk_set_chief_editor_status(uuid,text,text)','EXECUTE'))::text")"
 [[ "$chief_status_acl" == true ]] || { echo 'FAIL: Chief suspension RPC is not service_role-only' >&2; exit 1; }
 expect_auth_sqlstate 'authenticated editor cannot suspend Chief' "$chief" "$chief_email" "SELECT public.bbk_set_chief_editor_status('$chief','suspended','denial test')" '42501'
-chief_suspend_output="$(service_call "SELECT public.bbk_set_chief_editor_status('$chief','suspended','operator suspension test')")"
-echo "EVIDENCE CHIEF SUSPEND RPC: ${chief_suspend_output//$'\n'/;}"
+chief_suspend_log="$(mktemp)"
+chief_suspend_rc=0
+psqlx >"$chief_suspend_log" 2>&1 <<SQL || chief_suspend_rc=$?
+\set VERBOSITY verbose
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT set_config('request.jwt.claim.role','service_role',true);
+SELECT set_config('request.jwt.claim.sub','',true);
+SELECT set_config('request.jwt.claims','{"role":"service_role","sub":""}',true);
+SELECT public.bbk_set_chief_editor_status('$chief','suspended','operator suspension test');
+SELECT 'SAME_TRANSACTION_STATUS='||role||':'||status FROM public.editorial_roles WHERE user_id='$chief';
+COMMIT;
+\echo TRANSACTION_RESULT=COMMIT
+SELECT 'POST_COMMIT_STATUS='||role||':'||status FROM public.editorial_roles WHERE user_id='$chief';
+SQL
+chief_suspend_output="$(tr '\n' ';' <"$chief_suspend_log")"
+echo "EVIDENCE CHIEF SUSPEND EXIT=${chief_suspend_rc} TRANSCRIPT=${chief_suspend_output}"
+rm -f "$chief_suspend_log"
+[[ "$chief_suspend_rc" -eq 0 ]] || { echo 'FAIL: Chief suspension RPC transaction failed' >&2; exit 1; }
 chief_status_after_suspend="$(psqlx -c "SELECT role||':'||status FROM public.editorial_roles WHERE user_id='$chief'")"
 chief_access_probe="$(auth_call "$chief" "$chief_email" "SELECT (SELECT status FROM public.editorial_roles WHERE user_id=auth.uid())||'|'||public.is_bbk_chief_editor()" 2>/dev/null)"
 chief_access="$(printf '%s\n' "$chief_access_probe" | grep '|' | tail -n 1 | awk -F'|' '{print $2}')"
