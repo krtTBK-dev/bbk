@@ -118,7 +118,7 @@ expect_auth_sqlstate() {
   if auth_call "$uid" "$email" "$query" >"$file" 2>&1; then
     rm -f "$file"; echo "FAIL: $label unexpectedly succeeded" >&2; return 1
   fi
-  state="$(grep -hE 'ERROR:' "$file" | sed -nE 's/.*ERROR: *([0-9A-Z]{5}).*/\\1/p' | head -n1)"
+  state="$(grep -hE 'ERROR:' "$file" | sed -nE 's/.*ERROR: *([0-9A-Z]{5}).*/\1/p' | head -n1)"
   rm -f "$file"
   [[ "$state" == "$expected" ]] || { echo "FAIL: $label returned SQLSTATE $state, expected $expected" >&2; return 1; }
   echo "EVIDENCE SQLSTATE: $label -> $state"
