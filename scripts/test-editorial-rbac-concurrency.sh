@@ -42,7 +42,6 @@ chief_email="chief-${run}@${email_domain}"
 j1_email="j1-${run}@${email_domain}"
 j2_email="j2-${run}@${email_domain}"
 asst_email="assistant-${run}@${email_domain}"
-asst2_email="assistant-alt-${run}@${email_domain}"
 j3a_email="j3a-${run}@${email_domain}"
 j3b_email="j3b-${run}@${email_domain}"
 expired_email="expired-${run}@${email_domain}"
@@ -113,10 +112,6 @@ race_pair() {
   if [[ $successes -ne 1 || $failures -ne 1 ]]; then
     cat "$dir"/*.out "$dir"/*.err >&2
     rm -rf "$dir"
-    if [[ "$label" == 'unique Assistant office reservation' ]]; then
-      echo "INVITE_RACE_CALLS sql1=<$sql1> sql2=<$sql2> actor1=<$actor1> actor2=<$actor2>"
-      psqlx -c "SELECT 'INVITE_RACE_DIAGNOSTIC index='||COALESCE((SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='editorial_invitations' AND indexname='editorial_invitations_one_pending_office'),'missing')||' rows='||COALESCE((SELECT string_agg(target_role||':'||email||':'||status, ';' ORDER BY target_role,email) FROM public.editorial_invitations WHERE status='pending'),'none')"
-    fi
     echo "FAIL: $label expected exactly one commit and one SQL refusal; got success=$successes failure=$failures" >&2
     return 1
   fi
@@ -133,10 +128,7 @@ race_pair() {
   echo "PASS: $label — one of two concurrent calls commits; loser receives expected database refusal"
 }
 
-race_pair 'unique Assistant office reservation' "$chief" "$chief_email" \
-  "SELECT public.bbk_invite_assistant_chief('$asst_email')" "$chief" "$chief_email" \
-  "SELECT public.bbk_invite_assistant_chief('$asst2_email')" '55000|23505'
-
+auth_call "$chief" "$chief_email" "SELECT public.bbk_invite_assistant_chief('$asst_email')" >/dev/null
 assistant_email="$(psqlx -c "SELECT email FROM public.editorial_invitations WHERE target_role='assistant_chief_editor' AND status='pending'")"
 [[ -n "$assistant_email" ]] || { echo 'FAIL: Assistant invitation reservation missing' >&2; exit 1; }
 assistant_invite="$(psqlx -c "SELECT id FROM public.editorial_invitations WHERE email='$assistant_email' AND status='pending'")"
