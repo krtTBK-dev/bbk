@@ -321,7 +321,7 @@ $function$;
 CREATE FUNCTION public.bbk_invite_journalist(p_email text)
 RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
-DECLARE v_id uuid; v_email text := pg_catalog.lower(pg_catalog.btrim(p_email)); v_slot smallint;
+DECLARE v_id uuid; v_email text := pg_catalog.lower(pg_catalog.btrim(p_email)); v_slot smallint; v_slot_rows integer;
 BEGIN
   IF NOT public.is_bbk_editor() THEN RAISE EXCEPTION 'Active editor required' USING ERRCODE='42501'; END IF;
   IF v_email IS NULL OR v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' THEN
@@ -346,7 +346,9 @@ BEGIN
   VALUES(v_email,'journalist',auth.uid(),pg_catalog.now()+interval '7 days') RETURNING id INTO v_id;
   UPDATE public.editorial_journalist_slots SET invitation_id=v_id
    WHERE slot_number=v_slot AND invitation_id IS NULL AND user_id IS NULL;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Journalist slot was concurrently reserved' USING ERRCODE='54000'; END IF;
+  GET DIAGNOSTICS v_slot_rows = ROW_COUNT;
+  IF v_slot_rows <> 1 THEN RAISE EXCEPTION 'Journalist slot was concurrently reserved' USING ERRCODE='54000'; END IF;
+  RAISE NOTICE 'JOURNALIST_SLOT_CLAIM invitation=% slot=% email=%',v_id,v_slot,v_email;
   INSERT INTO public.editorial_auth_outbox(invitation_id,operation) VALUES(v_id,'send_invitation');
   INSERT INTO public.editorial_role_audit(actor_user_id,invitation_id,event,new_role,new_status)
   VALUES(auth.uid(),v_id,'journalist_invited','journalist','pending');
