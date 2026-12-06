@@ -100,7 +100,7 @@ interface NewsroomContextValue extends NewsroomState {
   toggleAnnouncement: (id: string) => Promise<boolean>;
   deleteAnnouncement: (id: string) => Promise<boolean>;
   addMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly'>) => Promise<boolean>;
-  uploadMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly' | 'url'>, file: File) => Promise<boolean>;
+  uploadMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly' | 'url'>, file: File, replaceId?: string) => Promise<boolean>;
   deleteMedia: (id: string) => Promise<boolean>;
   trackEvent: (event: Pick<AnalyticsEvent, 'type' | 'articleId' | 'platform'>) => void;
   addMessage: (message: Pick<NewsroomMessage, 'type' | 'name' | 'contact' | 'subject' | 'message' | 'articleSlug' | 'attachments'>) => void;
@@ -300,8 +300,8 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       category: input.category, bureauId: input.bureauId,
       reporterId: backendEnabled ? 'chief-editor' : reporterId,
       reporterName: backendEnabled ? 'Ketua Editor' : reporter?.name ?? 'Wartawan',
-      heroImage: input.heroImage || '/images/ruang-komuniti.jpg',
-      imageCredit: input.imageCredit || 'Kredit gambar belum ditetapkan',
+      heroImage: input.heroImage?.trim() ?? '',
+      imageCredit: input.imageCredit?.trim() ?? '',
       additionalImages: existing?.additionalImages ?? [], coverageDate: input.coverageDate,
       createdAt: existing?.createdAt ?? timestamp, updatedAt: timestamp,
       status: submit ? 'pending_review' : 'draft', sources: input.sources,
@@ -456,16 +456,22 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const uploadMedia: NewsroomContextValue['uploadMedia'] = useCallback(async (asset, file) => {
+  const uploadMedia: NewsroomContextValue['uploadMedia'] = useCallback(async (asset, file, replaceId) => {
     if (!backendEnabled) { setStorageError('Muat naik media memerlukan backend editorial.'); return false; }
     const form = new FormData();
     form.set('file', file);
     Object.entries(asset).forEach(([key, value]) => form.set(key, String(value)));
+    if (replaceId) form.set('replaceId', replaceId);
     try {
       const response = await fetch('/api/editorial/media', { method: 'POST', body: form });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Muat naik media gagal.');
-      setState((current) => ({ ...current, media: [result.asset as MediaAsset, ...current.media] }));
+      setState((current) => ({
+        ...current,
+        media: replaceId
+          ? current.media.map((item) => item.id === replaceId ? result.asset as MediaAsset : item)
+          : [result.asset as MediaAsset, ...current.media],
+      }));
       setStorageError('');
       return true;
     } catch (error) {

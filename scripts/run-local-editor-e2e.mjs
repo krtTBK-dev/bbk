@@ -9,6 +9,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cli = path.join(repo, 'node_modules', '.bin', process.platform === 'win32' ? 'supabase.cmd' : 'supabase');
 const productionRef = 'mplzoqudbzrevhehghbc';
 const officialEmail = 'krtbukitkepayang@gmail.com';
+const readerEmail = 'bbk-reader@local.test';
 const projectRef = `bbk-e2e-${randomBytes(4).toString('hex')}`;
 const workdir = path.join(repo, `.local-bbk-e2e-${projectRef.slice(-8)}`);
 const appUrl = 'http://127.0.0.1:3100';
@@ -160,19 +161,24 @@ function statusVariables() {
   return { url, anonKey, serviceRoleKey };
 }
 
-async function createLocalEditor({ url, anonKey, serviceRoleKey }) {
+async function createLocalAuthUser({ url, serviceRoleKey }, email, label) {
   const password = randomBytes(32).toString('base64url');
   const response = await fetch(`${url}/auth/v1/admin/users`, {
     method: 'POST',
     headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ email: officialEmail, password, email_confirm: true }),
+    body: JSON.stringify({ email, password, email_confirm: true }),
   });
-  if (!response.ok) throw new Error(`Could not create the isolated local editor identity (HTTP ${response.status}).`);
+  if (!response.ok) throw new Error(`Could not create the isolated local ${label} identity (HTTP ${response.status}).`);
   const created = await response.json();
   const user = created.user ?? created;
-  if (!/^[0-9a-f-]{36}$/i.test(user.id ?? '') || user.email?.toLowerCase() !== officialEmail) {
-    throw new Error('Supabase Auth returned an unexpected local test identity.');
+  if (!/^[0-9a-f-]{36}$/i.test(user.id ?? '') || user.email?.toLowerCase() !== email) {
+    throw new Error(`Supabase Auth returned an unexpected local ${label} identity.`);
   }
+  return { user, password };
+}
+
+async function createLocalEditor(local) {
+  const { user, password } = await createLocalAuthUser(local, officialEmail, 'editor');
   const sqlFile = path.join(workdir, 'supabase', 'local-editor-role.sql');
   writeFileSync(sqlFile, `INSERT INTO public.editorial_roles (user_id, role) VALUES ('${user.id}', 'chief_editor');\n`);
   runCli(['db', 'query', '--file', sqlFile]);
@@ -203,7 +209,12 @@ async function main() {
   runCli(['start']);
   runCli(['db', 'reset']);
   const local = statusVariables();
-  const password = await createLocalEditor(local);
+  const storagePolicySql = readFileSync(path.join(repo, 'supabase/candidates/0004_storage_policies_dashboard.sql'), 'utf8');
+  const storagePolicyFile = path.join(workdir, 'supabase', 'local-storage-policies.sql');
+  writeFileSync(storagePolicyFile, storagePolicySql);
+  runCli(['db', 'query', '--file', storagePolicyFile]);
+  const editorPassword = await createLocalEditor(local);
+  const { password: readerPassword } = await createLocalAuthUser(local, readerEmail, 'ordinary reader');
 
   const env = sanitizedEnvironment({
     BBK_E2E_TARGET: 'local',
@@ -214,13 +225,21 @@ async function main() {
     BBK_E2E_SUPABASE_URL: local.url,
     BBK_E2E_SUPABASE_ANON_KEY: local.anonKey,
     BBK_E2E_EDITOR_EMAIL: officialEmail,
-    BBK_E2E_EDITOR_PASSWORD: password,
+    BBK_E2E_EDITOR_PASSWORD: editorPassword,
+    BBK_LOCAL_SUPABASE_URL: local.url,
+    BBK_LOCAL_SUPABASE_ANON_KEY: local.anonKey,
+    BBK_LOCAL_EDITOR_EMAIL: officialEmail,
+    BBK_LOCAL_EDITOR_PASSWORD: editorPassword,
+    BBK_LOCAL_READER_EMAIL: readerEmail,
+    BBK_LOCAL_READER_PASSWORD: readerPassword,
     NEXT_PUBLIC_SITE_URL: appUrl,
     NEXT_PUBLIC_SUPABASE_URL: local.url,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: local.anonKey,
   });
+  const storageTests = run('npm', ['run', 'test:editorial:storage-integration'], { env });
+  if (storageTests.status !== 0) failure = storageTests.status ?? 1;
   const tests = run('npm', ['run', 'test:e2e', '--', 'e2e/editorial-workflow.spec.ts'], { env });
-  if (tests.status !== 0) failure = tests.status ?? 1;
+  if (tests.status !== 0) failure = failure || tests.status || 1;
 }
 
 try {

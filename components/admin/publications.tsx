@@ -10,7 +10,7 @@ import { articleStatusLabels, cx, formatDate } from '@/lib/utils';
 type ModalAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract' | 'correct';
 
 export function PublicationManager() {
-  const { articles, reviews, categories: allCategories, publishArticle, updateArticle, deleteArticle, saveReport } = useNewsroom();
+  const { articles, reviews, media, categories: allCategories, publishArticle, updateArticle, deleteArticle, saveReport } = useNewsroom();
   const categories = allCategories.filter((category) => category.active !== false);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
@@ -20,9 +20,11 @@ export function PublicationManager() {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<Article>();
-  const [draftForm, setDraftForm] = useState({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '/images/ruang-komuniti.jpg', imageCredit: 'Kredit gambar belum ditetapkan', sources: '' });
+  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftForm, setDraftForm] = useState({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' });
 
   const filtered = useMemo(() => articles.filter((article) => {
     if (status !== 'all' && article.status !== status) return false;
@@ -37,21 +39,23 @@ export function PublicationManager() {
   async function execute() {
     if (!modal) return;
     const { article, action } = modal;
+    setActionBusy(true);
     let saved = false;
     if (action === 'schedule') {
-      if (!date || new Date(date).getTime() <= Date.now()) { setError('Pilih tarikh dan masa pada masa hadapan.'); return; }
+      if (!date || new Date(date).getTime() <= Date.now()) { setActionBusy(false); setError('Pilih tarikh dan masa pada masa hadapan.'); return; }
       saved = await publishArticle(article.id, 'schedule', { date: new Date(date).toISOString(), reason: `Dijadualkan oleh editor pada ${formatDate(new Date(date).toISOString(), true)}.` });
       if (saved) setFeedback('Jadual disimpan. Penerbitan automatik belum diaktifkan; editor perlu mengesahkan dan menerbitkan secara manual.');
     } else if (action === 'correct') {
-      if (!reason.trim()) { setError('Catatan pembetulan diperlukan.'); return; }
+      if (!reason.trim()) { setActionBusy(false); setError('Catatan pembetulan diperlukan.'); return; }
       saved = await updateArticle(article.id, { correctionNote: reason.trim(), correctedAt: new Date().toISOString() }, reason.trim());
       if (saved) setFeedback('Catatan pembetulan disimpan dan kini dipaparkan pada artikel.');
     } else {
-      if (action === 'retract' && !reason.trim()) { setError('Alasan penarikan balik wajib direkodkan.'); return; }
+      if (action === 'retract' && !reason.trim()) { setActionBusy(false); setError('Alasan penarikan balik wajib direkodkan.'); return; }
       saved = await publishArticle(article.id, action, { reason: reason.trim() || undefined });
       if (saved) setFeedback(action === 'now' ? 'Artikel diterbitkan dalam pangkalan data editorial. Buka pautan awam untuk mengesahkan paparan.' : action === 'archive' ? 'Artikel diarkibkan dan disembunyikan daripada pembaca.' : action === 'retract' ? 'Artikel ditarik balik dengan rekod alasan.' : 'Artikel disimpan semula sebagai draf.');
     }
-    if (!saved) { setError('Perubahan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); return; }
+    if (!saved) { setActionBusy(false); setError('Perubahan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); return; }
+    setActionBusy(false);
     setModal(undefined); setReason(''); setDate(''); setError('');
     window.setTimeout(() => setFeedback(''), 5000);
   }
@@ -65,26 +69,29 @@ export function PublicationManager() {
 
   function closeDraftForm() {
     setEditingArticle(undefined);
-    setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '/images/ruang-komuniti.jpg', imageCredit: 'Kredit gambar belum ditetapkan', sources: '' });
+    setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' });
     setCreateOpen(false);
   }
 
   async function createDraft(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draftForm.title.trim() || !draftForm.body.trim()) return;
+    if (!draftForm.title.trim() || !draftForm.body.trim()) { setError('Tajuk dan kandungan artikel wajib diisi.'); return; }
+    setDraftBusy(true); setError('');
     if (editingArticle) {
       const ok = await updateArticle(editingArticle.id, {
         title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(),
         category: draftForm.category, heroImage: draftForm.heroImage.trim(), imageCredit: draftForm.imageCredit.trim(),
         sources: draftForm.sources.trim(),
       }, 'Artikel disunting dan disimpan semula oleh Ketua Editor.');
-      if (!ok) { setError('Suntingan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); return; }
+      if (!ok) { setDraftBusy(false); setError('Suntingan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); return; }
+      setDraftBusy(false);
       closeDraftForm();
       setFeedback('Suntingan artikel disimpan dalam pangkalan data editorial.');
       return;
     }
     const savedId = await saveReport({ title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(), category: draftForm.category, heroImage: draftForm.heroImage.trim(), imageCredit: draftForm.imageCredit.trim(), coverageDate: new Date().toISOString().slice(0, 10), sources: draftForm.sources.trim() }, 'chief-editor', false);
-    if (!savedId) return;
+    setDraftBusy(false);
+    if (!savedId) { setError('Draf tidak disimpan; semak mesej backend di bahagian atas halaman.'); return; }
     closeDraftForm();
     setFeedback('Draf disimpan dalam pangkalan data editorial.');
   }
@@ -108,8 +115,8 @@ export function PublicationManager() {
 
   return (
     <div className="publications-page">
-      <div className="admin-panel-head"><div><h2>Publication Manager</h2><p>Cipta draf, semak, terbit, tarik balik atau arkibkan artikel.</p></div><button className="button admin-primary-button" type="button" onClick={() => { if (createOpen) closeDraftForm(); else { setEditingArticle(undefined); setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '/images/ruang-komuniti.jpg', imageCredit: 'Kredit gambar belum ditetapkan', sources: '' }); setCreateOpen(true); } }}><Plus size={16} /> Artikel baharu</button></div>
-      {createOpen && <form className="admin-panel" onSubmit={createDraft}><h3>{editingArticle ? 'Sunting artikel' : 'Draf artikel baharu'}</h3>{error && <div className="form-inline-error" role="alert">{error}</div>}<label>Tajuk<input required maxLength={180} value={draftForm.title} onChange={(event) => setDraftForm((form) => ({ ...form, title: event.target.value }))} /></label><label>Kategori<select required value={draftForm.category} onChange={(event) => setDraftForm((form) => ({ ...form, category: event.target.value }))}>{categories.filter((item) => item.active !== false || item.slug === draftForm.category).map((item) => <option key={item.id} value={item.slug}>{item.name}</option>)}</select></label><label>Ringkasan<textarea rows={3} maxLength={320} value={draftForm.summary} onChange={(event) => setDraftForm((form) => ({ ...form, summary: event.target.value }))} /></label><label>Kandungan<textarea rows={8} required value={draftForm.body} onChange={(event) => setDraftForm((form) => ({ ...form, body: event.target.value }))} /></label><label>URL / laluan gambar utama<input value={draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))} /></label><label>Kredit gambar<input value={draftForm.imageCredit} onChange={(event) => setDraftForm((form) => ({ ...form, imageCredit: event.target.value }))} /></label><label>Nota sumber dalaman<textarea rows={3} value={draftForm.sources} onChange={(event) => setDraftForm((form) => ({ ...form, sources: event.target.value }))} /></label><div className="admin-modal-footer"><button className="button admin-primary-button" type="submit"><Files size={16} /> {editingArticle ? 'Simpan suntingan' : 'Simpan draf'}</button><button className="button admin-secondary-button" type="button" onClick={closeDraftForm}>Batal</button></div></form>}
+      <div className="admin-panel-head"><div><h2>Publication Manager</h2><p>Cipta draf, semak, terbit, tarik balik atau arkibkan artikel.</p></div><button className="button admin-primary-button" type="button" onClick={() => { if (createOpen) closeDraftForm(); else { setEditingArticle(undefined); setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' }); setCreateOpen(true); } }}><Plus size={16} /> Artikel baharu</button></div>
+      {createOpen && <form className="admin-panel" onSubmit={createDraft}><h3>{editingArticle ? 'Sunting artikel' : 'Draf artikel baharu'}</h3>{error && <div className="form-inline-error" role="alert">{error}</div>}<label>Tajuk<input required maxLength={180} value={draftForm.title} onChange={(event) => setDraftForm((form) => ({ ...form, title: event.target.value }))} /></label><label>Kategori<select required value={draftForm.category} onChange={(event) => setDraftForm((form) => ({ ...form, category: event.target.value }))}>{allCategories.filter((item) => item.active !== false || item.slug === draftForm.category).map((item) => <option key={item.id} value={item.slug}>{item.name}{item.active === false ? ' (tidak aktif)' : ''}</option>)}</select></label><label>Ringkasan<textarea rows={3} maxLength={320} value={draftForm.summary} onChange={(event) => setDraftForm((form) => ({ ...form, summary: event.target.value }))} /></label><label>Kandungan<textarea rows={8} required value={draftForm.body} onChange={(event) => setDraftForm((form) => ({ ...form, body: event.target.value }))} /></label><label>Imej utama dari pustaka<select value={media.some((asset) => asset.type !== 'video' && asset.url === draftForm.heroImage) ? draftForm.heroImage : ''} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))}><option value="">Pilih imej yang dimuat naik…</option>{media.filter((asset) => asset.type !== 'video').map((asset) => <option key={asset.id} value={asset.url}>{asset.name} · {asset.credit}</option>)}</select></label><label>URL HTTPS / laluan imej utama<input type="text" maxLength={2048} value={media.some((asset) => asset.type !== 'video' && asset.url === draftForm.heroImage) ? '' : draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))} placeholder="Pautan Storage atau imej HTTPS" /></label><label>Kredit gambar<input maxLength={240} value={draftForm.imageCredit} onChange={(event) => setDraftForm((form) => ({ ...form, imageCredit: event.target.value }))} /></label><label>Nota sumber dalaman<textarea rows={3} value={draftForm.sources} onChange={(event) => setDraftForm((form) => ({ ...form, sources: event.target.value }))} /></label><div className="admin-modal-footer"><button className="button admin-primary-button" type="submit" disabled={draftBusy}><Files size={16} /> {draftBusy ? 'Menyimpan…' : editingArticle ? 'Simpan suntingan' : 'Simpan draf'}</button><button className="button admin-secondary-button" type="button" disabled={draftBusy} onClick={closeDraftForm}>Batal</button></div></form>}
       <div className="publication-status-summary"><div><span>Menunggu keputusan</span><strong>{articles.filter((item) => item.status === 'pending_review').length}</strong></div><div><span>Sedia diterbitkan</span><strong>{articles.filter((item) => item.status === 'approved').length}</strong></div><div><span>Dijadualkan</span><strong>{articles.filter((item) => item.status === 'scheduled').length}</strong></div><div><span>Sedang disiarkan</span><strong>{articles.filter((item) => item.status === 'published').length}</strong></div></div>
       {feedback && <div className="admin-toast"><CheckCircle2 size={17} />{feedback}</div>}
       <section className="admin-panel publication-list-panel">
@@ -120,7 +127,7 @@ export function PublicationManager() {
         <div className="admin-table-footer"><span>{filtered.length} daripada {articles.length} artikel</span><small>Hanya artikel berstatus diterbitkan dan melepasi masa penerbitan dipaparkan kepada pembaca.</small></div>
       </section>
 
-      {modal && <div className="admin-modal-layer" role="dialog" aria-modal="true"><button className="admin-modal-backdrop" onClick={() => setModal(undefined)} /><div className="admin-modal publication-modal"><div className="admin-modal-head"><div><span className="eyebrow">PUBLICATION MANAGER</span><h2>{modalCopy[modal.action].title}</h2><p>{modalCopy[modal.action].description}</p></div><button onClick={() => setModal(undefined)}><X /></button></div><div className="publication-modal-article"><img src={modal.article.heroImage} alt="" /><div><strong>{modal.article.title}</strong><span>{modal.article.reporterName} · {articleStatusLabels[modal.article.status]}</span></div></div><div className="admin-modal-body">{error && <div className="form-inline-error"><AlertCircle size={16} />{error}</div>}{modal.action === 'schedule' && <label>Tarikh & masa penerbitan<input type="datetime-local" value={date} onChange={(event) => { setDate(event.target.value); setError(''); }} /></label>}{['retract', 'archive', 'draft', 'correct'].includes(modal.action) && <label>{modal.action === 'correct' ? 'Catatan pembetulan untuk pembaca' : modal.action === 'retract' ? 'Alasan penarikan balik (wajib)' : 'Catatan tindakan (pilihan)'}<textarea rows={5} value={reason} onChange={(event) => { setReason(event.target.value); setError(''); }} placeholder={modal.action === 'correct' ? 'Contoh: Tajuk dan perenggan kedua dibetulkan bagi memperjelas tarikh program…' : 'Masukkan catatan yang jelas untuk rekod audit…'} /></label>}{modal.action === 'now' && <div className="publish-confirmation-check"><CheckCircle2 size={22} /><p>Dengan menerbitkan, editor mengesahkan bahawa kandungan telah melalui semakan akhir dan sedia untuk paparan awam.</p></div>}</div><div className="admin-modal-footer"><button className="button admin-secondary-button" onClick={() => setModal(undefined)}>Batal</button><button className={cx('button', modal.action === 'retract' ? 'admin-danger-button' : 'admin-primary-button')} onClick={execute}>{modalCopy[modal.action].button}</button></div></div></div>}
+      {modal && <div className="admin-modal-layer" role="dialog" aria-modal="true"><button className="admin-modal-backdrop" onClick={() => setModal(undefined)} /><div className="admin-modal publication-modal"><div className="admin-modal-head"><div><span className="eyebrow">PUBLICATION MANAGER</span><h2>{modalCopy[modal.action].title}</h2><p>{modalCopy[modal.action].description}</p></div><button onClick={() => setModal(undefined)}><X /></button></div><div className="publication-modal-article"><img src={modal.article.heroImage} alt="" /><div><strong>{modal.article.title}</strong><span>{modal.article.reporterName} · {articleStatusLabels[modal.article.status]}</span></div></div><div className="admin-modal-body">{error && <div className="form-inline-error"><AlertCircle size={16} />{error}</div>}{modal.action === 'schedule' && <label>Tarikh & masa penerbitan<input type="datetime-local" value={date} onChange={(event) => { setDate(event.target.value); setError(''); }} /></label>}{['retract', 'archive', 'draft', 'correct'].includes(modal.action) && <label>{modal.action === 'correct' ? 'Catatan pembetulan untuk pembaca' : modal.action === 'retract' ? 'Alasan penarikan balik (wajib)' : 'Catatan tindakan (pilihan)'}<textarea rows={5} value={reason} onChange={(event) => { setReason(event.target.value); setError(''); }} placeholder={modal.action === 'correct' ? 'Contoh: Tajuk dan perenggan kedua dibetulkan bagi memperjelas tarikh program…' : 'Masukkan catatan yang jelas untuk rekod audit…'} /></label>}{modal.action === 'now' && <div className="publish-confirmation-check"><CheckCircle2 size={22} /><p>Dengan menerbitkan, editor mengesahkan bahawa kandungan telah melalui semakan akhir dan sedia untuk paparan awam.</p></div>}</div><div className="admin-modal-footer"><button className="button admin-secondary-button" onClick={() => setModal(undefined)}>Batal</button><button disabled={actionBusy} className={cx('button', modal.action === 'retract' ? 'admin-danger-button' : 'admin-primary-button')} onClick={execute}>{actionBusy ? 'Menyimpan…' : modalCopy[modal.action].button}</button></div></div></div>}
     </div>
   );
 }

@@ -1,20 +1,45 @@
 import { NextResponse } from 'next/server';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { MediaAsset } from '@/lib/types';
 
 const mediaBucket = 'newsroom-media';
 const uploadTypes: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
 };
+const storagePathPattern = /^editorial\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,179}$/;
+
+function validateImageSignature(type: string, signature: Uint8Array) {
+  const starts = (...bytes: number[]) => bytes.every((byte, index) => signature[index] === byte);
+  if (type === 'image/jpeg') return starts(0xff, 0xd8, 0xff);
+  if (type === 'image/png') return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  if (type === 'image/webp') return starts(0x52, 0x49, 0x46, 0x46)
+    && signature[8] === 0x57 && signature[9] === 0x45 && signature[10] === 0x42 && signature[11] === 0x50;
+  if (type === 'image/gif') return starts(0x47, 0x49, 0x46, 0x38)
+    && (signature[4] === 0x37 || signature[4] === 0x39) && signature[5] === 0x61;
+  return false;
+}
+
+async function referencesToAsset(supabase: SupabaseClient, asset: MediaAsset) {
+  const { data, error } = await supabase.from('editorial_articles')
+    .select('id,slug,payload').is('deleted_at', null);
+  if (error) return { error: true as const, references: [] as string[] };
+  const references = (data ?? []).filter((row) => {
+    const payload = row.payload as Record<string, unknown>;
+    const additionalImages = Array.isArray(payload.additionalImages) ? payload.additionalImages : [];
+    return payload.heroImage === asset.url || additionalImages.includes(asset.url)
+      || (asset.storagePath && (payload.heroImage === asset.storagePath || additionalImages.includes(asset.storagePath)));
+  }).map((row) => String((row.payload as Record<string, unknown>).title ?? row.slug ?? row.id));
+  return { error: false as const, references };
+}
 
 export async function GET() {
   const auth = await requireEditorialApiEditor('perpustakaan media');
   if (auth.response) return auth.response;
-  const editor = auth.editor;
   const [{ data, error }, storageProbe] = await Promise.all([
-    editor.supabase.from('editorial_media').select('payload').is('deleted_at', null).order('created_at', { ascending: false }),
-    editor.supabase.storage.from(mediaBucket).list('editorial', { limit: 1 }),
+    auth.editor.supabase.from('editorial_media').select('payload').is('deleted_at', null).order('created_at', { ascending: false }),
+    auth.editor.supabase.storage.from(mediaBucket).list('editorial', { limit: 1 }),
   ]);
   if (error) return NextResponse.json({ error: 'Media tidak dapat dimuat.' }, { status: 503 });
   return NextResponse.json({
@@ -23,54 +48,78 @@ export async function GET() {
   }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
-/** Authenticated server-side upload: the user's JWT is used, never a service key. */
+/** Uploads new assets or replaces the bytes at a previously registered Storage path. */
 export async function POST(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   const contentLength = Number(request.headers.get('content-length') ?? 0);
   if (contentLength > 11 * 1024 * 1024) return NextResponse.json({ error: 'Permintaan melebihi had muat naik.' }, { status: 413 });
   const auth = await requireEditorialApiEditor('perpustakaan media');
   if (auth.response) return auth.response;
-  const editor = auth.editor;
+  const supabase = auth.editor.supabase;
   const form = await request.formData().catch(() => null);
   const file = form?.get('file');
   const name = String(form?.get('name') ?? '').trim();
   const credit = String(form?.get('credit') ?? '').trim();
   const category = String(form?.get('category') ?? '').trim();
   const type = String(form?.get('type') ?? 'image');
-  if (!(file instanceof File) || !name || !credit || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(category) || !['image', 'poster'].includes(type)) {
-    return NextResponse.json({ error: 'Fail imej, nama, kredit dan kategori diperlukan.' }, { status: 400 });
+  const replaceId = String(form?.get('replaceId') ?? '').trim();
+  if (!(file instanceof File) || !name || name.length > 180 || !credit || credit.length > 240
+      || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(category) || !['image', 'poster'].includes(type)
+      || (replaceId && !/^[A-Za-z0-9_-]{1,120}$/.test(replaceId))) {
+    return NextResponse.json({ error: 'Fail imej, nama, kredit, kategori atau ID penggantian tidak sah.' }, { status: 400 });
   }
-  const { data: categoryRow, error: categoryError } = await editor.supabase
+  const { data: categoryRow, error: categoryError } = await supabase
     .from('editorial_categories').select('id').eq('slug', category).eq('active', true).maybeSingle();
   if (categoryError || !categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
   if (!uploadTypes[file.type] || file.size < 1 || file.size > 10 * 1024 * 1024) {
     return NextResponse.json({ error: 'Format mesti JPEG, PNG, WebP atau GIF dan saiz maksimum 10 MB.' }, { status: 400 });
   }
   const signature = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-  const starts = (...bytes: number[]) => bytes.every((byte, index) => signature[index] === byte);
-  const isWebp = starts(0x52, 0x49, 0x46, 0x46) && signature[8] === 0x57 && signature[9] === 0x45 && signature[10] === 0x42 && signature[11] === 0x50;
-  const signatureMatches = file.type === 'image/jpeg' ? starts(0xff, 0xd8, 0xff)
-    : file.type === 'image/png' ? starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
-      : file.type === 'image/webp' ? isWebp
-        : starts(0x47, 0x49, 0x46, 0x38) && (signature[4] === 0x37 || signature[4] === 0x39) && signature[5] === 0x61;
-  if (!signatureMatches) return NextResponse.json({ error: 'Kandungan fail tidak sepadan dengan jenis imej yang dibenarkan.' }, { status: 400 });
+  if (!validateImageSignature(file.type, signature)) {
+    return NextResponse.json({ error: 'Kandungan fail tidak sepadan dengan jenis imej yang dibenarkan.' }, { status: 400 });
+  }
+
+  if (replaceId) {
+    const { data: existingRow, error: existingError } = await supabase.from('editorial_media')
+      .select('id,payload').eq('id', replaceId).is('deleted_at', null).maybeSingle();
+    if (existingError || !existingRow) return NextResponse.json({ error: 'Aset media untuk penggantian tidak ditemui.' }, { status: 404 });
+    const existing = existingRow.payload as MediaAsset;
+    const path = existing.storagePath;
+    if (!path || !storagePathPattern.test(path) || path.split('.').at(-1) !== uploadTypes[file.type]) {
+      return NextResponse.json({ error: 'Hanya fail Storage dengan sambungan format yang sama boleh diganti.' }, { status: 400 });
+    }
+    const { error: replaceError } = await supabase.storage.from(mediaBucket).update(path, file, {
+      contentType: file.type, cacheControl: '31536000',
+    });
+    if (replaceError) return NextResponse.json({ error: 'Fail Storage sedia ada tidak dapat diganti.' }, { status: 400 });
+    const saved: MediaAsset & { replacedAt: string } = {
+      ...existing, name, credit, category, type: type as 'image' | 'poster',
+      replacedAt: new Date().toISOString(), localOnly: false,
+    };
+    const { data: updatedRow, error: metadataError } = await supabase.from('editorial_media')
+      .update({ payload: saved }).eq('id', replaceId).is('deleted_at', null).select('id').maybeSingle();
+    if (metadataError || !updatedRow) {
+      return NextResponse.json({ error: 'Fail Storage telah diganti, tetapi metadata tidak dapat dikemas kini. Semak aset sebelum mencuba semula.' }, { status: 503 });
+    }
+    return NextResponse.json({ asset: saved, replaced: true }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+
   const path = `editorial/${crypto.randomUUID()}.${uploadTypes[file.type]}`;
-  const { error: uploadError } = await editor.supabase.storage.from(mediaBucket).upload(path, file, {
+  const { error: uploadError } = await supabase.storage.from(mediaBucket).upload(path, file, {
     contentType: file.type, cacheControl: '31536000', upsert: false,
   });
   if (uploadError) return NextResponse.json({ error: 'Fail tidak dapat dimuat naik ke Storage.' }, { status: 400 });
 
-  const asset: MediaAsset & { storagePath: string } = {
-    id: crypto.randomUUID(), name: name.slice(0, 180), type: type as 'image' | 'poster',
-    url: editor.supabase.storage.from(mediaBucket).getPublicUrl(path).data.publicUrl,
-    storagePath: path, credit: credit.slice(0, 240), category: category.slice(0, 100),
-    createdAt: new Date().toISOString(), localOnly: false,
+  const asset: MediaAsset = {
+    id: crypto.randomUUID(), name, type: type as 'image' | 'poster',
+    url: supabase.storage.from(mediaBucket).getPublicUrl(path).data.publicUrl,
+    storagePath: path, credit, category, createdAt: new Date().toISOString(), localOnly: false,
   };
-  const { error: metadataError } = await editor.supabase.from('editorial_media').insert({
+  const { error: metadataError } = await supabase.from('editorial_media').insert({
     id: asset.id, payload: asset, deleted_at: null,
   });
   if (metadataError) {
-    const { error: cleanupError } = await editor.supabase.storage.from(mediaBucket).remove([path]);
+    const { error: cleanupError } = await supabase.storage.from(mediaBucket).remove([path]);
     return NextResponse.json({
       error: cleanupError
         ? 'Metadata gagal disimpan dan objek mungkin tertinggal; operator perlu menyemak bucket.'
@@ -80,38 +129,85 @@ export async function POST(request: Request) {
   return NextResponse.json({ asset }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
 }
 
-export async function PUT(request: Request) {
-  if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
-  const auth = await requireEditorialApiEditor('perpustakaan media');
-  if (auth.response) return auth.response;
-  const editor = auth.editor;
-  let asset: MediaAsset;
-  try { asset = await request.json() as MediaAsset; } catch { return NextResponse.json({ error: 'JSON tidak sah.' }, { status: 400 }); }
-  if (!asset?.id || !asset.name || !asset.url || !asset.credit
-      || !['image', 'poster', 'video'].includes(asset.type)
-      || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(asset.category)
-      || JSON.stringify(asset).length > 1_000_000) {
-    return NextResponse.json({ error: 'Data media tidak lengkap, kategori/jenis tidak sah, atau melebihi 1 MB.' }, { status: 400 });
-  }
-  if (/^data:/i.test(asset.url)) return NextResponse.json({ error: 'Data URI tidak dibenarkan; gunakan upload Storage atau URL HTTPS.' }, { status: 400 });
-  if (!(asset.url.startsWith('/') && !asset.url.startsWith('//')) && !/^https:\/\//i.test(asset.url)) return NextResponse.json({ error: 'URL media mesti laluan relatif laman atau HTTPS.' }, { status: 400 });
-  const { data: categoryRow, error: categoryError } = await editor.supabase
-    .from('editorial_categories').select('id').eq('slug', asset.category).eq('active', true).maybeSingle();
-  if (categoryError || !categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
-  const saved = { ...asset, localOnly: false, createdAt: asset.createdAt || new Date().toISOString() };
-  const { error } = await editor.supabase.from('editorial_media').upsert({ id: saved.id, payload: saved, deleted_at: null }, { onConflict: 'id' });
-  if (error) return NextResponse.json({ error: 'Media tidak dapat disimpan.' }, { status: 400 });
-  return NextResponse.json({ asset: saved });
-}
-
+/** Metadata and image rows are retained as tombstones; the object itself is removed. */
 export async function DELETE(request: Request) {
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   const auth = await requireEditorialApiEditor('perpustakaan media');
   if (auth.response) return auth.response;
-  const editor = auth.editor;
-  const { id } = await request.json().catch(() => ({ id: '' }));
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id)) return NextResponse.json({ error: 'ID media tidak sah.' }, { status: 400 });
-  const { error } = await editor.supabase.from('editorial_media').update({ deleted_at: new Date().toISOString() }).eq('id', id);
-  if (error) return NextResponse.json({ error: 'Media tidak dapat dipadam.' }, { status: 400 });
-  return NextResponse.json({ ok: true });
+  let input: { id?: unknown };
+  try { input = await request.json(); }
+  catch { return NextResponse.json({ error: 'JSON media tidak sah.' }, { status: 400 }); }
+  if (typeof input?.id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(input.id)) {
+    return NextResponse.json({ error: 'ID media tidak sah.' }, { status: 400 });
+  }
+  const supabase = auth.editor.supabase;
+  const { data: row, error: lookupError } = await supabase.from('editorial_media')
+    .select('id,payload').eq('id', input.id).is('deleted_at', null).maybeSingle();
+  if (lookupError || !row) return NextResponse.json({ error: 'Aset media tidak ditemui atau telah dipadam.' }, { status: 404 });
+  const asset = row.payload as MediaAsset;
+  if (asset.storagePath) {
+    if (!storagePathPattern.test(asset.storagePath)) return NextResponse.json({ error: 'Laluan Storage aset tidak sah; objek tidak disentuh.' }, { status: 400 });
+    const referenceResult = await referencesToAsset(supabase, asset);
+    if (referenceResult.error) return NextResponse.json({ error: 'Penggunaan imej oleh artikel tidak dapat disahkan; pemadaman ditolak.' }, { status: 503 });
+    if (referenceResult.references.length) {
+      return NextResponse.json({
+        error: `Imej masih digunakan oleh ${referenceResult.references.length} artikel. Tanggalkan pautan imej daripada artikel dahulu.`,
+        articles: referenceResult.references,
+      }, { status: 409 });
+    }
+  }
+
+  const deletedAt = new Date().toISOString();
+  const { data: hidden, error: hideError } = await supabase.from('editorial_media')
+    .update({ deleted_at: deletedAt }).eq('id', input.id).is('deleted_at', null).select('id').maybeSingle();
+  if (hideError || !hidden) return NextResponse.json({ error: 'Metadata media tidak dapat dinyahaktifkan.' }, { status: 400 });
+  if (asset.storagePath) {
+    const { error: storageError } = await supabase.storage.from(mediaBucket).remove([asset.storagePath]);
+    if (storageError) {
+      const { error: restoreError } = await supabase.from('editorial_media')
+        .update({ deleted_at: null }).eq('id', input.id).eq('deleted_at', deletedAt);
+      return NextResponse.json({
+        error: restoreError
+          ? 'Storage gagal memadam imej dan metadata tidak dapat dipulihkan; semakan operator diperlukan.'
+          : 'Storage gagal memadam imej; rekod pustaka dipulihkan untuk cubaan semula.',
+      }, { status: 503 });
+    }
+  }
+  return NextResponse.json({ ok: true, storageDeleted: Boolean(asset.storagePath) }, { headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function PUT(request: Request) {
+  if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
+  const auth = await requireEditorialApiEditor('perpustakaan media');
+  if (auth.response) return auth.response;
+  let asset: MediaAsset;
+  try { asset = await request.json() as MediaAsset; }
+  catch { return NextResponse.json({ error: 'JSON media tidak sah.' }, { status: 400 }); }
+  if (!asset || typeof asset.id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(asset.id)
+      || typeof asset.name !== 'string' || !asset.name.trim() || asset.name.length > 180
+      || typeof asset.credit !== 'string' || !asset.credit.trim() || asset.credit.length > 240
+      || !['image', 'poster', 'video'].includes(asset.type)
+      || typeof asset.category !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(asset.category)
+      || typeof asset.url !== 'string' || JSON.stringify(asset).length > 1_000_000) {
+    return NextResponse.json({ error: 'Data media tidak lengkap, kategori/jenis tidak sah, atau melebihi 1 MB.' }, { status: 400 });
+  }
+  if (/^data:/i.test(asset.url)) return NextResponse.json({ error: 'Data URI tidak dibenarkan; gunakan upload Storage atau URL HTTPS.' }, { status: 400 });
+  if (asset.url.startsWith('/') && !asset.url.startsWith('//')) {
+    if (!/^\/[A-Za-z0-9/_#?=.%+-]+$/.test(asset.url)) return NextResponse.json({ error: 'Laluan media relatif tidak sah.' }, { status: 400 });
+  } else {
+    try {
+      const url = new URL(asset.url);
+      if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) throw new Error('invalid URL');
+    } catch {
+      return NextResponse.json({ error: 'URL media mesti HTTPS yang sah atau laluan relatif laman.' }, { status: 400 });
+    }
+  }
+  if (asset.storagePath && !storagePathPattern.test(asset.storagePath)) return NextResponse.json({ error: 'Laluan Storage media tidak sah.' }, { status: 400 });
+  const { data: categoryRow, error: categoryError } = await auth.editor.supabase
+    .from('editorial_categories').select('id').eq('slug', asset.category).eq('active', true).maybeSingle();
+  if (categoryError || !categoryRow) return NextResponse.json({ error: 'Kategori media tidak aktif atau tidak ditemui.' }, { status: 400 });
+  const saved = { ...asset, name: asset.name.trim(), credit: asset.credit.trim(), localOnly: false, createdAt: asset.createdAt || new Date().toISOString() };
+  const { error } = await auth.editor.supabase.from('editorial_media').upsert({ id: saved.id, payload: saved, deleted_at: null }, { onConflict: 'id' });
+  if (error) return NextResponse.json({ error: 'Media tidak dapat disimpan.' }, { status: 400 });
+  return NextResponse.json({ asset: saved });
 }

@@ -69,6 +69,9 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   let articleId = '';
   let articleSlug = '';
   const mediaName = `BBK E2E Media ${randomUUID().slice(0, 8)}`;
+  const replacementMediaName = `${mediaName} replaced`;
+  const categoryName = `BBK E2E Category ${randomUUID().slice(0, 6)}`;
+  const categorySlug = `bbk-e2e-${randomUUID().slice(0, 8)}`;
   const mediaPath = `e2e/fixtures/one-pixel.png`;
   let mediaStoragePath = '';
   let mediaId = '';
@@ -98,6 +101,51 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     accessToken = auth.access_token;
 
     await signIn();
+
+    await page.getByRole('button', { name: 'Profil & akses' }).click();
+    const displayNameField = page.getByLabel('Nama paparan');
+    const originalDisplayName = await displayNameField.inputValue();
+    await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
+    const roleEscalationStatus = await page.evaluate(async () => {
+      const response = await fetch('/api/editorial/profile', {
+        method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ displayName: 'Tidak digunakan', role: 'chief_editor,service_role' }),
+      });
+      return response.status;
+    });
+    expect(roleEscalationStatus).toBe(400);
+    await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(email);
+    await displayNameField.fill(`Ketua Editor ${randomUUID().slice(0, 5)}`);
+    const profileSave = page.waitForResponse((response) => response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Simpan profil' }).click();
+    expect((await profileSave).ok()).toBeTruthy();
+    await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
+    await displayNameField.fill(originalDisplayName);
+    await page.getByRole('button', { name: 'Simpan profil' }).click();
+    await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Portal', exact: true }).click();
+    await page.getByLabel('Nama kategori').fill(categoryName);
+    await page.getByLabel('Slug URL').fill(categorySlug);
+    await page.getByLabel('Penerangan').fill('Kategori sementara untuk ujian editorial setempat.');
+    const categorySave = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Tambah kategori' }).click();
+    expect((await categorySave).ok()).toBeTruthy();
+    const categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categoryName });
+    await expect(categoryRow).toBeVisible();
+    const firstDeactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
+    await categoryRow.getByRole('button', { name: `Nyahaktifkan ${categoryName}` }).click();
+    expect((await firstDeactivate).ok()).toBeTruthy();
+    await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
+    const reactivateCategory = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+    await categoryRow.getByRole('button', { name: `Aktifkan ${categoryName}` }).click();
+    expect((await reactivateCategory).ok()).toBeTruthy();
+    await expect(categoryRow.getByText(/Aktif/)).toBeVisible();
+    const finalDeactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
+    await categoryRow.getByRole('button', { name: `Nyahaktifkan ${categoryName}` }).click();
+    expect((await finalDeactivate).ok()).toBeTruthy();
+    await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
+
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
     await page.getByRole('button', { name: /Artikel baharu/ }).click();
     await page.getByLabel('Tajuk', { exact: true }).fill(title);
@@ -127,14 +175,18 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.getByLabel('Kandungan laporan').fill('Draf diedit selepas sesi editor baharu.');
     await page.getByRole('button', { name: 'Simpan suntingan' }).click();
     await expect(page.getByText('Suntingan disimpan dan direkodkan dalam sejarah editorial.')).toBeVisible();
+    const firstApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Luluskan' }).click();
+    expect((await firstApproval).ok()).toBeTruthy();
 
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
     const publicationRow = page.locator('.publication-row').filter({ hasText: editedTitle });
     await publicationRow.getByRole('button', { name: 'Terbit' }).click();
     const publishDialog = page.getByRole('dialog');
     await expect(publishDialog.getByRole('heading', { name: 'Terbitkan sekarang?' })).toBeVisible();
+    const firstPublish = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await publishDialog.getByRole('button', { name: 'Terbitkan sekarang' }).click();
+    expect((await firstPublish).ok()).toBeTruthy();
     await expect(page.getByText('Artikel diterbitkan dalam pangkalan data editorial.')).toBeVisible();
 
     const anonymous = await browser.newContext({ baseURL: targetAppUrl.origin });
@@ -169,16 +221,86 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const imageResponse = await page.request.get(uploadResult.asset.url);
     expect(imageResponse.ok()).toBeTruthy();
     await expect(page.getByText(mediaName)).toBeVisible();
+    const mediaCard = page.locator('.media-card').filter({ hasText: mediaName });
+    await mediaCard.getByRole('button', { name: 'Ganti fail' }).click();
+    await page.getByLabel('Nama aset').fill(replacementMediaName);
+    await page.getByLabel('Pilih fail gantian').setInputFiles(mediaPath);
+    const replacementResponsePromise = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Ganti fail' }).last().click();
+    const replacementResponse = await replacementResponsePromise;
+    expect(replacementResponse.ok()).toBeTruthy();
+    const replacementResult = await replacementResponse.json() as { asset: { url: string; storagePath: string } };
+    expect(replacementResult.asset.url).toBe(uploadResult.asset.url);
+    expect(replacementResult.asset.storagePath).toBe(mediaStoragePath);
+    await expect(page.getByText(replacementMediaName)).toBeVisible();
+    await page.reload();
+    await page.getByRole('button', { name: 'Media', exact: true }).click();
+    await expect(page.getByText(replacementMediaName)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
+    const mediaArticleRow = page.locator('.publication-row').filter({ hasText: editedTitle });
+    await mediaArticleRow.getByRole('button', { name: 'Sunting' }).click();
+    await page.getByLabel('Imej utama dari pustaka').selectOption({ label: `${replacementMediaName} · Kredit ujian dalaman` });
+    await page.getByRole('button', { name: 'Simpan suntingan' }).click();
+    await expect(page.getByText('Suntingan artikel disimpan dalam pangkalan data editorial.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Media', exact: true }).click();
+    const replacedCard = page.locator('.media-card').filter({ hasText: replacementMediaName });
+    page.once('dialog', (dialog) => dialog.accept());
+    const referencedDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'DELETE');
+    await replacedCard.getByRole('button', { name: 'Padam Storage' }).click();
+    expect((await referencedDelete).status()).toBe(409);
+    await expect(page.getByText(/Imej masih digunakan oleh/)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
+    const clearMediaArticle = page.locator('.publication-row').filter({ hasText: editedTitle });
+    await clearMediaArticle.getByRole('button', { name: 'Sunting' }).click();
+    await page.getByLabel('Imej utama dari pustaka').selectOption('');
+    await page.getByRole('button', { name: 'Simpan suntingan' }).click();
+    await expect(page.getByText('Suntingan artikel disimpan dalam pangkalan data editorial.')).toBeVisible();
+
+    const returnToDraftRow = page.locator('.publication-row').filter({ hasText: editedTitle });
+    await returnToDraftRow.getByRole('button', { name: 'Draf' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Simpan sebagai draf' }).click();
+    await page.getByRole('button', { name: 'Semakan editorial' }).click();
+    await page.getByRole('button', { name: /^Semua/ }).click();
+    await page.getByRole('button', { name: new RegExp(editedTitle) }).click();
+    const secondApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Luluskan' }).click();
+    expect((await secondApproval).ok()).toBeTruthy();
+    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
+    const republishRow = page.locator('.publication-row').filter({ hasText: editedTitle });
+    await republishRow.getByRole('button', { name: 'Terbit' }).click();
+    const secondPublish = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await page.getByRole('dialog').getByRole('button', { name: 'Terbitkan sekarang' }).click();
+    expect((await secondPublish).ok()).toBeTruthy();
+    const archiveRow = page.locator('.publication-row').filter({ hasText: editedTitle });
+    await archiveRow.getByRole('button', { name: 'Arkib' }).click();
+    const archiveResponse = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await page.getByRole('dialog').getByRole('button', { name: 'Arkibkan artikel' }).click();
+    expect((await archiveResponse).ok()).toBeTruthy();
+    const archivedPage = await page.request.get(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    expect((await archivedPage.text()).includes('Laporan ini belum diterbitkan.')).toBeTruthy();
+
+    await page.getByRole('button', { name: 'Media', exact: true }).click();
+    const unreferencedCard = page.locator('.media-card').filter({ hasText: replacementMediaName });
+    page.once('dialog', (dialog) => dialog.accept());
+    const actualDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'DELETE');
+    await unreferencedCard.getByRole('button', { name: 'Padam Storage' }).click();
+    expect((await actualDelete).ok()).toBeTruthy();
+    expect((await page.request.get(uploadResult.asset.url)).ok()).toBeFalsy();
+    mediaId = '';
+    mediaStoragePath = '';
 
     await page.reload();
     await page.getByRole('button', { name: 'Media', exact: true }).click();
-    await expect(page.getByText(mediaName)).toBeVisible();
+    await expect(page.getByText(replacementMediaName)).toHaveCount(0);
     await page.getByRole('button', { name: 'Log keluar' }).click();
     await expect(page).toHaveURL(/\/login/);
 
     await signIn();
     await page.getByRole('button', { name: 'Media', exact: true }).click();
-    await expect(page.getByText(mediaName)).toBeVisible();
+    await expect(page.getByText(replacementMediaName)).toHaveCount(0);
     await page.getByRole('button', { name: 'Log keluar' }).click();
     await expect(page).toHaveURL(/\/login/);
   } finally {
