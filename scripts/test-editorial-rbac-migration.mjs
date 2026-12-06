@@ -307,7 +307,14 @@ try {
   assert.equal((await db.query("SELECT operation FROM public.editorial_auth_outbox WHERE user_id=$1 ORDER BY id DESC LIMIT 1", [users.journalist4])).rows[0].operation, 'disable_login');
   const suspendedCanRead = await session('authenticated', users.journalist4, emails.journalist4, () => db.query('SELECT public.is_bbk_journalist() AS active'));
   assert.equal(suspendedCanRead.rows[0].active, false, 'role status blocks an existing session at database policy checks');
-  console.log('PASS suspension: role status denies editorial session immediately and atomically queues Auth disable/revoke event');
+  await session('authenticated', users.assistant1, emails.assistant1, () => db.query(
+    "SELECT public.bbk_set_journalist_status($1::uuid,'active','identity review completed')", [users.journalist4],
+  ));
+  const reactivatedJournalistSession = await session('authenticated', users.journalist4, emails.journalist4, () => db.query('SELECT public.is_bbk_journalist() AS active'));
+  assert.equal(reactivatedJournalistSession.rows[0].active, true, 'reactivation restores access only after a capacity slot is reclaimed');
+  assert.equal((await db.query("SELECT event FROM public.editorial_role_audit WHERE subject_user_id=$1 ORDER BY id DESC LIMIT 1", [users.journalist4])).rows[0].event, 'journalist_reactivated');
+  assert.equal((await db.query("SELECT operation FROM public.editorial_auth_outbox WHERE user_id=$1 ORDER BY id DESC LIMIT 1", [users.journalist4])).rows[0].operation, 'enable_login');
+  console.log('PASS suspension/reactivation: existing journalist session is denied immediately, every transition is audited, and auth disable/enable is queued with seat release/reclaim');
 
   await session('authenticated', users.chief0, emails.chief0, () => db.query(
     "SELECT public.bbk_resign_chief_editor('Formal resignation test')",

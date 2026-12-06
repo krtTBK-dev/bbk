@@ -127,7 +127,7 @@ CREATE TABLE public.editorial_role_audit (
   invitation_id uuid REFERENCES public.editorial_invitations(id) ON DELETE SET NULL,
   event text NOT NULL CHECK (event IN (
     'chief_invited','assistant_invited','journalist_invited','onboarding_completed',
-    'journalist_approved','journalist_rejected','journalist_suspended','journalist_terminated',
+    'journalist_approved','journalist_rejected','journalist_suspended','journalist_reactivated','journalist_terminated',
     'assistant_suspended','assistant_reactivated','assistant_terminated',
     'chief_suspended','chief_reactivated','chief_resigned','succession_promoted'
   )),
@@ -476,21 +476,37 @@ $function$;
 CREATE FUNCTION public.bbk_set_journalist_status(p_user_id uuid,p_status text,p_note text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
 AS $function$
-DECLARE v_old text; v_event text;
+DECLARE v_old text; v_event text; v_operation text; v_slot smallint; v_slot_rows integer;
 BEGIN
   IF NOT public.is_bbk_editor() THEN RAISE EXCEPTION 'Active editor required' USING ERRCODE='42501'; END IF;
-  IF p_status IS NULL OR p_status NOT IN ('suspended','terminated') OR NULLIF(pg_catalog.btrim(p_note),'') IS NULL
-     OR pg_catalog.length(p_note)>1000 THEN RAISE EXCEPTION 'Status or note invalid' USING ERRCODE='22023'; END IF;
+  IF p_user_id IS NULL OR p_status IS NULL OR p_status NOT IN ('active','suspended','terminated')
+     OR NULLIF(pg_catalog.btrim(p_note),'') IS NULL OR pg_catalog.length(p_note)>1000 THEN
+    RAISE EXCEPTION 'Status or note invalid' USING ERRCODE='22023';
+  END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(1111640144, 10);
   SELECT status INTO v_old FROM public.editorial_roles
    WHERE user_id=p_user_id AND role='journalist' FOR UPDATE;
   IF NOT FOUND OR v_old='terminated' THEN RAISE EXCEPTION 'Journalist not found or already terminated' USING ERRCODE='P0002'; END IF;
+  IF v_old=p_status THEN RAISE EXCEPTION 'Journalist already has requested status' USING ERRCODE='55000'; END IF;
+  IF p_status='active' THEN
+    IF v_old<>'suspended' THEN RAISE EXCEPTION 'Only a suspended journalist can be reactivated' USING ERRCODE='55000'; END IF;
+    SELECT slot_number INTO v_slot FROM public.editorial_journalist_slots
+     WHERE user_id IS NULL AND invitation_id IS NULL ORDER BY slot_number LIMIT 1 FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'No journalist capacity slot is available for reactivation' USING ERRCODE='54000'; END IF;
+    UPDATE public.editorial_journalist_slots SET user_id=p_user_id
+     WHERE slot_number=v_slot AND user_id IS NULL AND invitation_id IS NULL;
+    GET DIAGNOSTICS v_slot_rows = ROW_COUNT;
+    IF v_slot_rows<>1 THEN RAISE EXCEPTION 'Journalist capacity slot was concurrently reserved' USING ERRCODE='54000'; END IF;
+    v_event:='journalist_reactivated'; v_operation:='enable_login';
+  ELSE
+    UPDATE public.editorial_journalist_slots SET user_id=NULL WHERE user_id=p_user_id;
+    v_event:=CASE WHEN p_status='suspended' THEN 'journalist_suspended' ELSE 'journalist_terminated' END;
+    v_operation:='disable_login';
+  END IF;
   UPDATE public.editorial_roles SET status=p_status WHERE user_id=p_user_id;
-  UPDATE public.editorial_journalist_slots SET user_id=NULL WHERE user_id=p_user_id;
-  v_event := CASE WHEN p_status='suspended' THEN 'journalist_suspended' ELSE 'journalist_terminated' END;
   INSERT INTO public.editorial_role_audit(actor_user_id,subject_user_id,event,old_role,old_status,new_role,new_status,note)
   VALUES(auth.uid(),p_user_id,v_event,'journalist',v_old,'journalist',p_status,pg_catalog.btrim(p_note));
-  INSERT INTO public.editorial_auth_outbox(user_id,operation) VALUES(p_user_id,'disable_login');
+  INSERT INTO public.editorial_auth_outbox(user_id,operation) VALUES(p_user_id,v_operation);
   RETURN pg_catalog.jsonb_build_object('userId',p_user_id,'role','journalist','status',p_status);
 END;
 $function$;

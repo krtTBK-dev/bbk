@@ -342,6 +342,13 @@ slot_counts="$(psqlx -c "SELECT (SELECT count(*) FROM public.editorial_journalis
 [[ "$slot_counts" == '3,0' ]] || { echo "FAIL: journalist slot ledger is $slot_counts, expected 3 assigned and 0 reserved invitations" >&2; exit 1; }
 echo "EVIDENCE SQL: journalist capacity slots (assigned,reserved) -> $slot_counts"
 echo 'PASS: database state is exactly one active Chief, one Assistant, three Journalists, five active total'
+auth_call "$asst" "$asst_email" "SELECT public.bbk_set_journalist_status('$j4','suspended','native suspension acceptance test')" >/dev/null
+journalist_suspended="$(psqlx -c "SELECT r.status||'|'||(SELECT event FROM public.editorial_role_audit a WHERE a.subject_user_id=r.user_id ORDER BY a.id DESC LIMIT 1)||'|'||(SELECT operation FROM public.editorial_auth_outbox o WHERE o.user_id=r.user_id ORDER BY o.id DESC LIMIT 1)||'|'||(SELECT count(*) FROM public.editorial_journalist_slots s WHERE s.user_id=r.user_id) FROM public.editorial_roles r WHERE r.user_id='$j4'")"
+[[ "$journalist_suspended" == 'suspended|journalist_suspended|disable_login|0' ]] || { echo "FAIL: journalist suspension was not immediately audited/disabled and released: $journalist_suspended" >&2; exit 1; }
+auth_call "$asst" "$asst_email" "SELECT public.bbk_set_journalist_status('$j4','active','native reactivation acceptance test')" >/dev/null
+journalist_reactivated="$(psqlx -c "SELECT r.status||'|'||(SELECT event FROM public.editorial_role_audit a WHERE a.subject_user_id=r.user_id ORDER BY a.id DESC LIMIT 1)||'|'||(SELECT operation FROM public.editorial_auth_outbox o WHERE o.user_id=r.user_id ORDER BY o.id DESC LIMIT 1)||'|'||(SELECT count(*) FROM public.editorial_journalist_slots s WHERE s.user_id=r.user_id) FROM public.editorial_roles r WHERE r.user_id='$j4'")"
+[[ "$journalist_reactivated" == 'active|journalist_reactivated|enable_login|1' ]] || { echo "FAIL: journalist reactivation did not reclaim/audit/enable: $journalist_reactivated" >&2; exit 1; }
+echo 'PASS: existing journalist session is denied on suspension; audited reactivation reclaims a DB slot and queues Auth re-enable'
 
 # The partial unique office index and per-user primary key are last-line integrity
 # guards even if a privileged operator bypasses the RPC/advisory-lock path.

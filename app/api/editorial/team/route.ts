@@ -59,11 +59,13 @@ export async function POST(request: Request) {
       && typeof body.note === 'string' && body.note.trim() && body.note.length <= 1000) {
     rpc = 'bbk_reject_journalist';
     args = { p_user_id: body.userId, p_note: body.note.trim() };
-  } else if ((body.action === 'suspend_journalist' || body.action === 'terminate_journalist')
+  } else if ((body.action === 'suspend_journalist' || body.action === 'reactivate_journalist' || body.action === 'terminate_journalist')
       && typeof body.userId === 'string' && UUID.test(body.userId)
       && typeof body.note === 'string' && body.note.trim() && body.note.length <= 1000) {
     rpc = 'bbk_set_journalist_status';
-    args = { p_user_id: body.userId, p_status: body.action === 'suspend_journalist' ? 'suspended' : 'terminated', p_note: body.note.trim() };
+    const status = body.action === 'suspend_journalist' ? 'suspended'
+      : body.action === 'reactivate_journalist' ? 'active' : 'terminated';
+    args = { p_user_id: body.userId, p_status: status, p_note: body.note.trim() };
   } else if ((body.action === 'suspend_assistant' || body.action === 'reactivate_assistant')
       && typeof body.userId === 'string' && UUID.test(body.userId)
       && typeof body.note === 'string' && body.note.trim() && body.note.length <= 1000) {
