@@ -192,7 +192,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$STAGING_SUPABASE_URL" != 'https://xoilwpfffnhzemvftwxs.supabase.co' ]; then
-            echo 'Invalid staging target configuration: BBK_STAGING_SUPABASE_URL must identify the approved staging project.' >&2
+            echo '::error title=invalid staging target::BBK_STAGING_SUPABASE_URL must identify the approved staging project.'
             exit 2
           fi
           required=(STAGING_APP_URL STAGING_HOST PRODUCTION_APP_HOSTS CHIEF_TEST_EMAIL CHIEF_TEST_PASSWORD \
@@ -202,7 +202,7 @@ jobs:
           missing=0
           for name in "${required[@]}"; do
             if [ -z "${!name:-}" ]; then
-              echo "Missing required editorial-staging configuration: $name" >&2
+              printf '::error title=missing editorial-staging configuration::Required name: %s\n' "$name"
               missing=1
             fi
           done
@@ -212,10 +212,10 @@ jobs:
           const productionHosts = process.env.PRODUCTION_APP_HOSTS.split(',').map(x => x.trim().toLowerCase());
           const emails = [process.env.CHIEF_TEST_EMAIL, process.env.ASSISTANT_TEST_EMAIL, process.env.JOURNALIST_TEST_EMAIL].map(x => x.trim().toLowerCase());
           if (u.protocol !== 'https:' || u.hostname !== process.env.STAGING_HOST || productionHosts.includes(u.hostname.toLowerCase())) {
-            console.error('Invalid staging URL/host configuration; values were withheld.'); process.exit(2);
+            console.error('::error title=invalid staging URL/host::Configuration mismatch; values were withheld.'); process.exit(2);
           }
           if (new Set(emails).size !== 3 || emails.includes('krtbukitkepayang@gmail.com')) {
-            console.error('Editorial test-account configuration is invalid or duplicates the production account.'); process.exit(2);
+            console.error('::error title=invalid editorial test accounts::Accounts are invalid or duplicate a reserved production identity.'); process.exit(2);
           }
           NODE
       - name: Build isolated staging Worker
