@@ -21,4 +21,4 @@ Scope reviewed: SQL under `supabase/staging/`, `supabase/candidates/`, and `scri
 
 ## Safety boundary
 
-The workflow is now explicitly restricted to `bbk-mvp-staging` and the fixed staging Supabase project ref. No production trigger branch is accepted. Auth users, Storage objects, secrets, RLS, policy predicates, authenticated editor checks, and least-privilege grants are not made public or copied into the SQL artifact. The logical backup is intentionally partial; it no longer blocks migration/deployment merely because managed Auth/Storage data exists.
+The workflow is now explicitly restricted to `bbk-mvp-staging` and the fixed staging Supabase project ref; its public Supabase URL is derived from that approved ref rather than a separately configured variable. No production trigger branch is accepted. Auth users, Storage objects, secrets, RLS, policy predicates, authenticated editor checks, and least-privilege grants are not made public or copied into the SQL artifact. The logical backup is intentionally partial; it no longer blocks migration/deployment merely because managed Auth/Storage data exists.

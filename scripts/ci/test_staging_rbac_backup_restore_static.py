@@ -14,7 +14,7 @@ prereq = (ROOT / 'scripts/ci/staging-restore-managed-prerequisites.sql').read_te
 validator = (ROOT / 'scripts/ci/validate_supabase_role_dump.py').read_text()
 
 checks = {
-    'target ref/project are staging-only': "refs/heads/bbk-mvp-staging" in workflow and 'xoilwpfffnhzemvftwxs' in workflow and "EXPECTED_PROJECT_REF='xoilwpfffnhzemvftwxs'" in script,
+    'target ref/project are staging-only and URL is pinned from approved project ref': "refs/heads/bbk-mvp-staging" in workflow and workflow.count('https://xoilwpfffnhzemvftwxs.supabase.co') >= 4 and 'BBK_STAGING_SUPABASE_URL' not in workflow and "EXPECTED_PROJECT_REF='xoilwpfffnhzemvftwxs'" in script,
     'backup remains manually available as a separate operation': "inputs.operation == 'backup-restore-rbac'" in workflow,
     'RBAC application no longer depends on logical backup': re.search(r'apply-rbac-schema:\n    if:[^\n]+\n(?!    needs:)', workflow) is not None,
     'deployment still depends on RBAC migration': 'needs: apply-rbac-schema' in workflow,
