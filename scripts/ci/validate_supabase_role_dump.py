@@ -25,6 +25,9 @@ ROLE_STATEMENT = re.compile(
     r'|^\s*RESET\s+ALL\s*;\s*$',
     re.IGNORECASE,
 )
+# PostgreSQL 17 pg_dumpall wraps output with paired psql input-integrity
+# directives. Accept only the exact paired form and matching opaque token.
+DUMP_GUARD = re.compile(r"^\\(restrict|unrestrict) ([A-Za-z0-9_+/=-]{8,128})$", re.IGNORECASE)
 RESERVED_OR_PRIVILEGED = {
     "anon", "authenticated", "authenticator", "dashboard_user", "pgbouncer",
     "postgres", "service_role", "supabase_admin", "supabase_auth_admin",
@@ -42,9 +45,23 @@ def validate(text: str) -> list[str]:
     if re.search(r"(?i)\b(?:pgrst\.(?:db_uri|jwt_secret)|pgaudit\.[^\s=]+secret)\b", text):
         failures.append("sensitive role-level configuration found in roles.sql")
 
+    guard_lines = [line.strip() for line in text.splitlines() if line.strip().startswith("\\")]
+    if guard_lines:
+        parsed_guards = [DUMP_GUARD.fullmatch(line) for line in guard_lines]
+        if (
+            len(parsed_guards) != 2
+            or any(match is None for match in parsed_guards)
+            or parsed_guards[0].group(1).lower() != "restrict"
+            or parsed_guards[1].group(1).lower() != "unrestrict"
+            or parsed_guards[0].group(2) != parsed_guards[1].group(2)
+        ):
+            failures.append("invalid PostgreSQL dump guard directives")
+
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("--"):
+            continue
+        if DUMP_GUARD.fullmatch(stripped):
             continue
         if not ROLE_STATEMENT.fullmatch(line):
             failures.append("unexpected SQL statement in roles.sql")

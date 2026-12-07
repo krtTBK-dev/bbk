@@ -85,6 +85,7 @@ jobs:
       - name: Check staging-only backup and Auth metadata guards
         run: |
           python3 scripts/ci/test_export_staging_auth_config.py
+          python3 scripts/ci/test_validate_supabase_role_dump.py
           python3 scripts/ci/test_staging_rbac_backup_restore_static.py
       - uses: actions/setup-node@v4
         with:
