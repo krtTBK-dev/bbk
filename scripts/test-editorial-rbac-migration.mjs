@@ -8,7 +8,9 @@ import { PGlite } from '@electric-sql/pglite';
 const migrations = await Promise.all([
   readFile(new URL('../supabase/staging/0001_editorial_bootstrap.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql', import.meta.url), 'utf8'),
-  readFile(new URL('../supabase/staging/0003_editorial_rbac_onboarding_succession_DRAFT.sql', import.meta.url), 'utf8'),
+  readFile(new URL('../supabase/staging/0003_mvp_public_projection.sql', import.meta.url), 'utf8'),
+  readFile(new URL('../supabase/staging/0004_editorial_rbac_onboarding_succession.sql', import.meta.url), 'utf8'),
+  readFile(new URL('../supabase/staging/storage_policies_editorial.sql', import.meta.url), 'utf8'),
 ]);
 const db = new PGlite();
 const run = randomBytes(6).toString('hex');
@@ -71,7 +73,7 @@ try {
     CREATE ROLE authenticated NOLOGIN;
     CREATE ROLE service_role NOLOGIN BYPASSRLS;
     CREATE SCHEMA auth;
-    CREATE TABLE auth.users(id uuid PRIMARY KEY,email text NOT NULL,email_confirmed_at timestamptz,invited_at timestamptz);
+    CREATE TABLE auth.users(id uuid PRIMARY KEY,email text NOT NULL,email_confirmed_at timestamptz,invited_at timestamptz,raw_user_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
       $$ SELECT nullif(pg_catalog.current_setting('request.jwt.claim.sub',true),'')::uuid $$;
     CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS
@@ -90,6 +92,10 @@ try {
   await db.exec(migrations[0]);
   await db.exec(migrations[1]);
   await db.exec(migrations[2]);
+  await db.exec(migrations[3]);
+  // Supabase Storage policies are installed through its Dashboard Policies UI,
+  // so the local behavioral suite applies the same reviewed policy SQL after RBAC.
+  await db.exec(migrations[4]);
   const roleCols = (await db.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='editorial_roles' ORDER BY ordinal_position")).rows.map((r) => r.column_name);
   assert.ok(roleCols.includes('status'));
   assert.ok((await db.query("SELECT pg_catalog.to_regclass('public.editorial_profiles') IS NOT NULL AS yes")).rows[0].yes);
@@ -112,7 +118,7 @@ try {
   `);
   assert.equal(safeViews.rows.length, 3);
   assert.ok(safeViews.rows.every((v) => v.reloptions?.includes('security_invoker=true')));
-  console.log('PASS migration order: actual 0001 → 0002 → 0003 applies in one disposable database; RLS roles/status/author and protected manifest exist');
+  console.log('PASS reconciled migration order: actual 0001 → 0002 → MVP projection → RBAC succession migration applies in one disposable database; role/status/author and protected manifest exist');
 
   const editorFunctions = [
     'public.bbk_invite_initial_chief(text)',
@@ -134,7 +140,59 @@ try {
     assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon',$1,'EXECUTE') AS allowed", [fn])).rows[0].allowed, false, `${fn} anon ACL`);
     assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated',$1,'EXECUTE') AS allowed", [fn])).rows[0].allowed, true, `${fn} authenticated ACL`);
   }
-  console.log('PASS function ACL: bootstrap invitation is service_role-only; user RPCs are authenticated-only and role-gated in-body');
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.claim_editorial_auth_outbox(bigint)','EXECUTE') AS allowed")).rows[0].allowed, true,
+    'only service_role can claim outbox work through the guarded RPC');
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.claim_editorial_auth_outbox(bigint)','EXECUTE') AS allowed")).rows[0].allowed, false);
+  console.log('PASS function ACL: bootstrap invitation and outbox claim are service_role-only; user RPCs are authenticated-only and role-gated in-body');
+
+  const outboxLeaseUser = randomUUID();
+  await db.query('INSERT INTO auth.users(id,email,email_confirmed_at) VALUES($1,$2,pg_catalog.now())', [outboxLeaseUser, `outbox-lease-${run}@example.test`]);
+  const firstOutboxRow = await db.query(`
+    INSERT INTO public.editorial_auth_outbox(user_id,operation)
+    VALUES($1,'disable_login') RETURNING id
+  `, [outboxLeaseUser]);
+  const secondOutboxRow = await db.query(`
+    INSERT INTO public.editorial_auth_outbox(user_id,operation)
+    VALUES($1,'enable_login') RETURNING id
+  `, [outboxLeaseUser]);
+  const firstClaim = await session('service_role', null, null, () => db.query(
+    'SELECT public.claim_editorial_auth_outbox($1::bigint) AS result', [firstOutboxRow.rows[0].id],
+  ));
+  assert.equal(firstClaim.rows[0].result.outcome, 'claimed');
+  assert.equal(firstClaim.rows[0].result.row.attempts, 1);
+  const blockedLaterClaim = await session('service_role', null, null, () => db.query(
+    'SELECT public.claim_editorial_auth_outbox($1::bigint) AS result', [secondOutboxRow.rows[0].id],
+  ));
+  assert.equal(blockedLaterClaim.rows[0].result, null, 'same-user outbox operations cannot overtake a processing row');
+  const completedAt = new Date().toISOString();
+  await db.query("UPDATE public.editorial_auth_outbox SET state='completed',completed_at=$1,updated_at=$1 WHERE id=$2", [completedAt,firstOutboxRow.rows[0].id]);
+  const nextClaim = await session('service_role', null, null, () => db.query(
+    'SELECT public.claim_editorial_auth_outbox($1::bigint) AS result', [secondOutboxRow.rows[0].id],
+  ));
+  assert.equal(nextClaim.rows[0].result.outcome, 'claimed', 'next same-user operation becomes claimable after prior completion');
+  await db.query("UPDATE public.editorial_auth_outbox SET state='completed',completed_at=$1,updated_at=$1 WHERE id=$2", [new Date().toISOString(),secondOutboxRow.rows[0].id]);
+
+  const deliveryInvite = await db.query("INSERT INTO public.editorial_invitations(email,target_role,expires_at) VALUES($1,'journalist',pg_catalog.now()+interval '7 days') RETURNING id", [`outbox-retry-${run}@example.test`]);
+  const delayedRow = await db.query("INSERT INTO public.editorial_auth_outbox(invitation_id,operation,next_attempt_at) VALUES($1,'send_invitation',pg_catalog.now()+interval '1 hour') RETURNING id", [deliveryInvite.rows[0].id]);
+  const notDue = await session('service_role', null, null, () => db.query('SELECT public.claim_editorial_auth_outbox($1::bigint) AS result', [delayedRow.rows[0].id]));
+  assert.equal(notDue.rows[0].result, null, 'backoff keeps a pending retry unclaimable until due');
+  await db.query('UPDATE public.editorial_auth_outbox SET next_attempt_at=pg_catalog.now()-interval \'1 second\' WHERE id=$1', [delayedRow.rows[0].id]);
+  const dueClaim = await session('service_role', null, null, () => db.query('SELECT public.claim_editorial_auth_outbox($1::bigint) AS result', [delayedRow.rows[0].id]));
+  assert.equal(dueClaim.rows[0].result.row.attempts, 1);
+  const duplicateClaim = await session('service_role', null, null, () => db.query('SELECT public.claim_editorial_auth_outbox($1::bigint) AS result', [delayedRow.rows[0].id]));
+  assert.equal(duplicateClaim.rows[0].result, null, 'active lease prevents duplicate simultaneous processing');
+  await db.query("UPDATE public.editorial_auth_outbox SET updated_at=pg_catalog.now()-interval '11 minutes',delivery_started_at=pg_catalog.now(),delivery_payload=$1::jsonb WHERE id=$2", [JSON.stringify({ actionLink: 'https://staging.example.test/auth/callback?token_hash=opaque' }), delayedRow.rows[0].id]);
+  const reclaimed = await session('service_role', null, null, () => db.query('SELECT public.claim_editorial_auth_outbox($1::bigint) AS result', [delayedRow.rows[0].id]));
+  assert.equal(reclaimed.rows[0].result.reclaimed, true);
+  assert.equal(reclaimed.rows[0].result.row.attempts, 2);
+  assert.deepEqual(reclaimed.rows[0].result.row.delivery_payload, { actionLink: 'https://staging.example.test/auth/callback?token_hash=opaque' }, 'reclaimed delivery retains the exact provider payload and idempotency basis');
+  const ambiguousInvite = await db.query("INSERT INTO public.editorial_invitations(email,target_role,expires_at) VALUES($1,'journalist',pg_catalog.now()+interval '7 days') RETURNING id", [`outbox-ambiguous-${run}@example.test`]);
+  const ambiguousRow = await db.query("INSERT INTO public.editorial_auth_outbox(invitation_id,operation,state,attempts,updated_at,delivery_started_at,delivery_payload) VALUES($1,'send_invitation','processing',1,pg_catalog.now()-interval '21 hours',pg_catalog.now()-interval '21 hours',$2::jsonb) RETURNING id", [ambiguousInvite.rows[0].id, JSON.stringify({ actionLink: 'https://staging.example.test/auth/callback?token_hash=ambiguous' })]);
+  const ambiguousClaim = await session('service_role', null, null, () => db.query('SELECT public.claim_editorial_auth_outbox($1::bigint) AS result', [ambiguousRow.rows[0].id]));
+  assert.equal(ambiguousClaim.rows[0].result.outcome, 'failed_ambiguous_delivery', 'old uncertain provider send is terminal rather than duplicated beyond provider idempotency window');
+  const ambiguousState = await db.query('SELECT state,failure_code,delivery_payload FROM public.editorial_auth_outbox WHERE id=$1', [ambiguousRow.rows[0].id]);
+  assert.deepEqual(ambiguousState.rows[0], { state: 'failed', failure_code: 'delivery_ambiguous', delivery_payload: null });
+  console.log('PASS outbox claims: ordering, backoff readiness, leases, stable delivery payload, and old ambiguous sends fail closed instead of duplicate email');
 
   await expectState(() => session('anon', null, null, () => db.query("SELECT public.bbk_invite_initial_chief('first@example.test')")), '42501', 'anon cannot bootstrap editor');
   const initialInvite = await session('service_role', null, null, () => db.query(
@@ -145,8 +203,31 @@ try {
     "SELECT public.bbk_invite_initial_chief('second@example.test')",
   )), '55000', 'only one initial Chief Editor invitation can be outstanding');
   await insertAuthUser('chief0');
+  await db.query('UPDATE auth.users SET raw_user_meta_data=$1::jsonb WHERE id=$2', [JSON.stringify({ bbk_invitation_id: chiefInvitationId }), users.chief0]);
+  const matchingAuthIdentity = await session('service_role', null, null, () => db.query('SELECT public.editorial_invitation_user_matches($1::text,$2::uuid) AS matches', [emails.chief0, chiefInvitationId]));
+  assert.equal(matchingAuthIdentity.rows[0].matches, true, 'Auth link recovery recognizes only matching invitation metadata');
+  const mismatchedAuthIdentity = await session('service_role', null, null, () => db.query('SELECT public.editorial_invitation_user_matches($1::text,$2::uuid) AS matches', [emails.chief0, randomUUID()]));
+  assert.equal(mismatchedAuthIdentity.rows[0].matches, false, 'Auth link recovery rejects a different invitation id');
   const chiefOnboarding = await completeInvite('chief0', chiefInvitationId);
   assert.deepEqual(chiefOnboarding.rows[0].result, { role: 'chief_editor', status: 'active' });
+  const secretOutboxPayload = JSON.stringify({ actionLink: 'https://staging.example.test/auth/callback?token_hash=must-not-leak' });
+  await db.query('UPDATE public.editorial_auth_outbox SET delivery_payload=$1::jsonb WHERE invitation_id=$2', [secretOutboxPayload, chiefInvitationId]);
+  const visibleDelivery = await session('authenticated', users.chief0, emails.chief0, () => db.query('SELECT public.bbk_list_editorial_invitation_delivery() AS rows'));
+  const chiefDelivery = visibleDelivery.rows[0].rows.find((item) => item.invitation_id === chiefInvitationId);
+  assert.equal(chiefDelivery.delivery_state, 'pending');
+  assert.equal(chiefDelivery.attempts, 0);
+  assert.equal(JSON.stringify(chiefDelivery).includes('must-not-leak'), false, 'editor-facing delivery status never exposes Auth bearer tokens');
+  await db.query('UPDATE public.editorial_auth_outbox SET delivery_payload=NULL WHERE invitation_id=$1', [chiefInvitationId]);
+  const safeRetryInvite = await db.query("INSERT INTO public.editorial_invitations(email,target_role,expires_at) VALUES($1,'journalist',pg_catalog.now()+interval '7 days') RETURNING id", [`outbox-safe-retry-${run}@example.test`]);
+  await db.query("INSERT INTO public.editorial_auth_outbox(invitation_id,operation,state,attempts,failure_code) VALUES($1,'send_invitation','failed',1,'provider_rejected_400')", [safeRetryInvite.rows[0].id]);
+  const queuedRetry = await session('authenticated', users.chief0, emails.chief0, () => db.query('SELECT public.bbk_retry_editorial_invitation_delivery($1::uuid) AS id', [safeRetryInvite.rows[0].id]));
+  assert.ok(queuedRetry.rows[0].id);
+  assert.equal((await db.query('SELECT state FROM public.editorial_auth_outbox WHERE id=$1', [queuedRetry.rows[0].id])).rows[0].state, 'pending');
+  await expectState(() => session('authenticated', users.chief0, emails.chief0, () => db.query('SELECT public.bbk_retry_editorial_invitation_delivery($1::uuid)', [safeRetryInvite.rows[0].id])), '55000', 'a pending retry cannot be enqueued twice');
+  const ambiguousRetryInvite = await db.query("INSERT INTO public.editorial_invitations(email,target_role,expires_at) VALUES($1,'journalist',pg_catalog.now()+interval '7 days') RETURNING id", [`outbox-no-retry-${run}@example.test`]);
+  await db.query("INSERT INTO public.editorial_auth_outbox(invitation_id,operation,state,attempts,failure_code,delivery_started_at) VALUES($1,'send_invitation','failed',5,'delivery_ambiguous',pg_catalog.now())", [ambiguousRetryInvite.rows[0].id]);
+  await expectState(() => session('authenticated', users.chief0, emails.chief0, () => db.query('SELECT public.bbk_retry_editorial_invitation_delivery($1::uuid)', [ambiguousRetryInvite.rows[0].id])), '55000', 'an uncertain provider acknowledgement cannot be manually resent');
+  await db.query("UPDATE public.editorial_invitations SET status='cancelled' WHERE id IN ($1,$2)", [safeRetryInvite.rows[0].id, ambiguousRetryInvite.rows[0].id]);
   assert.equal((await db.query("SELECT public.is_bbk_chief_editor() AS value")).rows[0].value, false,
     'unscoped session cannot inherit Chief identity');
   await expectState(() => session('authenticated', users.chief0, emails.chief0, () => db.query(
@@ -451,6 +532,17 @@ try {
   `);
   assert.ok(internalDefiners.rows.length >= 9);
   assert.ok(internalDefiners.rows.every((r) => r.owner === 'postgres' && r.prosecdef && r.proconfig?.includes('search_path=pg_catalog')));
+  for (const signature of [
+    'public.cleanup_editorial_staging_test_media(text)',
+    'bbk_internal.cleanup_editorial_staging_test_media(text)',
+  ]) {
+    const acl = await db.query(`SELECT
+      pg_catalog.has_function_privilege('anon',$1,'EXECUTE') AS anon_execute,
+      pg_catalog.has_function_privilege('authenticated',$1,'EXECUTE') AS authenticated_execute,
+      pg_catalog.has_function_privilege('service_role',$1,'EXECUTE') AS service_role_execute`, [signature]);
+    assert.deepEqual(acl.rows[0], { anon_execute: false, authenticated_execute: false, service_role_execute: true },
+      `${signature} must remain service_role-only after SECURITY DEFINER relocation`);
+  }
   const projectionTriggerFunctions = await db.query(`
     SELECT p.proname,pg_catalog.pg_get_userbyid(p.proowner) AS owner,p.prosecdef,p.proconfig
       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
@@ -463,7 +555,72 @@ try {
     assert.equal((await db.query("SELECT pg_catalog.has_schema_privilege('anon',$1,'USAGE') AS allowed", [schema])).rows[0].allowed,
       schema === 'bbk_public_projection', `${schema} schema exposure is limited`);
   }
-  console.log('PASS definer hardening: public API wrappers are SECURITY INVOKER; privileged implementations are fixed-path postgres-owned functions in non-exposed bbk_internal');
+  console.log('PASS definer hardening: public wrappers are SECURITY INVOKER; internal definers are fixed-path postgres-owned; cleanup RPC EXECUTE remains service_role-only on public wrapper and private implementation');
+
+  const cleanupRunId = 'bbk-phase2-a1b2c3d4e5f6';
+  const cleanupAssistantId = randomUUID();
+  const cleanupAssistantEmail = `assistant+${cleanupRunId}@example.test`;
+  await db.query('UPDATE public.editorial_roles SET status=\'terminated\' WHERE user_id=$1 AND role=\'assistant_chief_editor\'', [users.assistant2]);
+  const cleanupStartedAt = new Date(Date.now()-1_000).toISOString();
+  const cleanupInvite = await db.query(
+    "INSERT INTO public.editorial_invitations(email,target_role,created_by,expires_at) VALUES($1,'assistant_chief_editor',$2,pg_catalog.now()+interval '7 days') RETURNING id",
+    [cleanupAssistantEmail, users.assistant1],
+  );
+  const cleanupInvitationId = cleanupInvite.rows[0].id;
+  await db.query(`INSERT INTO auth.users(id,email,email_confirmed_at,invited_at,raw_user_meta_data)
+    VALUES($1,$2,pg_catalog.now(),pg_catalog.now(),pg_catalog.jsonb_build_object('bbk_invitation_id',$3::text))`,
+    [cleanupAssistantId, cleanupAssistantEmail, cleanupInvitationId]);
+  await db.query("UPDATE public.editorial_invitations SET status='accepted',accepted_user_id=$2,accepted_at=pg_catalog.now() WHERE id=$1", [cleanupInvitationId, cleanupAssistantId]);
+  await db.query("INSERT INTO public.editorial_auth_outbox(invitation_id,operation) VALUES($1,'send_invitation')", [cleanupInvitationId]);
+  await db.query("INSERT INTO public.editorial_roles(user_id,role,status) VALUES($1,'assistant_chief_editor','active')", [cleanupAssistantId]);
+  await db.query(`INSERT INTO public.editorial_articles(id,slug,status,payload,author_user_id,created_at,updated_at)
+    VALUES
+      ($1::text,$2::text,'draft',pg_catalog.jsonb_build_object('id',$1::text,'slug',$2::text,'title','Run-owned draft'),$3::uuid,pg_catalog.now(),pg_catalog.now()),
+      ($4::text,$5::text,'draft',pg_catalog.jsonb_build_object('id',$4::text,'slug',$5::text,'title','Chief run control'),$6::uuid,pg_catalog.now(),pg_catalog.now()),
+      ('unrelated-cleanup-control','unrelated-cleanup-control','draft',pg_catalog.jsonb_build_object('id','unrelated-cleanup-control','slug','unrelated-cleanup-control','title','Must remain'),$6,pg_catalog.now(),pg_catalog.now())`,
+    ['bbk-phase2-a1b2c3d4e5f6-journalist-draft','bbk-phase2-a1b2c3d4e5f6-journalist-draft',cleanupAssistantId,
+      'bbk-phase2-a1b2c3d4e5f6-editor-control','bbk-phase2-a1b2c3d4e5f6-editor-control',users.assistant1]);
+  await db.query(`INSERT INTO public.editorial_reviews(id,article_id,editor_user_id,payload,created_at)
+    VALUES('phase2-cleanup-review','bbk-phase2-a1b2c3d4e5f6-journalist-draft',$1,
+      pg_catalog.jsonb_build_object('id','phase2-cleanup-review','articleId','bbk-phase2-a1b2c3d4e5f6-journalist-draft'),pg_catalog.now())`, [cleanupAssistantId]);
+  const testSuccession = await session('authenticated', users.assistant1, emails.assistant1, () => db.query(
+    'SELECT public.bbk_resign_chief_editor($1::text) AS result', [`Phase2 acceptance run ${cleanupRunId}`],
+  ));
+  assert.equal(testSuccession.rows[0].result.chiefEditorId, cleanupAssistantId);
+  const cleanupResult = await session('service_role', null, null, () => db.query(
+    'SELECT public.cleanup_editorial_staging_acceptance_run($1::text,$2::uuid,$3::timestamptz) AS result',
+    [cleanupRunId, users.assistant1, cleanupStartedAt],
+  ));
+  assert.equal(cleanupResult.rows[0].result.chiefRestored, true);
+  assert.deepEqual(cleanupResult.rows[0].result.testUserIds, [cleanupAssistantId]);
+  assert.equal(cleanupResult.rows[0].result.deletedArticles, 2);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_reviews WHERE id='phase2-cleanup-review' ")).rows[0].n, 0);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_articles WHERE id='unrelated-cleanup-control' ")).rows[0].n, 1);
+  assert.equal((await db.query('SELECT status FROM public.editorial_roles WHERE user_id=$1 AND role=\'chief_editor\'', [users.assistant1])).rows[0].status, 'active');
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_roles WHERE user_id=$1', [cleanupAssistantId])).rows[0].n, 0);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_auth_outbox WHERE user_id=$1', [cleanupAssistantId])).rows[0].n, 0);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM auth.users WHERE id=$1', [cleanupAssistantId])).rows[0].n, 0);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_role_audit WHERE event='acceptance_fixture_restored' AND subject_user_id=$1 AND note=$2", [users.assistant1, `Phase2 acceptance run ${cleanupRunId}`])).rows[0].n, 1);
+  const cleanupAgain = await session('service_role', null, null, () => db.query(
+    'SELECT public.cleanup_editorial_staging_acceptance_run($1::text,$2::uuid,$3::timestamptz) AS result',
+    [cleanupRunId, users.assistant1, cleanupStartedAt],
+  ));
+  assert.equal(cleanupAgain.rows[0].result.chiefRestored, false);
+  assert.equal(cleanupAgain.rows[0].result.deletedAuthUsers, 0);
+  await db.query('UPDATE public.editorial_roles SET status=\'active\' WHERE user_id=$1 AND role=\'assistant_chief_editor\'', [users.assistant2]);
+
+  const unsafeRunId = 'bbk-phase2-b2c3d4e5f6a1';
+  const unsafeInvite = await db.query(
+    "INSERT INTO public.editorial_invitations(email,target_role,created_by,expires_at) VALUES($1,'assistant_chief_editor',$2,pg_catalog.now()+interval '7 days') RETURNING id",
+    [`unauthorized+${unsafeRunId}@example.test`, users.assistant0],
+  );
+  await expectState(() => session('service_role', null, null, () => db.query(
+    'SELECT public.cleanup_editorial_staging_acceptance_run($1::text,$2::uuid,$3::timestamptz)',
+    [unsafeRunId, users.assistant1, cleanupStartedAt],
+  )), '55000', 'cleanup refuses a tagged invitation created by an unproven actor');
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_invitations WHERE id=$1', [unsafeInvite.rows[0].id])).rows[0].n, 1);
+  await db.query('DELETE FROM public.editorial_invitations WHERE id=$1', [unsafeInvite.rows[0].id]);
+  console.log('PASS staging acceptance cleanup: invitation-provenance-only Auth deletion, tagged data removal, verified succession restoration, idempotent repeat, and refusal to remove an externally-owned fixture');
   console.log('LIMITATION: PGlite is single-session; true two-session concurrent-capacity race remains for local native PostgreSQL/Supabase test. Advisory lock and capacity reservation are present but not runtime concurrency proof.');
 } finally {
   await db.close();

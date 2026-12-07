@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Fail-closed checks for Supabase CLI --role-only SQL before artifact packaging.
+
+This is a safety filter, not proof that the dump contains every role needed by a
+restore. Completeness is established only by restoring a real artifact locally.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+PRIVILEGED_ATTRIBUTES = re.compile(
+    r"\b(?:SUPERUSER|CREATEDB|CREATEROLE|REPLICATION|BYPASSRLS)\b", re.IGNORECASE
+)
+SECRET_MARKERS = re.compile(
+    r"\b(?:PASSWORD|JWT_SECRET|DB_URI|TOKEN|CREDENTIAL|PRIVATE_KEY)\b", re.IGNORECASE
+)
+URI_USERINFO = re.compile(r"[a-z][a-z0-9+.-]*://[^\s/@:]+:[^\s/@]+@", re.IGNORECASE)
+MEMBERSHIP = re.compile(r"^\s*(GRANT|REVOKE)\s+(.+?)\s+(TO|FROM)\s+(.+?);\s*$", re.IGNORECASE)
+IDENTIFIER = re.compile(r'"((?:[^"]|"")*)"')
+ROLE_STATEMENT = re.compile(
+    r'^\s*(?:CREATE|ALTER)\s+ROLE\s+"(?:[^"]|"")*".*;\s*$'
+    r'|^\s*(?:GRANT|REVOKE)\b.*;\s*$'
+    r'|^\s*RESET\s+ALL\s*;\s*$',
+    re.IGNORECASE,
+)
+RESERVED_OR_PRIVILEGED = {
+    "anon", "authenticated", "authenticator", "dashboard_user", "pgbouncer",
+    "postgres", "service_role", "supabase_admin", "supabase_auth_admin",
+}
+
+
+def validate(text: str) -> list[str]:
+    failures: list[str] = []
+    if not text.strip() or not re.search(r"(?im)^\s*RESET\s+ALL\s*;\s*$", text):
+        failures.append("missing expected CLI role-dump terminator")
+    if SECRET_MARKERS.search(text) or URI_USERINFO.search(text):
+        failures.append("possible credential or secret material in roles.sql")
+    if PRIVILEGED_ATTRIBUTES.search(text):
+        failures.append("privileged role attribute found in roles.sql")
+    if re.search(r"(?i)\b(?:pgrst\.(?:db_uri|jwt_secret)|pgaudit\.[^\s=]+secret)\b", text):
+        failures.append("sensitive role-level configuration found in roles.sql")
+
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            continue
+        if not ROLE_STATEMENT.fullmatch(line):
+            failures.append("unexpected SQL statement in roles.sql")
+            break
+        if re.match(r"\s*(?:GRANT|REVOKE)\b", line, re.IGNORECASE):
+            if re.search(r"\bON\s+PARAMETER\b", line, re.IGNORECASE):
+                failures.append("parameter privilege statement found in roles.sql")
+                break
+            names = [item.replace('""', '"').lower() for item in IDENTIFIER.findall(line)]
+            if any(
+                name in RESERVED_OR_PRIVILEGED or name.startswith(("pg_", "supabase_"))
+                for name in names
+            ):
+                failures.append("membership statement references a reserved/privileged role")
+                break
+    return failures
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: validate_supabase_role_dump.py roles.sql", file=sys.stderr)
+        return 2
+    try:
+        content = Path(sys.argv[1]).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        print("roles.sql could not be read as UTF-8", file=sys.stderr)
+        return 2
+    failures = validate(content)
+    if failures:
+        for failure in failures:
+            print(f"roles.sql rejected: {failure}", file=sys.stderr)
+        return 1
+    print("roles.sql safety checks: PASS (completeness still requires local restore)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

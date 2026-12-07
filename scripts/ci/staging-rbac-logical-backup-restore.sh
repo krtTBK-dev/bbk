@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Staging-only split SQL export plus restore rehearsal in a separate Postgres 17 service.
+set -Eeuo pipefail
+set +x
+umask 077
+
+readonly EXPECTED_PROJECT_REF='xoilwpfffnhzemvftwxs'
+readonly EXPECTED_PG_MAJOR='17'
+: "${BBK_STAGING_PROJECT_REF:?BBK_STAGING_PROJECT_REF required}"
+: "${BBK_STAGING_DB_PASSWORD:?BBK_STAGING_DB_PASSWORD required}"
+: "${BBK_BACKUP_DIR:?BBK_BACKUP_DIR required}"
+: "${BBK_SUPABASE_CLI_WORKDIR:?BBK_SUPABASE_CLI_WORKDIR required}"
+: "${GITHUB_SHA:?GITHUB_SHA required}"
+: "${GITHUB_RUN_ID:?GITHUB_RUN_ID required}"
+[[ "$BBK_STAGING_PROJECT_REF" == "$EXPECTED_PROJECT_REF" ]] || { echo 'Wrong staging project; refusing.' >&2; exit 2; }
+[[ "${BBK_STAGING_DB_PASSWORD:-}" != '' ]] || { echo 'Missing staging DB password.' >&2; exit 2; }
+[[ "$(supabase --version 2>/dev/null)" == '3.5.0' ]] || { echo 'Supabase CLI 3.5.0 is required.' >&2; exit 2; }
+
+# Supabase direct endpoints can be IPv6-only on Free; use the project's fixed
+# ap-southeast-1 Session Pooler endpoint and keep the password out of argv/URI.
+readonly DB_HOST='aws-0-ap-southeast-1.pooler.supabase.com'
+readonly DB_USER="postgres.${EXPECTED_PROJECT_REF}"
+readonly BBK_STAGING_DATABASE_URL="postgresql://${DB_USER}@${DB_HOST}:5432/postgres?sslmode=require"
+export PGPASSWORD="$BBK_STAGING_DB_PASSWORD"
+readonly PG_CONTAINER="$(docker ps --filter 'ancestor=postgres:17.12' --format '{{.ID}}' | head -n 1)"
+[[ -n "$PG_CONTAINER" ]] || { echo 'Isolated PostgreSQL 17.12 restore service is not running.' >&2; exit 3; }
+mkdir -p "$BBK_BACKUP_DIR" "$BBK_SUPABASE_CLI_WORKDIR"
+chmod 700 "$BBK_BACKUP_DIR" "$BBK_SUPABASE_CLI_WORKDIR"
+
+# Do not retain command logs: they can contain connection diagnostics or schema details.
+if ! supabase --workdir "$BBK_SUPABASE_CLI_WORKDIR" init --yes > /dev/null 2>&1; then
+  echo 'Could not initialize isolated Supabase CLI configuration.' >&2; exit 4
+fi
+
+# Capture a data-consistency fingerprint and metadata from the live staging DB.
+# The PostgreSQL container is used as a pinned client; only SELECT is issued remotely.
+if ! docker exec -i -e PGPASSWORD="$BBK_STAGING_DB_PASSWORD" -e PGSSLMODE=require \
+    -e PGOPTIONS='-c default_transaction_read_only=on' "$PG_CONTAINER" \
+    psql -X -A -t -q -v ON_ERROR_STOP=1 -h "$DB_HOST" -p 5432 -U "$DB_USER" -d postgres \
+    < "$GITHUB_WORKSPACE/scripts/ci/staging-editorial-fingerprint.sql" \
+    > "$BBK_BACKUP_DIR/source-fingerprint.json" 2>/dev/null; then
+  echo 'Could not read the staging pre-migration fingerprint; no dump was accepted.' >&2; exit 5
+fi
+if ! docker exec -i -e PGPASSWORD="$BBK_STAGING_DB_PASSWORD" -e PGSSLMODE=require \
+    -e PGOPTIONS='-c default_transaction_read_only=on' "$PG_CONTAINER" \
+    psql -X -A -t -q -v ON_ERROR_STOP=1 -h "$DB_HOST" -p 5432 -U "$DB_USER" -d postgres \
+    < "$GITHUB_WORKSPACE/scripts/ci/staging-migration-history.sql" \
+    > "$BBK_BACKUP_DIR/migration-history.json" 2>/dev/null; then
+  echo 'Could not read the live staging migration history; no dump was accepted.' >&2; exit 5
+fi
+if ! python3 "$GITHUB_WORKSPACE/scripts/ci/export_staging_auth_config.py"; then
+  echo 'Could not export safe Supabase Auth configuration metadata; no dump was accepted.' >&2; exit 5
+fi
+if ! python3 - "$BBK_BACKUP_DIR/source-fingerprint.json" "$BBK_BACKUP_DIR/migration-history.json" "$BBK_BACKUP_DIR/auth-config.json" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+try:
+    value = json.loads(p.read_text())
+    history = json.loads(pathlib.Path(sys.argv[2]).read_text())
+    auth_config = json.loads(pathlib.Path(sys.argv[3]).read_text())
+except Exception:
+    sys.exit(1)
+if (auth_config.get('format') != 'bbk-staging-auth-config-metadata'
+    or auth_config.get('format_version') != 1
+    or auth_config.get('project_ref') != 'xoilwpfffnhzemvftwxs'
+    or auth_config.get('secrets_included') is not False
+    or auth_config.get('auth_user_rows_included') is not False):
+    sys.exit(1)
+expected_history = [
+    {'version':'20261206130000','name':'bbk_editorial_staging_bootstrap'},
+    {'version':'20261207083702','name':'editorial_staging_bootstrap_and_recovery'},
+    {'version':'20261207095402','name':'bbk_mvp_public_projection'},
+]
+if history != expected_history:
+    sys.exit(1)
+if value.get('postgres_major') != 17 or value.get('auth_user_count') != 0 or value.get('storage_object_count') != 0:
+    sys.exit(1)
+if not isinstance(value.get('storage_bucket'), dict) or value['storage_bucket'].get('id') != 'newsroom-media':
+    sys.exit(1)
+expected = {
+    'public.editorial_articles','public.editorial_categories','public.editorial_install_manifest',
+    'public.editorial_media','public.editorial_reviews','public.editorial_role_audit',
+    'public.editorial_roles','public.editorial_site_content',
+    'bbk_public_projection.articles','bbk_public_projection.categories','bbk_public_projection.site_content',
+}
+if set(value.get('tables', {})) != expected:
+    sys.exit(1)
+PY
+then
+  echo 'Staging contains Auth users, Storage objects, a missing bucket, wrong PostgreSQL major, or unexpected schema scope; no partial backup is permitted.' >&2
+  exit 6
+fi
+
+python3 - "$BBK_BACKUP_DIR/source-fingerprint.json" "$BBK_BACKUP_DIR/storage-metadata.json" <<'PY'
+import json, pathlib, sys
+source = json.loads(pathlib.Path(sys.argv[1]).read_text())
+pathlib.Path(sys.argv[2]).write_text(json.dumps(source['storage_bucket'],ensure_ascii=False,indent=2)+'\\n')
+PY
+
+# Three distinct Supabase CLI exports, with the custom public-projection schema included.
+# SQL and CLI output remain on the protected runner; only complete verified artifacts are uploaded.
+if ! supabase --workdir "$BBK_SUPABASE_CLI_WORKDIR" db dump --remote="$BBK_STAGING_DATABASE_URL" \
+      --role-only --file "$BBK_BACKUP_DIR/roles.sql" >/dev/null 2>&1 \
+  || ! supabase --workdir "$BBK_SUPABASE_CLI_WORKDIR" db dump --remote="$BBK_STAGING_DATABASE_URL" \
+      --schema public,bbk_public_projection --file "$BBK_BACKUP_DIR/schema.sql" >/dev/null 2>&1 \
+  || ! supabase --workdir "$BBK_SUPABASE_CLI_WORKDIR" db dump --remote="$BBK_STAGING_DATABASE_URL" \
+      --data-only --use-copy --schema public,bbk_public_projection \
+      --file "$BBK_BACKUP_DIR/data.sql" >/dev/null 2>&1; then
+  echo 'One or more separate Supabase CLI dumps failed; details were suppressed and no artifact will be uploaded.' >&2; exit 7
+fi
+for file in roles.sql schema.sql data.sql; do
+  [[ -s "$BBK_BACKUP_DIR/$file" ]] || { echo "Dump output missing or empty: $file" >&2; exit 8; }
+done
+if ! python3 "$GITHUB_WORKSPACE/scripts/ci/validate_supabase_role_dump.py" "$BBK_BACKUP_DIR/roles.sql" >/dev/null; then
+  echo 'roles.sql contains an unexpected statement, privileged attribute, or possible secret; refusing artifact.' >&2; exit 9
+fi
+
+# Restore into a separate Postgres 17 service. Supabase-managed auth/storage schemas
+# are recreated as empty test stand-ins; no Auth users or object bytes are accepted.
+if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    < "$BBK_BACKUP_DIR/roles.sql" >/dev/null 2>&1; then
+  echo 'roles.sql restore failed in isolated Postgres 17.' >&2; exit 10
+fi
+if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    < "$GITHUB_WORKSPACE/scripts/ci/staging-restore-managed-prerequisites.sql" >/dev/null 2>&1; then
+  echo 'Managed auth/storage restore stand-ins could not be initialized.' >&2; exit 11
+fi
+if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    < "$BBK_BACKUP_DIR/schema.sql" >/dev/null 2>&1; then
+  echo 'schema.sql restore failed in isolated Postgres 17.' >&2; exit 12
+fi
+if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    < "$BBK_BACKUP_DIR/data.sql" >/dev/null 2>&1; then
+  echo 'data.sql restore failed in isolated Postgres 17.' >&2; exit 13
+fi
+
+# Recreate only the recorded bucket metadata in the local managed-schema stand-in.
+if ! python3 - "$BBK_BACKUP_DIR/source-fingerprint.json" "$BBK_BACKUP_DIR/storage-metadata.sql" <<'PY'
+import json, pathlib, sys
+source, target = map(pathlib.Path, sys.argv[1:])
+bucket = json.loads(source.read_text())['storage_bucket']
+payload = json.dumps(bucket, ensure_ascii=False, separators=(',', ':')).replace("'", "''")
+target.write_text(
+    "INSERT INTO storage.buckets SELECT (pg_catalog.jsonb_populate_record(NULL::storage.buckets, "
+    f"'{payload}'::jsonb)).*;\n"
+)
+PY
+then
+  echo 'Could not materialize recorded Storage bucket metadata for restore verification.' >&2; exit 14
+fi
+if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    < "$BBK_BACKUP_DIR/storage-metadata.sql" >/dev/null 2>&1; then
+  echo 'Storage bucket metadata restore failed in isolated Postgres 17.' >&2; exit 15
+fi
+if ! docker exec -i "$PG_CONTAINER" psql -X -A -t -q -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    < "$GITHUB_WORKSPACE/scripts/ci/staging-editorial-fingerprint.sql" \
+    > "$BBK_BACKUP_DIR/restored-fingerprint.json" 2>/dev/null; then
+  echo 'Could not read the restored database fingerprint.' >&2; exit 16
+fi
+if ! python3 - "$BBK_BACKUP_DIR/source-fingerprint.json" "$BBK_BACKUP_DIR/restored-fingerprint.json" <<'PY'
+import json, pathlib, sys
+source, restored = (json.loads(pathlib.Path(p).read_text()) for p in sys.argv[1:])
+# PostgreSQL minor versions may differ; compare role-independent data, Storage metadata,
+# Auth/Storage object counts, and every exported row rather than server build strings.
+source.pop('postgres_major', None)
+restored.pop('postgres_major', None)
+sys.exit(0 if source == restored else 1)
+PY
+then
+  echo 'Restored rows or Storage metadata differ from the live staging fingerprint.' >&2; exit 17
+fi
+
+# Keep the exact source schema lineage and hashes with the dump for audit/replay.
+python3 - "$BBK_BACKUP_DIR" "$BBK_STAGING_PROJECT_REF" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_WORKSPACE" <<'PY'
+import hashlib, json, pathlib, sys, datetime
+root = pathlib.Path(sys.argv[1])
+project_ref, sha, run_id, workspace = sys.argv[2:]
+source = json.loads((root / 'source-fingerprint.json').read_text())
+files = ['roles.sql','schema.sql','data.sql','source-fingerprint.json','restored-fingerprint.json','migration-history.json','storage-metadata.json','storage-metadata.sql','auth-config.json']
+history = json.loads((root / 'migration-history.json').read_text())
+manifest = {
+    'artifact': 'BBK Supabase logical backup',
+    'format_version': 1,
+    'created_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    'project_ref': project_ref,
+    'source_postgres_major': source['postgres_major'],
+    'github_run_id': run_id,
+    'source_commit': sha,
+    'migration_history': history,
+    'migration_candidate': {
+      'path':'supabase/staging/0004_editorial_rbac_onboarding_succession.sql',
+      'sha256':hashlib.sha256((pathlib.Path(workspace) / 'supabase/staging/0004_editorial_rbac_onboarding_succession.sql').read_bytes()).hexdigest(),
+    },
+    'schema_sources': {
+      relative:hashlib.sha256((pathlib.Path(workspace) / relative).read_bytes()).hexdigest()
+      for relative in (
+        'supabase/staging/0001_editorial_bootstrap.sql',
+        'supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql',
+        'supabase/staging/0003_mvp_public_projection.sql',
+      )
+    },
+    'dump_parts': {
+      'roles.sql':'Supabase CLI --role-only',
+      'schema.sql':'Supabase CLI schema-only public,bbk_public_projection',
+      'data.sql':'Supabase CLI data-only public,bbk_public_projection',
+    },
+    'restore': {'engine':'PostgreSQL 17 service container','status':'pass','data_and_storage_fingerprint':'exact_match'},
+    'supabase_managed_components': {
+      'auth_schema':'not dumped by CLI; restored as an empty local stand-in because source auth.users count is zero',
+      'storage_schema':'not dumped by CLI; storage.buckets metadata separately recorded/restored; source storage.objects count is zero',
+      'storage_bucket_metadata': source['storage_bucket'],
+      'auth_user_count': source['auth_user_count'],
+      'storage_object_count': source['storage_object_count'],
+      'storage_object_policy_count': source['storage_object_policy_count'],
+      'storage_object_bytes':'not included; source count is zero',
+    },
+    'source_fingerprint': source,
+    'sha256': {f:hashlib.sha256((root/f).read_bytes()).hexdigest() for f in files},
+    'limitations': [
+      'Auth/provider settings and managed schema definitions are not part of the three CLI dumps.',
+      'Storage object bytes are not included; source Storage object count was required to be zero.',
+      'This is a staging logical backup, not a physical/PITR backup.',
+    ],
+}
+(root/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
+with (root/'SHA256SUMS').open('w') as out:
+    for f in files + ['manifest.json']:
+        out.write(f"{hashlib.sha256((root/f).read_bytes()).hexdigest()}  {f}\n")
+PY
+
+# Final checksum and manifest guards before the artifact can be uploaded.
+if ! (cd "$BBK_BACKUP_DIR" && sha256sum --check --strict SHA256SUMS >/dev/null); then
+  echo 'Backup artifact checksum validation failed.' >&2; exit 18
+fi
+python3 - "$BBK_BACKUP_DIR/manifest.json" <<'PY'
+import json, pathlib, sys
+m = json.loads(pathlib.Path(sys.argv[1]).read_text())
+if m.get('project_ref') != 'xoilwpfffnhzemvftwxs' or m.get('restore', {}).get('status') != 'pass':
+    sys.exit(1)
+PY
+printf 'PASS: Supabase staging roles/schema/data SQL exports restored to isolated PostgreSQL 17; row and Storage metadata fingerprints match.\n'
