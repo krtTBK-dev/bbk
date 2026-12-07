@@ -149,22 +149,22 @@ if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verb
 fi
 if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U postgres -d postgres \
     < "$BBK_BACKUP_DIR/schema.sql" >/dev/null 2>"$BBK_BACKUP_DIR/schema-restore-errors.txt"; then
-  sqlstate="$(sed -nE 's/^ERROR: *([0-9A-Z]{5}):.*/\\1/p' "$BBK_BACKUP_DIR/schema-restore-errors.txt" | head -n 1)"
+  sqlstate="$(sed -nE 's/^ERROR: *([0-9A-Z]{5}):.*/\1/p' "$BBK_BACKUP_DIR/schema-restore-errors.txt" | head -n 1)"
   [[ "$sqlstate" =~ ^[0-9A-Z]{5}$ ]] || sqlstate='unclassified'
   if grep -Eiq '^ERROR:.*role .* does not exist' "$BBK_BACKUP_DIR/schema-restore-errors.txt"; then restore_class='missing_role_reference'
   elif grep -Eiq '^ERROR:.*permission denied' "$BBK_BACKUP_DIR/schema-restore-errors.txt"; then restore_class='permission_denied'
   elif grep -Eiq '^ERROR:.*already exists' "$BBK_BACKUP_DIR/schema-restore-errors.txt"; then restore_class='duplicate_object'
   elif grep -Eiq '^ERROR:.*does not exist' "$BBK_BACKUP_DIR/schema-restore-errors.txt"; then restore_class='missing_dependency'
   else restore_class='other'; fi
-  printf '::error title=isolated schema restore::PostgreSQL SQLSTATE %s; category=%s\\n' "$sqlstate" "$restore_class"
+  printf '::error title=isolated schema restore::PostgreSQL SQLSTATE %s; category=%s\n' "$sqlstate" "$restore_class"
   echo 'schema.sql restore failed in isolated PostgreSQL 17; details remain runner-local.' >&2
   exit 12
 fi
 if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U postgres -d postgres \
     < "$BBK_BACKUP_DIR/data.sql" >/dev/null 2>"$BBK_BACKUP_DIR/data-restore-errors.txt"; then
-  sqlstate="$(sed -nE 's/^ERROR: *([0-9A-Z]{5}):.*/\\1/p' "$BBK_BACKUP_DIR/data-restore-errors.txt" | head -n 1)"
+  sqlstate="$(sed -nE 's/^ERROR: *([0-9A-Z]{5}):.*/\1/p' "$BBK_BACKUP_DIR/data-restore-errors.txt" | head -n 1)"
   [[ "$sqlstate" =~ ^[0-9A-Z]{5}$ ]] || sqlstate='unclassified'
-  printf '::error title=isolated data restore::PostgreSQL SQLSTATE %s\\n' "$sqlstate"
+  printf '::error title=isolated data restore::PostgreSQL SQLSTATE %s\n' "$sqlstate"
   echo 'data.sql restore failed in isolated PostgreSQL 17; details remain runner-local.' >&2
   exit 13
 fi
