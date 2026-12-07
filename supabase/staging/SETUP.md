@@ -23,19 +23,19 @@ The SQL bootstrap intentionally leaves Storage RLS deny-by-default. The candidat
 
 Verify that these are the only policies on `storage.objects`. The bucket is public for image reads; uploads, replacements and deletes require the Chief Editor predicate.
 
-## 3. Create the staging editor identity
+## 3. Provision dedicated staging editorial test identities
 
-Create/confirm the official Chief Editor Auth identity in **staging only**, with email confirmation enabled. Never copy production Auth users/passwords or production data. Then grant the editorial role in the staging SQL editor only, using the confirmed identity and checking that exactly one row is inserted:
+Do **not** copy the production Chief Editor identity or password into staging. The E2E runner explicitly rejects the production address `krtbukitkepayang@gmail.com`.
 
-```sql
-INSERT INTO public.editorial_roles (user_id, role)
-SELECT id, 'chief_editor'
-FROM auth.users
-WHERE lower(btrim(email)) = 'krtbukitkepayang@gmail.com'
-  AND email_confirmed_at IS NOT NULL;
-```
+The `deploy-and-e2e` operation now runs `scripts/provision-editorial-staging-acceptance.mjs` after the staging Worker and its secrets are installed. It uses only the dedicated GitHub Environment test credentials:
 
-Verify in the authenticated staging session that `public.is_bbk_chief_editor()` returns true. In the staging project's Auth URL configuration, set Site URL to the exact `BBK_STAGING_APP_URL` and allow only the staging origin/callback required by the app; do not add production URLs to the staging allowlist. Store the staging account password in the GitHub Actions `editorial-staging` environment secret `BBK_STAGING_EDITOR_PASSWORD`; do not put it in chat or the application deployment.
+- `BBK_STAGING_CHIEF_TEST_EMAIL` / `BBK_STAGING_CHIEF_TEST_PASSWORD`
+- `BBK_STAGING_ASSISTANT_TEST_EMAIL` / `BBK_STAGING_ASSISTANT_TEST_PASSWORD`
+- `BBK_STAGING_JOURNALIST_TEST_EMAIL` / `BBK_STAGING_JOURNALIST_TEST_PASSWORD`
+
+The provisioner is pinned to project `xoilwpfffnhzemvftwxs`, rejects the production Chief address, and requires the existing explicit non-production mutation approval. It uses the protected initial-Chief bootstrap endpoint, the editorial invitation/outbox flow, confirmed Auth identities, the signed-in onboarding RPC, and the Chief's journalist-approval RPC. It then verifies all three identities and active database roles before browser and Supabase acceptance proceed. It does not create or modify production users.
+
+Do not insert rows directly into `editorial_roles`, do not copy production Auth records, and do not put credentials in chat, source files, or commits. If provisioning stops part-way, inspect the staging Auth users, invitation/outbox state, and role audit before retrying; do not delete identities or invitations blindly.
 
 ## 4. Staging Worker and browser acceptance
 
