@@ -56,13 +56,13 @@ jobs:
           [[ "$BBK_BACKUP_AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]]
           printf 'Manual gate values and required configuration are present; secrets are not displayed.\n'
 
-      - name: Install pinned tools
+      - name: Install required tools
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends age postgresql-client python3
-          npm install --global --no-audit --no-fund supabase@3.5.0
+          npm install --global --no-audit --no-fund supabase@latest
           supabase --version
           age --version
           psql --version

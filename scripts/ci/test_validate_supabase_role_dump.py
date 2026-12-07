@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for strict validation of PostgreSQL 17 Supabase role dumps."""
+"""Unit tests for PostgreSQL 17 role dump safety validation."""
 from __future__ import annotations
 
 import importlib.util
@@ -14,29 +14,38 @@ spec.loader.exec_module(validator)
 
 
 def main() -> None:
-    role_sql = 'CREATE ROLE "bbk_app" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\nRESET ALL;\n'
     token = "A1B2C3D4E5F60718293A4B5C6D7E8F90"
-    guarded = f"\\restrict {token}\n{role_sql}\\unrestrict {token}\n"
-    assert validator.validate(role_sql) == []
-    assert validator.validate(guarded) == []
-    for pg_dump_setting in (
-        "SET default_transaction_read_only = off;",
-        "SET client_encoding = 'UTF8';",
-        "SET standard_conforming_strings = on;",
-    ):
-        assert validator.validate(f"{pg_dump_setting}\n{role_sql}") == []
-    assert "invalid PostgreSQL dump guard directives" in validator.validate(
-        f"\\restrict {token}\n{role_sql}\\unrestrict DIFFERENTTOKEN\n"
+    base = (
+        "CREATE ROLE bbk_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
+        "NOREPLICATION NOBYPASSRLS;\n"
+        "ALTER ROLE bbk_app SET statement_timeout TO '30s';\n"
+        "SET default_transaction_read_only = off;\nRESET ALL;\n"
     )
-    unknown_set = validator.validate(f'SET ROLE "bbk_app";\n{role_sql}')
-    assert "unexpected SQL statement in roles.sql (tag=SET:role)" in unknown_set
-    assert "unexpected SQL statement in roles.sql (tag=OTHER)" in validator.validate(
-        f"\\! echo unsafe\n{role_sql}"
-    )
-    assert "privileged role attribute found in roles.sql" in validator.validate(
-        'CREATE ROLE "bbk_app" WITH LOGIN SUPERUSER;\nRESET ALL;\n'
-    )
-    print("Supabase role dump validator tests: PASS (PostgreSQL 17 guards paired; unsafe commands and attributes rejected)")
+    assert validator.validate(base) == []
+    assert validator.validate(f"\\restrict {token}\n{base}\\unrestrict {token}\n") == []
+    assert validator.validate('CREATE ROLE "bbk role" NOLOGIN; RESET ALL;') == []
+    assert validator.validate(
+        "CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; "
+        "CREATE ROLE service_role NOLOGIN BYPASSRLS; "
+        "CREATE ROLE authenticator NOLOGIN; "
+        "GRANT anon, authenticated, service_role TO authenticator; "
+        "REVOKE anon FROM authenticator;"
+    ) == []
+    assert validator.validate("CREATE ROLE reader NOLOGIN; CREATE ROLE app NOLOGIN; GRANT reader TO app;") == []
+    assert validator.validate("CREATE ROLE app NOLOGIN; GRANT reader TO app WITH ADMIN OPTION;")
+    assert validator.validate("CREATE ROLE app NOLOGIN; GRANT reader TO app WITH ADMIN TRUE;")
+    assert validator.validate("GRANT CREATE ON SCHEMA public TO anon;")
+    assert validator.validate("CREATE ROLE internal NOLOGIN; GRANT internal TO anon;")
+    assert validator.validate("CREATE ROLE bbk_app WITH LOGIN SUPERUSER;")
+    assert validator.validate("CREATE ROLE bbk_app WITH BYPASSRLS;")
+    assert validator.validate("SET ROLE bbk_app;")
+    assert validator.validate("SET session_replication_role = replica;")
+    assert validator.validate("\\! echo unsafe\nCREATE ROLE bbk_app;")
+    assert validator.validate("CREATE ROLE app PASSWORD 'sensitive-value';")
+    assert validator.validate("CREATE ROLE app; DROP ROLE postgres;")
+    assert validator.validate(f"\\restrict {token}\nCREATE ROLE app;\\unrestrict OTHERTOKEN\n")
+    assert validator.validate("-- harmless comment\nCREATE ROLE app; /* nested /* comment */ ok */ RESET ALL;") == []
+    print("Supabase role dump validator tests: PASS (unquoted roles, grants, SET/RESET accepted; escalation/secrets/psql rejected)")
 
 
 if __name__ == "__main__":

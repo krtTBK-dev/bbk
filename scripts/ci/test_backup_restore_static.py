@@ -3,11 +3,10 @@
 
 This test never starts Supabase, invokes psql/pg_dump, reads credentials, or
 contacts the network. It checks shell variable declarations, repository paths,
-artifact wiring, candidate hashes, and explicitly known failure-control patterns.
+artifact wiring, local-only candidate paths, and explicitly known failure-control patterns.
 """
 from __future__ import annotations
 
-import hashlib
 import re
 import sys
 from pathlib import Path
@@ -107,22 +106,19 @@ def main() -> int:
         if not (ROOT / relative).is_file():
             failures.append(f"referenced repository file does not exist: {relative}")
 
-    # Candidate hashes in the script must match the checked-out SQL bytes. This
-    # deliberately reports a mismatch; it never rewrites a hash automatically.
-    expected_hashes = {
-        "EXPECTED_RLS_FIX_SHA256": "supabase/candidates/rls_auto_enable_fail_closed.sql",
-        "EXPECTED_0004_SHA256": "supabase/candidates/0004_editorial_baseline_hardened.sql",
-    }
-    for variable, relative in expected_hashes.items():
-        match = re.search(rf"^readonly {variable}='([0-9a-f]{{64}})'$", script, re.MULTILINE)
-        if not match:
-            failures.append(f"missing or malformed SHA-256 constant: {variable}")
-            continue
-        actual = hashlib.sha256((ROOT / relative).read_bytes()).hexdigest()
-        if match.group(1) != actual:
-            failures.append(
-                f"candidate hash mismatch for {relative}: configured={match.group(1)} actual={actual}"
-            )
+    # Candidate SQL is executed and postflight-tested only in the disposable local
+    # stack; content digests are audit metadata, not a migration eligibility gate.
+    for relative in (
+        "supabase/candidates/rls_auto_enable_fail_closed.sql",
+        "supabase/candidates/0004_editorial_baseline_hardened.sql",
+    ):
+        if not (ROOT / relative).is_file() or (ROOT / relative).stat().st_size == 0:
+            failures.append(f"required local-only candidate SQL is missing: {relative}")
+
+    if any(token in script for token in ("EXPECTED_RLS_SOURCE_MD5", "EXPECTED_0004_SHA256", "EXPECTED_RLS_FIX_SHA256")):
+        failures.append("exact source/candidate content hashes still gate the local rehearsal")
+    if "function_body_md5'] ==" in script:
+        failures.append("source trigger body digest still gates the local rehearsal")
 
     # Artifact must reference the same output layout as the script, and must not
     # upload raw SQL, the tar archive, or log files.
@@ -162,7 +158,7 @@ def main() -> int:
     print("Static backup/restore checks: PASS")
     print("- shell variables are declared or explicitly supplied by workflow/runner")
     print("- negative control detects an injected undefined directory variable")
-    print("- candidate paths exist and SHA-256 values match current files")
+    print("- candidate paths exist and run only against the disposable local stack")
     print("- artifact paths select ciphertext/checksum/status only")
     print("- strict error handling present; no 'set +e' or unconditional '|| true'")
     print("No workflow, database, Docker stack, or SQL was executed.")

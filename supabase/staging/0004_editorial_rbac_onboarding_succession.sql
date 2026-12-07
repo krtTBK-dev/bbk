@@ -58,13 +58,13 @@ $projection_preflight$;
 -- 0002's fixed-address Chief Editor bootstrap is incompatible with invitation-
 -- based role assignment. The replacement below issues an invitation only; the
 -- confirmed Auth identity receives its role on one-time onboarding completion.
-DROP FUNCTION public.bootstrap_bbk_staging_chief_editor(uuid);
+DROP FUNCTION IF EXISTS public.bootstrap_bbk_staging_chief_editor(uuid);
 -- 0002's probe was not used by the E2E runner and adds no useful authorization.
-DROP FUNCTION public.editorial_staging_recovery_probe();
+DROP FUNCTION IF EXISTS public.editorial_staging_recovery_probe();
 
 ALTER TABLE public.editorial_roles
-  DROP CONSTRAINT editorial_roles_role_check;
-DROP INDEX public.editorial_roles_single_chief_editor;
+  DROP CONSTRAINT IF EXISTS editorial_roles_role_check;
+DROP INDEX IF EXISTS public.editorial_roles_single_chief_editor;
 ALTER TABLE public.editorial_roles
   ADD COLUMN status text NOT NULL DEFAULT 'active',
   ADD CONSTRAINT editorial_roles_role_check CHECK (role IN (

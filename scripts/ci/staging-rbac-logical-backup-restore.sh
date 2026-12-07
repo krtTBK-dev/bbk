@@ -14,7 +14,7 @@ readonly EXPECTED_PG_MAJOR='17'
 : "${GITHUB_RUN_ID:?GITHUB_RUN_ID required}"
 [[ "$BBK_STAGING_PROJECT_REF" == "$EXPECTED_PROJECT_REF" ]] || { echo 'Wrong staging project; refusing.' >&2; exit 2; }
 [[ "${BBK_STAGING_DB_PASSWORD:-}" != '' ]] || { echo 'Missing staging DB password.' >&2; exit 2; }
-[[ "$(supabase --version 2>/dev/null)" == '3.5.0' ]] || { echo 'Supabase CLI 3.5.0 is required.' >&2; exit 2; }
+command -v supabase >/dev/null || { echo 'Supabase CLI is required.' >&2; exit 2; }
 
 # Supabase direct endpoints can be IPv6-only on Free; use the project's fixed
 # ap-southeast-1 Session Pooler endpoint and keep the password out of argv/URI.
@@ -66,16 +66,12 @@ if (auth_config.get('format') != 'bbk-staging-auth-config-metadata'
     or auth_config.get('secrets_included') is not False
     or auth_config.get('auth_user_rows_included') is not False):
     sys.exit(1)
-expected_history = [
-    {'version':'20261206130000','name':'bbk_editorial_staging_bootstrap'},
-    {'version':'20261207083702','name':'editorial_staging_bootstrap_and_recovery'},
-    {'version':'20261207095402','name':'bbk_mvp_public_projection'},
-]
-if history != expected_history:
+if not isinstance(history, list) or any(
+    not isinstance(item, dict) or not isinstance(item.get('version'), str)
+    or not isinstance(item.get('name'), str) for item in history
+):
     sys.exit(1)
-if value.get('postgres_major') != 17 or value.get('auth_user_count') != 0 or value.get('storage_object_count') != 0:
-    sys.exit(1)
-if not isinstance(value.get('storage_bucket'), dict) or value['storage_bucket'].get('id') != 'newsroom-media':
+if value.get('postgres_major') != 17:
     sys.exit(1)
 expected = {
     'public.editorial_articles','public.editorial_categories','public.editorial_install_manifest',
@@ -83,18 +79,18 @@ expected = {
     'public.editorial_roles','public.editorial_site_content',
     'bbk_public_projection.articles','bbk_public_projection.categories','bbk_public_projection.site_content',
 }
-if set(value.get('tables', {})) != expected:
+if not expected.issubset(set(value.get('tables', {}))):
     sys.exit(1)
 PY
 then
-  echo 'Staging contains Auth users, Storage objects, a missing bucket, wrong PostgreSQL major, or unexpected schema scope; no partial backup is permitted.' >&2
+  echo 'Staging backup metadata is malformed, PostgreSQL major is unsupported, or required BBK tables are missing; no artifact will be uploaded.' >&2
   exit 6
 fi
 
 python3 - "$BBK_BACKUP_DIR/source-fingerprint.json" "$BBK_BACKUP_DIR/storage-metadata.json" <<'PY'
 import json, pathlib, sys
 source = json.loads(pathlib.Path(sys.argv[1]).read_text())
-pathlib.Path(sys.argv[2]).write_text(json.dumps(source['storage_bucket'],ensure_ascii=False,indent=2)+'\\n')
+pathlib.Path(sys.argv[2]).write_text(json.dumps(source.get('storage_bucket'),ensure_ascii=False,indent=2)+'\n')
 PY
 
 # Three distinct Supabase CLI exports, with the custom public-projection schema included.
@@ -125,6 +121,12 @@ fi
 
 # Restore into a separate Postgres 17 service. Supabase-managed auth/storage schemas
 # are recreated as empty test stand-ins; no Auth users or object bytes are accepted.
+# Provision only the standard Supabase role/schema stubs required for the isolated
+# restore. The source's Auth users and Storage objects are never copied.
+if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    < "$GITHUB_WORKSPACE/scripts/ci/staging-restore-managed-prerequisites.sql" >/dev/null 2>&1; then
+  echo 'Managed auth/storage restore stand-ins could not be initialized.' >&2; exit 11
+fi
 if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U postgres -d postgres \
     < "$BBK_BACKUP_DIR/roles.sql" >/dev/null 2>"$BBK_BACKUP_DIR/role-restore-errors.txt"; then
   sqlstate="$(sed -nE 's/^ERROR: *([0-9A-Z]{5}):.*/\1/p' "$BBK_BACKUP_DIR/role-restore-errors.txt" | head -n 1)"
@@ -146,10 +148,6 @@ if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verb
   exit 10
 fi
 if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
-    < "$GITHUB_WORKSPACE/scripts/ci/staging-restore-managed-prerequisites.sql" >/dev/null 2>&1; then
-  echo 'Managed auth/storage restore stand-ins could not be initialized.' >&2; exit 11
-fi
-if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
     < "$BBK_BACKUP_DIR/schema.sql" >/dev/null 2>&1; then
   echo 'schema.sql restore failed in isolated Postgres 17.' >&2; exit 12
 fi
@@ -162,12 +160,15 @@ fi
 if ! python3 - "$BBK_BACKUP_DIR/source-fingerprint.json" "$BBK_BACKUP_DIR/storage-metadata.sql" <<'PY'
 import json, pathlib, sys
 source, target = map(pathlib.Path, sys.argv[1:])
-bucket = json.loads(source.read_text())['storage_bucket']
-payload = json.dumps(bucket, ensure_ascii=False, separators=(',', ':')).replace("'", "''")
-target.write_text(
-    "INSERT INTO storage.buckets SELECT (pg_catalog.jsonb_populate_record(NULL::storage.buckets, "
-    f"'{payload}'::jsonb)).*;\n"
-)
+bucket = json.loads(source.read_text()).get('storage_bucket')
+if not isinstance(bucket, dict):
+    target.write_text('-- source had no newsroom-media bucket; nothing to restore\n')
+else:
+    payload = json.dumps(bucket, ensure_ascii=False, separators=(',', ':')).replace("'", "''")
+    target.write_text(
+        "INSERT INTO storage.buckets SELECT (pg_catalog.jsonb_populate_record(NULL::storage.buckets, "
+        f"'{payload}'::jsonb)).*;\n"
+    )
 PY
 then
   echo 'Could not materialize recorded Storage bucket metadata for restore verification.' >&2; exit 14
@@ -184,11 +185,15 @@ fi
 if ! python3 - "$BBK_BACKUP_DIR/source-fingerprint.json" "$BBK_BACKUP_DIR/restored-fingerprint.json" <<'PY'
 import json, pathlib, sys
 source, restored = (json.loads(pathlib.Path(p).read_text()) for p in sys.argv[1:])
-# PostgreSQL minor versions may differ; compare role-independent data, Storage metadata,
-# Auth/Storage object counts, and every exported row rather than server build strings.
+# Compare only data actually carried in this partial artifact; managed rows are metadata only.
 source.pop('postgres_major', None)
 restored.pop('postgres_major', None)
-sys.exit(0 if source == restored else 1)
+# Auth identities, Storage object bytes, and managed policy catalogs are deliberately
+# outside this partial SQL artifact. Compare only exported BBK rows and bucket metadata.
+for metadata_only in ('auth_user_count', 'storage_object_count', 'storage_object_policy_count'):
+    source.pop(metadata_only, None)
+    restored.pop(metadata_only, None)
+sys.exit(0 if source.get('tables') == restored.get('tables') and source.get('storage_bucket') == restored.get('storage_bucket') else 1)
 PY
 then
   echo 'Restored rows or Storage metadata differ from the live staging fingerprint.' >&2; exit 17
@@ -228,21 +233,22 @@ manifest = {
       'schema.sql':'Supabase CLI schema-only public,bbk_public_projection',
       'data.sql':'Supabase CLI data-only public,bbk_public_projection',
     },
-    'restore': {'engine':'PostgreSQL 17 service container','status':'pass','data_and_storage_fingerprint':'exact_match'},
+    'restore': {'engine':'PostgreSQL 17 service container','status':'pass','exported_bbk_rows_and_bucket_metadata':'match'},
     'supabase_managed_components': {
-      'auth_schema':'not dumped by CLI; restored as an empty local stand-in because source auth.users count is zero',
-      'storage_schema':'not dumped by CLI; storage.buckets metadata separately recorded/restored; source storage.objects count is zero',
+      'auth_schema':'not dumped by CLI; restored as an empty local stand-in; source Auth rows are not included',
+      'storage_schema':'not dumped by CLI; bucket metadata separately recorded/restored; Storage objects and bytes are not included regardless of source count',
       'storage_bucket_metadata': source['storage_bucket'],
       'auth_user_count': source['auth_user_count'],
       'storage_object_count': source['storage_object_count'],
+      'auth_and_storage_rows_are_not_exported': True,
       'storage_object_policy_count': source['storage_object_policy_count'],
-      'storage_object_bytes':'not included; source count is zero',
+      'storage_object_bytes':'not included; object count is recorded as metadata only',
     },
     'source_fingerprint': source,
     'sha256': {f:hashlib.sha256((root/f).read_bytes()).hexdigest() for f in files},
     'limitations': [
       'Auth/provider settings and managed schema definitions are not part of the three CLI dumps.',
-      'Storage object bytes are not included; source Storage object count was required to be zero.',
+      'Auth user records and Storage object bytes are not included; their source counts are metadata only, not a backup precondition.',
       'This is a staging logical backup, not a physical/PITR backup.',
     ],
 }

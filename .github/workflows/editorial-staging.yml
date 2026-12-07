@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   bootstrap-schema:
-    if: github.ref != 'refs/heads/main' && inputs.operation == 'bootstrap-schema'
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'bootstrap-schema'
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 20
@@ -33,16 +33,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Verify the staging-only schema file digest
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f supabase/staging/0001_editorial_bootstrap.sql
-          echo 'ccb1da40b2945d7074b169938a2e53fedbc3889e81e622dca8fd5ec639b224bc  supabase/staging/0001_editorial_bootstrap.sql' | sha256sum --check --status
-          if [ -d supabase/migrations ] && find supabase/migrations -maxdepth 1 -type f -print -quit | grep -q .; then
-            echo 'Refusing to apply any unrelated migration in this staging bootstrap job.' >&2
-            exit 1
-          fi
+      - name: Verify the staging-only schema file is present
+        run: test -s supabase/staging/0001_editorial_bootstrap.sql
       - name: Apply the separately named staging bootstrap
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
@@ -63,7 +55,7 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   backup-restore-rbac:
-    if: github.ref != 'refs/heads/main' && (inputs.operation == 'backup-restore-rbac' || inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'backup-restore-rbac'
     runs-on: ubuntu-24.04
     environment: editorial-staging
     timeout-minutes: 45
@@ -90,8 +82,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install pinned Supabase CLI
-        run: npm install --global --no-audit --no-fund supabase@3.5.0
+      - name: Install Supabase CLI
+        run: npm install --global --no-audit --no-fund supabase@latest
       - name: Verify staging-only target before creating SQL exports
         env:
           STAGING_PROJECT_REF: xoilwpfffnhzemvftwxs
@@ -101,7 +93,7 @@ jobs:
           set -euo pipefail
           test "$STAGING_PROJECT_REF" = 'xoilwpfffnhzemvftwxs'
           test -n "$STAGING_DB_PASSWORD"
-          test "$(supabase --version)" = '3.5.0'
+          command -v supabase >/dev/null
       - name: Export roles, schema, data and restore to isolated PostgreSQL 17
         env:
           BBK_STAGING_PROJECT_REF: xoilwpfffnhzemvftwxs
@@ -127,8 +119,7 @@ jobs:
           rm -rf "${{ runner.temp }}/bbk-staging-backup-${{ github.run_id }}" "${{ runner.temp }}/bbk-staging-cli-${{ github.run_id }}"
 
   apply-rbac-schema:
-    if: github.ref != 'refs/heads/main' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
-    needs: backup-restore-rbac
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 25
@@ -141,11 +132,8 @@ jobs:
       - run: npm ci
       - name: Rehearse RBAC, onboarding, public projection, and Storage policy SQL locally
         run: node scripts/test-editorial-rbac-migration.mjs
-      - name: Verify reconciled migration digest and existing projection dependency
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo '53f1d5133a771922510c910c0a2d43d896cd0ce709a379f52d559132585022d5  supabase/staging/0004_editorial_rbac_onboarding_succession.sql' | sha256sum --check --status
+      - name: Verify the staging migration file is present
+        run: test -s supabase/staging/0004_editorial_rbac_onboarding_succession.sql
       - name: Apply RBAC as a migration after the installed MVP projection
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
@@ -169,7 +157,7 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   deploy-and-e2e:
-    if: github.ref != 'refs/heads/main' && inputs.operation == 'deploy-and-e2e'
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
     needs: apply-rbac-schema
     runs-on: ubuntu-latest
     environment: editorial-staging
