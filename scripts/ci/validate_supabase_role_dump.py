@@ -22,6 +22,9 @@ IDENTIFIER = re.compile(r'"((?:[^"]|"")*)"')
 ROLE_STATEMENT = re.compile(
     r'^\s*(?:CREATE|ALTER)\s+ROLE\s+"(?:[^"]|"")*".*;\s*$'
     r'|^\s*(?:GRANT|REVOKE)\b.*;\s*$'
+    r'|^\s*SET\s+default_transaction_read_only\s*=\s*off\s*;\s*$'
+    r"|^\s*SET\s+client_encoding\s*=\s*'UTF8'\s*;\s*$"
+    r'|^\s*SET\s+standard_conforming_strings\s*=\s*on\s*;\s*$'
     r'|^\s*RESET\s+ALL\s*;\s*$',
     re.IGNORECASE,
 )

@@ -19,6 +19,12 @@ def main() -> None:
     guarded = f"\\restrict {token}\n{role_sql}\\unrestrict {token}\n"
     assert validator.validate(role_sql) == []
     assert validator.validate(guarded) == []
+    for pg_dump_setting in (
+        "SET default_transaction_read_only = off;",
+        "SET client_encoding = 'UTF8';",
+        "SET standard_conforming_strings = on;",
+    ):
+        assert validator.validate(f"{pg_dump_setting}\n{role_sql}") == []
     assert "invalid PostgreSQL dump guard directives" in validator.validate(
         f"\\restrict {token}\n{role_sql}\\unrestrict DIFFERENTTOKEN\n"
     )
