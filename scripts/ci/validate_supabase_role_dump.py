@@ -64,7 +64,9 @@ def validate(text: str) -> list[str]:
         if DUMP_GUARD.fullmatch(stripped):
             continue
         if not ROLE_STATEMENT.fullmatch(line):
-            failures.append("unexpected SQL statement in roles.sql")
+            tag_match = re.match(r"^([A-Za-z][A-Za-z0-9_]*|\\\\[A-Za-z]+)", stripped)
+            tag = tag_match.group(1).upper() if tag_match else "OTHER"
+            failures.append(f"unexpected SQL statement in roles.sql (tag={tag})")
             break
         if re.match(r"\s*(?:GRANT|REVOKE)\b", line, re.IGNORECASE):
             if re.search(r"\bON\s+PARAMETER\b", line, re.IGNORECASE):
