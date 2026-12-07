@@ -29,7 +29,7 @@ checks = {
     'PostgreSQL 17 role dump guard is paired and tested': 'DUMP_GUARD' in validator and 'test_validate_supabase_role_dump.py' in workflow,
     'validator supports ordinary safe SET/RESET and unquoted roles': 'SET_PREFIX' in validator and '_role_name' in validator,
     'validator rejects actual role privilege escalation and psql commands': 'privilege-escalating role attribute found' in validator and 'unapproved psql meta-command' in validator,
-    'restore emits only safe SQLSTATE/category diagnostics': 'VERBOSITY=verbose' in script and 'role-restore-errors.txt' in script and 'restore_class=' in script,
+    'restore emits only safe SQLSTATE/category diagnostics': 'VERBOSITY=verbose' in script and 'role-restore-errors.txt' in script and 'schema-restore-errors.txt' in script and 'restore_class=' in script,
     'all exported BBK rows are compared while managed storage policy counts are metadata': "source.get('tables') == restored.get('tables')" in script and "'storage_object_policy_count': source['storage_object_policy_count']" in script,
     'manifest/checksum remains attached to completed artifact': "'sha256':" in script and 'sha256sum --check --strict SHA256SUMS' in script,
     'isolated auth/storage stubs are local and not production SQL changes': 'Local Postgres 17 restore-only stand-ins' in prereq and 'CREATE TABLE IF NOT EXISTS auth.users' in prereq,
