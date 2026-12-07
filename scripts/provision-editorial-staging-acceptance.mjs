@@ -50,6 +50,7 @@ async function invitationFor(person) {
     .in('status', ['pending', 'accepted'])
     .order('created_at', { ascending: false }).limit(1).maybeSingle();
   check(error, `${person.role} invitation lookup`);
+  if (data?.status === 'pending' && Date.parse(data.expires_at) <= Date.now()) return null;
   return data;
 }
 async function roleFor(userId) {
