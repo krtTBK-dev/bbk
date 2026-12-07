@@ -130,7 +130,7 @@ if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verb
   sqlstate="$(sed -nE 's/^ERROR: *([0-9A-Z]{5}):.*/\1/p' "$BBK_BACKUP_DIR/role-restore-errors.txt" | head -n 1)"
   [[ "$sqlstate" =~ ^[0-9A-Z]{5}$ ]] || sqlstate='unclassified'
   if grep -Eiq '^ERROR:.*role .* does not exist' "$BBK_BACKUP_DIR/role-restore-errors.txt"; then
-    managed_role="$(sed -nE 's/^ERROR: *[0-9A-Z]{5}: role \"(anon|authenticated|authenticator|dashboard_user|pgbouncer|postgres|service_role|supabase_admin|supabase_auth_admin)\" does not exist.*/\\1/p' "$BBK_BACKUP_DIR/role-restore-errors.txt" | head -n 1)"
+    managed_role="$(sed -nE 's/^ERROR: *[0-9A-Z]{5}: role \"(anon|authenticated|authenticator|dashboard_user|pgbouncer|postgres|service_role|supabase_admin|supabase_auth_admin)\" does not exist.*/\1/p' "$BBK_BACKUP_DIR/role-restore-errors.txt" | head -n 1)"
     if [[ -n "$managed_role" ]]; then restore_class="missing_managed_role:$managed_role"; else restore_class='missing_role_reference'; fi
   elif grep -Eiq '^ERROR:.*role .* already exists' "$BBK_BACKUP_DIR/role-restore-errors.txt"; then
     restore_class='duplicate_role'
