@@ -10,6 +10,7 @@ const migrations = await Promise.all([
   readFile(new URL('../supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/0003_mvp_public_projection.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/0004_editorial_rbac_onboarding_succession.sql', import.meta.url), 'utf8'),
+  readFile(new URL('../supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/storage_policies_editorial.sql', import.meta.url), 'utf8'),
 ]);
 const db = new PGlite();
@@ -93,9 +94,10 @@ try {
   await db.exec(migrations[1]);
   await db.exec(migrations[2]);
   await db.exec(migrations[3]);
+  await db.exec(migrations[4]);
   // Supabase Storage policies are installed through its Dashboard Policies UI,
   // so the local behavioral suite applies the same reviewed policy SQL after RBAC.
-  await db.exec(migrations[4]);
+  await db.exec(migrations[5]);
   const roleCols = (await db.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='editorial_roles' ORDER BY ordinal_position")).rows.map((r) => r.column_name);
   assert.ok(roleCols.includes('status'));
   assert.ok((await db.query("SELECT pg_catalog.to_regclass('public.editorial_profiles') IS NOT NULL AS yes")).rows[0].yes);
@@ -195,9 +197,16 @@ try {
   console.log('PASS outbox claims: ordering, backoff readiness, leases, stable delivery payload, and old ambiguous sends fail closed instead of duplicate email');
 
   await expectState(() => session('anon', null, null, () => db.query("SELECT public.bbk_invite_initial_chief('first@example.test')")), '42501', 'anon cannot bootstrap editor');
-  const initialInvite = await session('service_role', null, null, () => db.query(
+  // The service-role function ACL is authoritative. The bootstrap must not
+  // depend on PostgREST exposing the legacy individual role claim setting.
+  await db.exec('SET ROLE service_role');
+  await db.query("SELECT pg_catalog.set_config('request.jwt.claim.role','',false), pg_catalog.set_config('request.jwt.claims','{}',false)");
+  const initialInviteWithoutLegacyClaim = await db.query(
     "SELECT public.bbk_invite_initial_chief($1::text) AS id", [emails.chief0],
-  ));
+  );
+  await db.exec('RESET ROLE');
+  await db.query("SELECT pg_catalog.set_config('request.jwt.claim.role','',false), pg_catalog.set_config('request.jwt.claims','',false)");
+  const initialInvite = { rows: initialInviteWithoutLegacyClaim.rows };
   const chiefInvitationId = initialInvite.rows[0].id;
   await expectState(() => session('service_role', null, null, () => db.query(
     "SELECT public.bbk_invite_initial_chief('second@example.test')",
