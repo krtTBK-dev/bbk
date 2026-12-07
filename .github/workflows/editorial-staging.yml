@@ -224,6 +224,22 @@ jobs:
         run: |
           npm run test:editorial:outbox-cron
           npm run build:cloudflare
+      - name: Deploy only bbk-editorial-staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_STAGING_CLOUDFLARE_ACCOUNT_ID }}
+          STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
+          STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --env staging --name bbk-editorial-staging \
+            --var "NEXT_PUBLIC_SUPABASE_URL:$STAGING_SUPABASE_URL" \
+            --var "NEXT_PUBLIC_SITE_URL:$STAGING_APP_URL" \
+            --var "BBK_STAGING_APP_HOST:$STAGING_APP_HOST" \
+            --var 'BBK_DEPLOYMENT_ENVIRONMENT:staging' \
+            --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
       - name: Install staging-only Cloudflare Worker secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_STAGING_CLOUDFLARE_API_TOKEN }}
@@ -241,27 +257,11 @@ jobs:
             BBK_EDITORIAL_OUTBOX_SECRET BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET BBK_EDITORIAL_OPERATOR_SECRET; do
             value="${!name}"
             if [[ -z "$value" ]]; then echo "Missing staging Worker secret: $name" >&2; exit 2; fi
-            if ! printf '%s' "$value" | npx wrangler secret put "$name" --env staging >/dev/null 2>&1; then
+            if ! printf '%s' "$value" | npx wrangler secret put "$name" --env staging; then
               echo "Could not install staging Worker secret: $name" >&2
               exit 1
             fi
           done
-      - name: Deploy only bbk-editorial-staging
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_STAGING_CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_STAGING_CLOUDFLARE_ACCOUNT_ID }}
-          STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
-          STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
-          STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
-        shell: bash
-        run: |
-          set -euo pipefail
-          npx wrangler deploy --env staging --name bbk-editorial-staging \
-            --var "NEXT_PUBLIC_SUPABASE_URL:$STAGING_SUPABASE_URL" \
-            --var "NEXT_PUBLIC_SITE_URL:$STAGING_APP_URL" \
-            --var "BBK_STAGING_APP_HOST:$STAGING_APP_HOST" \
-            --var 'BBK_DEPLOYMENT_ENVIRONMENT:staging' \
-            --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
       - name: Run guarded browser-to-API-to-Supabase acceptance and recovery
