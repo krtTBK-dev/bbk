@@ -191,14 +191,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$STAGING_SUPABASE_URL" = 'https://xoilwpfffnhzemvftwxs.supabase.co'
-          test -n "$STAGING_APP_URL" && test -n "$STAGING_HOST" && test -n "$PRODUCTION_APP_HOSTS"
-          for value in "$CHIEF_TEST_EMAIL" "$CHIEF_TEST_PASSWORD" "$ASSISTANT_TEST_EMAIL" "$ASSISTANT_TEST_PASSWORD" \
-            "$JOURNALIST_TEST_EMAIL" "$JOURNALIST_TEST_PASSWORD" "$STAGING_ANON_KEY" "$STAGING_SERVICE_ROLE_KEY" \
-            "$STAGING_OUTBOX_SECRET" "$STAGING_BOOTSTRAP_SECRET" "$STAGING_OPERATOR_SECRET" "$CLOUDFLARE_TOKEN" "$CLOUDFLARE_ACCOUNT"; do
-            test -n "$value"
+          if [ "$STAGING_SUPABASE_URL" != 'https://xoilwpfffnhzemvftwxs.supabase.co' ]; then
+            echo 'Invalid staging target configuration: BBK_STAGING_SUPABASE_URL must identify the approved staging project.' >&2
+            exit 2
+          fi
+          required=(STAGING_APP_URL STAGING_HOST PRODUCTION_APP_HOSTS CHIEF_TEST_EMAIL CHIEF_TEST_PASSWORD \
+            ASSISTANT_TEST_EMAIL ASSISTANT_TEST_PASSWORD JOURNALIST_TEST_EMAIL JOURNALIST_TEST_PASSWORD \
+            STAGING_ANON_KEY STAGING_SERVICE_ROLE_KEY STAGING_OUTBOX_SECRET STAGING_BOOTSTRAP_SECRET \
+            STAGING_OPERATOR_SECRET CLOUDFLARE_TOKEN CLOUDFLARE_ACCOUNT)
+          missing=0
+          for name in "${required[@]}"; do
+            if [ -z "${!name:-}" ]; then
+              echo "Missing required editorial-staging configuration: $name" >&2
+              missing=1
+            fi
           done
-          node -e 'const u=new URL(process.env.STAGING_APP_URL);const prod=process.env.PRODUCTION_APP_HOSTS.split(",").map(x=>x.trim().toLowerCase());const emails=[process.env.CHIEF_TEST_EMAIL,process.env.ASSISTANT_TEST_EMAIL,process.env.JOURNALIST_TEST_EMAIL].map(x=>x.trim().toLowerCase());if(u.protocol!=="https:"||u.hostname!==process.env.STAGING_HOST||prod.includes(u.hostname.toLowerCase()))process.exit(1);if(new Set(emails).size!==3||emails.includes("krtbukitkepayang@gmail.com"))process.exit(1)'
+          [ "$missing" -eq 0 ] || exit 2
+          node <<'NODE'
+          const u = new URL(process.env.STAGING_APP_URL);
+          const productionHosts = process.env.PRODUCTION_APP_HOSTS.split(',').map(x => x.trim().toLowerCase());
+          const emails = [process.env.CHIEF_TEST_EMAIL, process.env.ASSISTANT_TEST_EMAIL, process.env.JOURNALIST_TEST_EMAIL].map(x => x.trim().toLowerCase());
+          if (u.protocol !== 'https:' || u.hostname !== process.env.STAGING_HOST || productionHosts.includes(u.hostname.toLowerCase())) {
+            console.error('Invalid staging URL/host configuration; values were withheld.'); process.exit(2);
+          }
+          if (new Set(emails).size !== 3 || emails.includes('krtbukitkepayang@gmail.com')) {
+            console.error('Editorial test-account configuration is invalid or duplicates the production account.'); process.exit(2);
+          }
+          NODE
       - name: Build isolated staging Worker
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.BBK_STAGING_SUPABASE_URL }}
