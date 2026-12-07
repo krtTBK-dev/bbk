@@ -24,6 +24,7 @@ checks = {
     'Auth metadata exporter pins the staging project and omits credentials': 'xoilwpfffnhzemvftwxs' in (ROOT / 'scripts/ci/export_staging_auth_config.py').read_text() and 'secrets_included' in (ROOT / 'scripts/ci/export_staging_auth_config.py').read_text(),
     'role dump diagnostics expose fixed validator categories, never SQL lines': 'role-validation-errors.txt' in script and 'roles.sql validation::' in script,
     'PostgreSQL 17 role-dump guard is paired and tested': 'DUMP_GUARD' in (ROOT / 'scripts/ci/validate_supabase_role_dump.py').read_text() and 'test_validate_supabase_role_dump.py' in workflow,
+    'isolated roles restore reports SQLSTATE only, not role dump contents': 'VERBOSITY=sqlstate' in script and 'role-restore-errors.txt' in script,
     'all exported table rows are compared after restore': 'source == restored' in script and "'public.editorial_categories'" in fingerprint and "'bbk_public_projection.categories'" in fingerprint,
     'backup manifest records hashes and PostgreSQL 17 restore result': "'restore': {'engine':'PostgreSQL 17 service container','status':'pass'" in script and "'sha256':" in script,
     'migration depends on backup/restore, and deployment depends on migration': 'needs: backup-restore-rbac' in workflow and 'needs: apply-rbac-schema' in workflow and "inputs.operation == 'deploy-and-e2e')" in workflow,

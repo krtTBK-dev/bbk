@@ -125,9 +125,13 @@ fi
 
 # Restore into a separate Postgres 17 service. Supabase-managed auth/storage schemas
 # are recreated as empty test stand-ins; no Auth users or object bytes are accepted.
-if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
-    < "$BBK_BACKUP_DIR/roles.sql" >/dev/null 2>&1; then
-  echo 'roles.sql restore failed in isolated Postgres 17.' >&2; exit 10
+if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U postgres -d postgres \
+    < "$BBK_BACKUP_DIR/roles.sql" >/dev/null 2>"$BBK_BACKUP_DIR/role-restore-errors.txt"; then
+  sqlstate="$(sed -nE 's/^ERROR: *([0-9A-Z]{5}).*/\1/p' "$BBK_BACKUP_DIR/role-restore-errors.txt" | head -n 1)"
+  [[ "$sqlstate" =~ ^[0-9A-Z]{5}$ ]] || sqlstate='unclassified'
+  printf '::error title=isolated role restore::PostgreSQL SQLSTATE %s\n' "$sqlstate"
+  echo 'roles.sql restore failed in isolated PostgreSQL 17; source data was not modified.' >&2
+  exit 10
 fi
 if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
     < "$GITHUB_WORKSPACE/scripts/ci/staging-restore-managed-prerequisites.sql" >/dev/null 2>&1; then
