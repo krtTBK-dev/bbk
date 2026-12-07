@@ -10,6 +10,12 @@
 
 **Keputusan operasi:** **NO-GO buat masa ini.** Laporan ini ialah persediaan teknikal sahaja. Tiada arahan dalam laporan ini telah dijalankan terhadap produksi.
 
+> **Keputusan owner:** bucket `newsroom-media` menggunakan public-read. Setiap objek yang dimuat naik boleh dicapai umum, jadi hanya bahan yang diluluskan untuk diterbitkan patut dimuat naik. Polisi tulis/padam hendaklah menghadkan akses kepada Ketua Editor.
+>
+> **Skop release MVP:** portal production menyasarkan Ketua Editor sahaja dengan baseline `0004_editorial_baseline_hardened.sql`. Ciri RBAC fasa kedua mesti kekal dimatikan pada production sehingga disokong oleh schema production yang sepadan.
+>
+> **Status:** Supabase yang diperiksa masih kosong daripada migration editorial, tabel aplikasi dan bucket `newsroom-media`; tiada perubahan production dibuat dalam semakan ini.
+
 ## Ringkasan untuk keputusan CTO
 
 - Projek Free tidak boleh dianggap mempunyai backup automatik, PITR atau ujian restore yang tersedia. Kaedah logical backup yang disyorkan ialah tiga dump berasingan menggunakan Supabase CLI (`roles.sql`, `schema.sql`, `data.sql`), disimpan di luar Git dalam storan diluluskan dan disulitkan. Ia memerlukan Docker untuk menjalankan `supabase db dump`.
