@@ -1,5 +1,5 @@
 import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { editorialRbacV2Enabled } from '@/lib/editorial/features';
+import { editorialRbacV2Enabled } from '../editorial/features.ts';
 
 export type EditorialEditorRole = 'chief_editor' | 'assistant_chief_editor';
 export type EditorialDestination = '/admin' | '/journalist' | '/onboarding';

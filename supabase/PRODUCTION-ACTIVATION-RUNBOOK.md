@@ -19,7 +19,7 @@ Owner meluluskan release production terus untuk portal komuniti. **Tiada staging
 
 Semua laluan relatif kepada root repo dan byte tepat mesti disalin ke change record yang dilindungi:
 
-- Migration editorial: `supabase/candidates/0004_editorial_baseline_hardened.sql` — SHA-256 `1de446aceadf9bc63c9109977298db28e1fad0fb8850498daa6bf41c4ca25dc4` (current checkout; candidate only, not approved).
+- Migration editorial: `supabase/candidates/0004_editorial_baseline_hardened.sql` — SHA-256 `3a522621bc6713473cc8084d94f9a5742b16db104b11cb7fd1a52bd8ea792343` (current checkout; candidate only, not approved).
 - Rollback schema empty-baseline sahaja: `supabase/candidates/0004_rollback_empty_baseline.sql` — SHA-256 `3129c41b7196162b98d445963093539900e09c5c6e56abbc19469175f0867317` (current checkout; schema-only empty-baseline rollback, not approved).
 - Remediation `rls_auto_enable`: `supabase/candidates/rls_auto_enable_fail_closed.sql` — SHA-256 `63243cbcf2cda933ea08800d3e2a14a6d8d73472a6008d17fbafec095a25f493` (current checkout; includes audited function-body and normalized ACL preconditions). Remediation belum dijalankan.
 

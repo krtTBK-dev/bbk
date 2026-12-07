@@ -42,7 +42,7 @@
 
    | Fail | SHA-256 semasa |
    |---|---|
-   | `0004_editorial_baseline_hardened.sql` | `1de446aceadf9bc63c9109977298db28e1fad0fb8850498daa6bf41c4ca25dc4` |
+   | `0004_editorial_baseline_hardened.sql` | `3a522621bc6713473cc8084d94f9a5742b16db104b11cb7fd1a52bd8ea792343` |
    | `0004_rollback_empty_baseline.sql` | `3129c41b7196162b98d445963093539900e09c5c6e56abbc19469175f0867317` |
    | `rls_auto_enable_fail_closed.sql` | `63243cbcf2cda933ea08800d3e2a14a6d8d73472a6008d17fbafec095a25f493` |
 
