@@ -111,8 +111,16 @@ fi
 for file in roles.sql schema.sql data.sql; do
   [[ -s "$BBK_BACKUP_DIR/$file" ]] || { echo "Dump output missing or empty: $file" >&2; exit 8; }
 done
-if ! python3 "$GITHUB_WORKSPACE/scripts/ci/validate_supabase_role_dump.py" "$BBK_BACKUP_DIR/roles.sql" >/dev/null; then
-  echo 'roles.sql contains an unexpected statement, privileged attribute, or possible secret; refusing artifact.' >&2; exit 9
+if ! python3 "$GITHUB_WORKSPACE/scripts/ci/validate_supabase_role_dump.py" "$BBK_BACKUP_DIR/roles.sql" \
+      >/dev/null 2>"$BBK_BACKUP_DIR/role-validation-errors.txt"; then
+  # The validator emits only fixed, non-sensitive reason categories (never SQL lines).
+  while IFS= read -r reason; do
+    case "$reason" in
+      'roles.sql rejected: '*) printf '::error title=roles.sql validation::%s\n' "${reason#roles.sql rejected: }" ;;
+    esac
+  done < "$BBK_BACKUP_DIR/role-validation-errors.txt"
+  echo 'roles.sql safety validation failed; artifact and restore are blocked.' >&2
+  exit 9
 fi
 
 # Restore into a separate Postgres 17 service. Supabase-managed auth/storage schemas
