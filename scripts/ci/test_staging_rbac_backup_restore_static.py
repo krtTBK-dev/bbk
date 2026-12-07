@@ -25,7 +25,7 @@ checks = {
     'non-empty Auth/Storage counts are not backup prerequisites': "value.get('auth_user_count') != 0" not in script and "value.get('storage_object_count') != 0" not in script,
     'Auth identities and Storage objects remain outside the artifact and are not compared': 'auth_and_storage_rows_are_not_exported' in script and "source.pop(metadata_only, None)" in script,
     'pre-existing Supabase roles are provisioned before isolated roles restore': script.index('staging-restore-managed-prerequisites.sql') < script.index('< "$BBK_BACKUP_DIR/roles.sql"'),
-    'separate schema and data-only dumps remain restore-tested': '--role-only --file "$BBK_BACKUP_DIR/roles.sql"' in script and '--data-only --use-copy --schema public,bbk_public_projection' in script,
+    'separate schema/data dumps cover public, projections and private implementation schema': '--role-only --file "$BBK_BACKUP_DIR/roles.sql"' in script and '--schema public,bbk_public_projection,bbk_internal' in script and '--data-only --use-copy --schema public,bbk_public_projection,bbk_internal' in script,
     'PostgreSQL 17 role dump guard is paired and tested': 'DUMP_GUARD' in validator and 'test_validate_supabase_role_dump.py' in workflow,
     'validator supports ordinary safe SET/RESET and unquoted roles': 'SET_PREFIX' in validator and '_role_name' in validator,
     'validator rejects actual role privilege escalation and psql commands': 'privilege-escalating role attribute found' in validator and 'unapproved psql meta-command' in validator,

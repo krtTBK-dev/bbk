@@ -93,14 +93,14 @@ source = json.loads(pathlib.Path(sys.argv[1]).read_text())
 pathlib.Path(sys.argv[2]).write_text(json.dumps(source.get('storage_bucket'),ensure_ascii=False,indent=2)+'\n')
 PY
 
-# Three distinct Supabase CLI exports, with the custom public-projection schema included.
+# Three distinct Supabase CLI exports, including BBK's public projection and private implementation schemas.
 # SQL and CLI output remain on the protected runner; only complete verified artifacts are uploaded.
 if ! supabase --workdir "$BBK_SUPABASE_CLI_WORKDIR" db dump --remote="$BBK_STAGING_DATABASE_URL" \
       --role-only --file "$BBK_BACKUP_DIR/roles.sql" >/dev/null 2>&1 \
   || ! supabase --workdir "$BBK_SUPABASE_CLI_WORKDIR" db dump --remote="$BBK_STAGING_DATABASE_URL" \
-      --schema public,bbk_public_projection --file "$BBK_BACKUP_DIR/schema.sql" >/dev/null 2>&1 \
+      --schema public,bbk_public_projection,bbk_internal --file "$BBK_BACKUP_DIR/schema.sql" >/dev/null 2>&1 \
   || ! supabase --workdir "$BBK_SUPABASE_CLI_WORKDIR" db dump --remote="$BBK_STAGING_DATABASE_URL" \
-      --data-only --use-copy --schema public,bbk_public_projection \
+      --data-only --use-copy --schema public,bbk_public_projection,bbk_internal \
       --file "$BBK_BACKUP_DIR/data.sql" >/dev/null 2>&1; then
   echo 'One or more separate Supabase CLI dumps failed; details were suppressed and no artifact will be uploaded.' >&2; exit 7
 fi
@@ -261,8 +261,8 @@ manifest = {
     },
     'dump_parts': {
       'roles.sql':'Supabase CLI --role-only',
-      'schema.sql':'Supabase CLI schema-only public,bbk_public_projection',
-      'data.sql':'Supabase CLI data-only public,bbk_public_projection',
+      'schema.sql':'Supabase CLI schema-only public,bbk_public_projection,bbk_internal',
+      'data.sql':'Supabase CLI data-only public,bbk_public_projection,bbk_internal',
     },
     'restore': {'engine':'PostgreSQL 17 service container','status':'pass','exported_bbk_rows_and_bucket_metadata':'match'},
     'supabase_managed_components': {
