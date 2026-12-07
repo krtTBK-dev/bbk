@@ -1,0 +1,114 @@
+name: BBK production Worker deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type exactly: BBK-PRODUCTION-DEPLOY"
+        required: true
+        type: string
+      change_reference:
+        description: "Owner change reference for the production release"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'BBK-PRODUCTION-DEPLOY'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: bbk-production
+    env:
+      BBK_PRODUCTION_SITE_URL: ${{ vars.BBK_PRODUCTION_SITE_URL }}
+      BBK_PRODUCTION_SUPABASE_URL: ${{ vars.BBK_PRODUCTION_SUPABASE_URL }}
+      BBK_PRODUCTION_SUPABASE_ANON_KEY: ${{ secrets.BBK_PRODUCTION_SUPABASE_ANON_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.BBK_PRODUCTION_SITE_URL }}
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.BBK_PRODUCTION_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.BBK_PRODUCTION_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
+      BBK_DEPLOYMENT_ENVIRONMENT: production
+      BBK_WORKER_TARGET_NAME: bbk
+      BBK_EDITORIAL_RBAC_V2: "false"
+      SUPABASE_MEDIA_BUCKET: newsroom-media
+    steps:
+      - name: Checkout reviewed main commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Validate exact production target without printing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test "$BBK_PRODUCTION_SUPABASE_URL" = 'https://mplzoqudbzrevhehghbc.supabase.co'
+          test "$BBK_PRODUCTION_SITE_URL" = 'https://bbk.krtbukitkepayang.workers.dev'
+          test -n "$BBK_PRODUCTION_SUPABASE_ANON_KEY"
+          case "$BBK_PRODUCTION_SUPABASE_ANON_KEY" in
+            sb_secret_* ) echo 'Secret Supabase key is not allowed as the public key.' >&2; exit 2 ;;
+          esac
+          test "$BBK_EDITORIAL_RBAC_V2" = 'false'
+          node scripts/ci/assert-production-key-role.mjs
+      - run: npm ci
+      - name: Validate baseline-only production contract
+        run: npm run test:production-contract
+      - name: Test editorial baseline and safe content importer
+        run: |
+          npm run test:migration
+          npm run test:public-snapshot-import
+      - name: Typecheck and build production Worker
+        run: |
+          npm run typecheck
+          npm run build:cloudflare
+      - name: Verify deployed Supabase public projection is ready
+        shell: bash
+        run: |
+          set -euo pipefail
+          for relation in public_site_content public_editorial_articles public_editorial_categories; do
+            columns=id
+            if [ "$relation" = 'public_site_content' ]; then columns=payload; fi
+            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --header "apikey: $BBK_PRODUCTION_SUPABASE_ANON_KEY" \
+              --header "Authorization: Bearer $BBK_PRODUCTION_SUPABASE_ANON_KEY" \
+              "$BBK_PRODUCTION_SUPABASE_URL/rest/v1/$relation?select=$columns&limit=0")"
+            if [ "$code" != '200' ]; then
+              echo "Production backend preflight failed for $relation (HTTP $code); Worker was not deployed." >&2
+              exit 3
+            fi
+          done
+      - name: Deploy only the production Worker named bbk
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          npx wrangler deploy --config cloudflare/wrangler.production.jsonc \
+            --var "NEXT_PUBLIC_SITE_URL:$BBK_PRODUCTION_SITE_URL" \
+            --var "NEXT_PUBLIC_SUPABASE_URL:$BBK_PRODUCTION_SUPABASE_URL" \
+            --var "NEXT_PUBLIC_SUPABASE_ANON_KEY:$BBK_PRODUCTION_SUPABASE_ANON_KEY" \
+            --var "NEXT_PUBLIC_BUILD_ID:$GITHUB_SHA" \
+            --var 'BBK_DEPLOYMENT_ENVIRONMENT:production' \
+            --var 'BBK_WORKER_TARGET_NAME:bbk' \
+            --var 'BBK_EDITORIAL_RBAC_V2:false' \
+            --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
+      - name: Anonymous production smoke checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error "$BBK_PRODUCTION_SITE_URL/" \
+            | grep -qiE 'BERITA|BUKIT KEPAYANG'
+          articles="$(curl --fail --silent --show-error "$BBK_PRODUCTION_SITE_URL/api/editorial/articles")"
+          node -e 'const x=JSON.parse(process.argv[1]); if(x.source!=="supabase-public"||!Array.isArray(x.articles)) process.exit(1)' "$articles"

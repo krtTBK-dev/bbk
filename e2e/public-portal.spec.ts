@@ -122,6 +122,14 @@ test('public routes render without requiring a visitor account', async ({ page }
   expect(runtimeErrors).toEqual([]);
 });
 
+test('baseline-only production mode rejects phase-two editor routes by default', async ({ page }) => {
+  test.skip(process.env.BBK_EDITORIAL_RBAC_V2 === 'true' || process.env.BBK_E2E_MOCK_BACKEND === '1' || process.env.BBK_E2E_TARGET === 'local', 'Phase-two schema and routes are enabled only on a matching non-production target.');
+  expect((await page.request.get('/onboarding')).status()).toBe(404);
+  expect((await page.request.get('/journalist')).status()).toBe(404);
+  expect((await page.request.get('/api/editorial/team')).status()).toBe(404);
+  expect((await page.request.post('/api/internal/editorial-bootstrap')).status()).toBe(404);
+});
+
 test('anonymous users cannot enter the newsroom or mutate editorial data', async ({ page }) => {
   test.skip(process.env.BBK_E2E_MOCK_BACKEND === '1', 'This response assertion requires Supabase to be deliberately unconfigured.');
   await page.goto('/admin');

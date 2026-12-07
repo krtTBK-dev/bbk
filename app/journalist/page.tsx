@@ -1,10 +1,12 @@
 import { redirect } from 'next/navigation';
 import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
 import { JournalistWorkspace } from '@/components/admin/journalist-workspace';
+import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 
 export const dynamic = 'force-dynamic';
 
 export default async function JournalistPage() {
+  if (!editorialRbacV2Enabled()) redirect('/login?error=unavailable');
   if (!supabaseConfigured()) redirect('/login?error=configuration');
   let state: { user: { email_confirmed_at?: string | null } | null; role: { role: string; status: string } | null; unavailable: boolean } = { user: null, role: null, unavailable: false };
   try {

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 
@@ -13,6 +14,7 @@ async function activeJournalist() {
 }
 
 export async function GET() {
+  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   try {
     const auth = await activeJournalist();
     if ('response' in auth) return auth.response;
@@ -27,6 +29,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   try {
     const auth = await activeJournalist();
@@ -55,6 +58,7 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   const contentLength = Number(request.headers.get('content-length') ?? 0);
   if (contentLength > 4_000) return NextResponse.json({ error: 'Permintaan terlalu besar.' }, { status: 413 });

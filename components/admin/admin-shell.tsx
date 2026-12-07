@@ -37,8 +37,9 @@ const titles: Record<AdminModule, { title: string; subtitle: string }> = {
   profile: { title: 'Profil & akses', subtitle: 'Profil dan status editor yang disahkan.' },
 };
 
-export function AdminShell({ initialProfile }: { initialProfile: EditorialProfile }) {
+export function AdminShell({ initialProfile, advancedRbacEnabled = false }: { initialProfile: EditorialProfile; advancedRbacEnabled?: boolean }) {
   const { articles, storageError, backendAvailability, retryBackend } = useNewsroom();
+  const visibleNav = advancedRbacEnabled ? nav : nav.filter((item) => item.id !== 'team');
   const [profile, setProfile] = useState(initialProfile);
   const [module, setModule] = useState<AdminModule>('overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -54,7 +55,7 @@ export function AdminShell({ initialProfile }: { initialProfile: EditorialProfil
     <div className="admin-shell">
       <aside className={cx('admin-sidebar', sidebarOpen && 'open')}>
         <div className="admin-sidebar-brand"><Link href="/" className="admin-wordmark"><span>BERITA</span><strong>BUKIT KEPAYANG</strong></Link><span className="admin-environment">EDITOR</span><button className="admin-mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Tutup menu"><X /></button></div>
-        <nav className="admin-nav">{nav.map((item) => <div key={item.id}><button className={cx(module === item.id && 'active')} onClick={() => navigate(item.id)}><item.icon size={18} /><span>{item.label}</span>{item.id === 'review' && pendingCount > 0 && <b>{pendingCount}</b>}</button></div>)}</nav>
+        <nav className="admin-nav">{visibleNav.map((item) => <div key={item.id}><button className={cx(module === item.id && 'active')} onClick={() => navigate(item.id)}><item.icon size={18} /><span>{item.label}</span>{item.id === 'review' && pendingCount > 0 && <b>{pendingCount}</b>}</button></div>)}</nav>
         <div className="admin-sidebar-bottom">
           <div className="admin-session-note"><span>Log masuk sebagai</span><strong>{profile.displayName}</strong><em>{profile.role === 'chief_editor' ? 'Ketua Editor' : 'Penolong Ketua Editor'} · Supabase Auth</em></div>
           <Link href="/" className="view-portal-link">← Lihat portal pembaca</Link>
@@ -77,7 +78,7 @@ export function AdminShell({ initialProfile }: { initialProfile: EditorialProfil
           {module === 'publications' && <PublicationManager />}
           {module === 'media' && <MediaLibrary />}
           {module === 'site-content' && <SiteContentManager />}
-          {module === 'team' && <EditorialTeamManager role={profile.role} />}
+          {module === 'team' && advancedRbacEnabled && <EditorialTeamManager role={profile.role} />}
           {module === 'profile' && <EditorialProfileManager initialProfile={profile} onProfileChange={updateProfile} />}
         </div>
       </div>

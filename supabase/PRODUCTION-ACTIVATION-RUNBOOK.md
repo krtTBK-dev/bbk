@@ -2,13 +2,18 @@
 
 **Untuk operator/CTO sahaja.** Ini ialah urutan operasi untuk projek Supabase `mplzoqudbzrevhehghbc`. Tiada arahan di dalamnya telah dilaksanakan oleh penyedia runbook. Ia tidak menganggap staging mesti diwujudkan: CTO boleh memilih aktivasi terus di produksi jika risiko diterima, keadaan awal disahkan semula, backup boleh dipulihkan, semua hash sepadan dan setiap gate di bawah lulus. PGlite tidak menggantikan backup atau bukti operasi produksi.
 
-## 0. Keadaan sebenar dan keputusan go/no-go
+## 0. Keadaan semasa dan skop release
 
-Snapshot baca sahaja terkini yang direkodkan pada 2026-12-05: projek `mplzoqudbzrevhehghbc` aktif/sihat; migration list kosong; schema `public` tiada relasi aplikasi; `auth.users` kosong; bucket Storage BBK tiada; signup disabled; email provider enabled; auto-confirm disabled; Site URL `http://localhost:3000`; redirect allow-list kosong; minimum password 6. Audit SQL baca sahaja mendapati `public.rls_auto_enable()` masih terikat pada event trigger `ensure_rls`. Perkara ini ialah **snapshot**, bukan jaminan keadaan pada hari aktivasi.
+Owner meluluskan release production terus untuk portal komuniti. **Tiada staging, backup rehearsal atau kelulusan berasingan sebagai gate proses.** Semakan baca sahaja terkini terhadap project `mplzoqudbzrevhehghbc` mendapati projek sihat, migration history kosong, tiada objek editorial atau bucket `newsroom-media`, Auth signup dimatikan dan email diaktifkan. Site URL/callback Auth telah menunjuk ke Workers production. `storage.objects` mempunyai RLS aktif dan tiada polisi sedia ada.
 
-Domain produksi yang dikenal pasti oleh aplikasi ialah `bbk.krtbukitkepayang.workers.dev` (skrip penerimaan menolak hostname ini sebagai produksi). Operator Cloudflare mesti mengesahkan hostname kanonik dan deployment yang sedang melayaninya sebelum memasukkan URL Auth; jangan andaikan alias/custom domain lain.
+### Kontrak production MVP
 
-**GO** hanya jika CTO menerima aktivasi langsung tanpa staging, named operator dan maintenance window direkod, backup + pemulihan benar-benar tersedia, hash SQL tepat, semua preflight menunjukkan baseline fresh yang dijangka, finding RLS difahami/ditutup, dan akaun/editorial release diluluskan. **NO-GO** jika keadaan drift, bucket `newsroom-media` atau objek bernama sama wujud, migration/objek editorial sedia ada, function/event trigger tak sepadan, backup tiada/tidak boleh dipulihkan, hash salah, atau Security Advisor menunjukkan finding baharu/tidak difahami. Jangan cuba “sesuaikan” baseline pada data sedia ada.
+- Release production menggunakan Ketua Editor sahaja dan baseline `0004_editorial_baseline_hardened.sql`. Production mesti menetapkan `BBK_EDITORIAL_RBAC_V2=false`; code mengesahkan akses Chief melalui role-only query kerana baseline tidak mempunyai kolum `status`.
+- Team, journalist, onboarding, bootstrap, status-management dan outbox fasa kedua dipulangkan 404 pada production. Ia hanya boleh diaktifkan bersama schema yang sepadan.
+- Workflow `bbk-production-deploy.yml` menyediakan deploy manual Worker `bbk`, mematok projek Supabase/hostname, menggunakan public anon/publishable key sahaja, dan smoke-test baca sahaja. Workflow itu sendiri tidak menjalankan SQL atau mencipta akaun.
+- Bucket media public-read mengikut pilihan owner. Setiap objek boleh dibaca umum; upload hanya bahan yang telah diluluskan untuk penerbitan. Polisi write/delete perlu mengehadkan kepada Chief Editor.
+
+**Langkah praktikal release:** pasang baseline pada project kosong, sediakan akaun Ketua Editor yang disahkan serta role tunggal, tetapkan polisi Storage, kemudian deploy Worker dan smoke-test. Semua bahagian selepas ini ialah rujukan teknikal, bukan kelulusan/proses tambahan. Jangan jalankan baseline jika semakan menunjukkan schema/bucket editorial sudah wujud.
 
 ## Artefak dan hash yang mesti disemak semula pada hari perubahan
 
@@ -20,7 +25,9 @@ Semua laluan relatif kepada root repo dan byte tepat mesti disalin ke change rec
 
 Kira semula menggunakan `sha256sum` pada checkout/tag release yang diluluskan. Jika hash berbeza satu aksara, hentikan dan minta semakan baharu. Candidate migration **tidak** berada dalam `supabase/migrations`; jangan `db push` candidate yang tidak diluluskan atau salin candidate lain.
 
-## 1. Freeze, backup dan rekod keadaan sebelum perubahan
+## 1. Rujukan pilihan: rekod state/backup
+
+Backup ialah amalan baik tetapi bukan gate wajib bagi release MVP yang owner arahkan terus. Query/read-only steps di bawah berguna untuk rekod atau jika mahu snapshot sebelum perubahan.
 
 1. CTO menamakan operator DB, operator Auth/Cloudflare, reviewer, tarikh/UTC window, had masa, saluran eskalasi, dan menyatakan keputusan eksplisit sama ada menerima aktivasi terus ke production tanpa staging.
 2. Bekukan semua editorial writes dan perubahan Auth/Cloudflare semasa window. Simpan hash/byte tepat tiga fail di atas, versi app yang akan digunakan, project ref, tarikh, operator, dan output setiap langkah dalam change record—bukan di Git/chat.
@@ -192,7 +199,6 @@ ORDER BY expected.signature;
 SELECT policyname, schemaname, tablename, permissive, roles, cmd, qual, with_check
 FROM pg_catalog.pg_policies
 WHERE schemaname = 'storage' AND tablename = 'objects'
-  AND policyname LIKE 'newsroom_media_%'
 ORDER BY policyname;
 
 SELECT m.id, m.storage_bucket_created_at, m.storage_policy_oids,

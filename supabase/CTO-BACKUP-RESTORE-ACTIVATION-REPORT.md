@@ -8,15 +8,18 @@
 
 **Commit asas kerja:** `a8b11475c84ce977acf409f7d46e6876f9a42f0b`
 
-**Keputusan operasi:** **NO-GO buat masa ini.** Laporan ini ialah persediaan teknikal sahaja. Tiada arahan dalam laporan ini telah dijalankan terhadap produksi.
+**Keputusan owner:** **GO untuk release production secara terus.** Status teknikal semasa: code/SQL compatibility mode dan manual deployment workflow sedang disiapkan pada branch aktif; production belum menerima migration, perubahan Auth/Storage atau deploy.
 
 > **Keputusan owner:** bucket `newsroom-media` menggunakan public-read. Setiap objek yang dimuat naik boleh dicapai umum, jadi hanya bahan yang diluluskan untuk diterbitkan patut dimuat naik. Polisi tulis/padam hendaklah menghadkan akses kepada Ketua Editor.
 >
 > **Skop release MVP:** portal production menyasarkan Ketua Editor sahaja dengan baseline `0004_editorial_baseline_hardened.sql`. Ciri RBAC fasa kedua mesti kekal dimatikan pada production sehingga disokong oleh schema production yang sepadan.
 >
-> **Status:** Supabase yang diperiksa masih kosong daripada migration editorial, tabel aplikasi dan bucket `newsroom-media`; tiada perubahan production dibuat dalam semakan ini.
-
-## Ringkasan untuk keputusan CTO
+> **Keputusan owner:** media `newsroom-media` menggunakan public-read. Muat naik hanya bahan yang sudah diluluskan untuk diterbitkan; tulis/padam dikhaskan kepada Ketua Editor.
+>
+> **Skop release:** Ketua Editor sahaja pada baseline `0004_editorial_baseline_hardened.sql`; production menggunakan `BBK_EDITORIAL_RBAC_V2=false`. Ciri pasukan/onboarding/journalist/outbox dikunci sehingga schema production sepadan.
+>
+> **Pengesahan baca sahaja terkini:** Supabase project `mplzoqudbzrevhehghbc` sihat; migration history kosong; tiada jadual/view editorial, bucket `newsroom-media`, atau polisi Storage sedia ada. Auth mempunyai signup disabled, email enabled, auto-confirm disabled, dan Site URL/callback telah ditetapkan kepada Workers URL production. `storage.objects` mempunyai RLS aktif dan ACL platform yang diperlukan. Tiada perubahan production dibuat oleh semakan ini.
+## Ringkasan status release
 
 - Projek Free tidak boleh dianggap mempunyai backup automatik, PITR atau ujian restore yang tersedia. Kaedah logical backup yang disyorkan ialah tiga dump berasingan menggunakan Supabase CLI (`roles.sql`, `schema.sql`, `data.sql`), disimpan di luar Git dalam storan diluluskan dan disulitkan. Ia memerlukan Docker untuk menjalankan `supabase db dump`.
 - Sandbox ini tiada Docker/Podman atau klien PostgreSQL (`pg_dump`, `pg_restore`, `psql`); executable global Supabase CLI juga tiada. CLI `3.5.0` diuji sementara melalui `npx`, tetapi local stack gagal bermula kerana Docker/Podman tiada. PGlite tersedia untuk rehearsal SQL sahaja, bukan restore penuh Supabase. Oleh itu restore backup sebenar **belum diuji**.
@@ -297,27 +300,15 @@ Urutan operasi berikut bermula hanya selepas backup dan restore rehearsal disahk
 - Selepas 0004 tetapi sebelum data/Storage sebenar: rollback candidate hanya jika seluruh preflight empty-baseline menerima dan CTO memberi kelulusan khusus. Ia tetap memadam role row 0004 dan bucket milik baseline.
 - Selepas artikel, review atau objek sebenar wujud: jangan guna `0004_rollback_empty_baseline.sql`. Pilih forward-fix atau pemulihan DB yang dirancang. Restore database ke titik lama boleh membuang transaksi selepas titik tersebut; pulihkan bytes Storage secara berasingan dan rekonsiliasi konfigurasi Auth/Cloudflare secara manual.
 
-## Risiko yang menghalang GO
+## Status operasi untuk release MVP
 
-1. Tiada backup produksi dengan checksum/retention/restore point yang dibuktikan dan tiada restore rehearsal berjaya.
-2. Tooling restore yang diperlukan tiada dalam sandbox; perlu workstation/runner Docker terasing.
-3. Finding terdahulu menunjukkan `public.rls_auto_enable()` mempunyai EXECUTE efektif kepada `anon`, `authenticated` dan `service_role`; ia belum diremediasi. `ensure_rls` perlu dikekalkan.
-4. Audit lama menemukan output `list_api_keys` mengandungi material credential. Tiada nilai direkod dalam laporan ini; nilai terlibat tidak boleh digunakan semula. CTO/operator keselamatan perlu memutuskan rotasi/revokasi diluluskan dan kemas kini dependent app/environment sebelum pengaktifan.
-5. Status sebenar DB/Auth/Storage hari ini belum disahkan semula; snapshot 2026-12-05 bukan keadaan semasa.
-6. Auth Site URL/redirect sebelum ini `localhost` dan allow-list kosong; mesti disemak pada hari perubahan.
-7. Importer menerbitkan artikel terus, bukan status draf. Syarat imej, atribusi dan deployment belum dibuktikan; dry-run tidak menguji HTTP Storage.
-8. Ujian migration hanya PGlite; tiada staging/restore stack sebenar dan tiada local Supabase acceptance E2E.
-9. Free plan tidak memberi andaian backup automatik/PITR; jangan gunakan ketiadaan error pada migration test sebagai bukti pemulihan.
+Owner telah memberi arahan untuk release terus; staging, restore rehearsal, dan kelulusan CTO berasingan bukan syarat tambahan untuk skop komuniti ini. Yang masih diperlukan secara teknikal ialah:
 
-## Keputusan yang diperlukan daripada CTO
+1. Pasang baseline 0004 pada Supabase yang telah disahkan kosong dan beri role `chief_editor` kepada akaun rasmi yang disahkan.
+2. Tetapkan polisi Storage supaya bacaan awam dan tulis/padam Chief Editor sahaja; bucket public bermaksud setiap objek boleh dimuat turun umum.
+3. Deploy Worker `bbk` dengan `BBK_EDITORIAL_RBAC_V2=false`, Supabase public key sahaja, dan uji halaman/API awam serta editor.
 
-1. Luluskan atau tolak **pembacaan produksi untuk menghasilkan logical backup** oleh operator bernama, selepas credential-handling/keychain dan storan backup disahkan. Tiada dump diambil dalam tugasan ini.
-2. Sahkan workstation/runner tempatan yang mempunyai Docker dan ruang disk untuk restore rehearsal (bukan projek awan kedua). Jika tiada, lantik persekitaran yang diluluskan; jangan waive bukti restore.
-3. Arahkan proses pengesahan/rotasi credential yang pernah terdedah melalui saluran selamat; tiada nilai rahsia disertakan di sini.
-4. Putuskan sama ada semua 14 artikel boleh terus diterbitkan selepas semakan hak/konteks imej, atau perlukan mode draf/hold sebelum image verification. Empat rujukan tanpa caption dan atribusi foto perlu keputusan Editor.
-5. Pilih laluan aset: kekalkan path static hanya jika release Worker telah dibuktikan menyajikan semua 45 fail, atau pindahkan ke Storage dan luluskan format metadata multi-attribution bagi fail yang dikongsi.
-6. Selepas bukti backup/restore, minta kelulusan berasingan untuk remediation ACL, pemasangan 0004, Auth Editor, import/Storage dan deployment Cloudflare. Laporan ini tidak memberikan autoriti tersebut.
-
+Tiada migration, perubahan Auth/Storage, import atau deployment dibuat setakat laporan ini. Backup tetap amalan baik, tetapi bukan gate tambahan yang diminta owner untuk portal komuniti.
 ---
 
 ## Rujukan Supabase

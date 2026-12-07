@@ -63,6 +63,7 @@ export default defineConfig({
       NEXT_PUBLIC_SUPABASE_ANON_KEY: localEditorTarget ? process.env.BBK_E2E_SUPABASE_ANON_KEY ?? '' : mockBackend ? 'bbk-e2e-only-not-a-secret' : '',
       SUPABASE_URL: '',
       SUPABASE_SERVICE_ROLE_KEY: '',
+      BBK_EDITORIAL_RBAC_V2: localEditorTarget || mockBackend ? 'true' : 'false',
     },
   },
 });
