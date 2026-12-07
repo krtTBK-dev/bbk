@@ -23,7 +23,7 @@ def main() -> None:
         f"\\restrict {token}\n{role_sql}\\unrestrict DIFFERENTTOKEN\n"
     )
     unknown_set = validator.validate(f'SET ROLE "bbk_app";\n{role_sql}')
-    assert "unexpected SQL statement in roles.sql (tag=SET)" in unknown_set
+    assert "unexpected SQL statement in roles.sql (tag=SET:role)" in unknown_set
     assert "unexpected SQL statement in roles.sql (tag=OTHER)" in validator.validate(
         f"\\! echo unsafe\n{role_sql}"
     )
