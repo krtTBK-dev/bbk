@@ -33,6 +33,8 @@ The `deploy-and-e2e` operation now runs `scripts/provision-editorial-staging-acc
 - `BBK_STAGING_ASSISTANT_TEST_EMAIL` / `BBK_STAGING_ASSISTANT_TEST_PASSWORD`
 - `BBK_STAGING_JOURNALIST_TEST_EMAIL` / `BBK_STAGING_JOURNALIST_TEST_PASSWORD`
 
+The staging RBAC migration is followed by `0005_fix_initial_chief_service_role_bootstrap.sql`. It removes a redundant `request.jwt.claim.role` check from the private initial-Chief invitation function; the public and private RPC EXECUTE grants remain restricted to `service_role`, which is the authorization boundary. This avoids depending on a legacy individual JWT claim setting while preserving the non-production bootstrap boundary. The local migration test verifies that a caller with the `service_role` function grant succeeds even when that legacy claim setting is absent, while `anon` remains denied.
+
 The provisioner is pinned to project `xoilwpfffnhzemvftwxs`, rejects the production Chief address, and requires the existing explicit non-production mutation approval. It uses the protected initial-Chief bootstrap endpoint, the editorial invitation/outbox flow, confirmed Auth identities, the signed-in onboarding RPC, and the Chief's journalist-approval RPC. It then verifies all three identities and active database roles before browser and Supabase acceptance proceed. It does not create or modify production users.
 
 Do not insert rows directly into `editorial_roles`, do not copy production Auth records, and do not put credentials in chat, source files, or commits. If provisioning stops part-way, inspect the staging Auth users, invitation/outbox state, and role audit before retrying; do not delete identities or invitations blindly.
