@@ -1,6 +1,12 @@
 name: Editorial staging
 
 on:
+  push:
+    branches:
+      - bbk-mvp-staging
+    paths:
+      - scripts/provision-editorial-staging-acceptance.mjs
+      - .github/workflows/editorial-staging.yml
   workflow_dispatch:
     inputs:
       operation:
@@ -119,7 +125,7 @@ jobs:
           rm -rf "${{ runner.temp }}/bbk-staging-backup-${{ github.run_id }}" "${{ runner.temp }}/bbk-staging-cli-${{ github.run_id }}"
 
   apply-rbac-schema:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e' || github.event_name == 'push')
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 25
@@ -157,7 +163,7 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   deploy-and-e2e:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'deploy-and-e2e' || github.event_name == 'push')
     needs: apply-rbac-schema
     runs-on: ubuntu-latest
     environment: editorial-staging
