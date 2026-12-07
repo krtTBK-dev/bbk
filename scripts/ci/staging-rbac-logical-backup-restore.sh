@@ -156,7 +156,25 @@ if ! docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verb
   elif grep -Eiq '^ERROR:.*already exists' "$BBK_BACKUP_DIR/schema-restore-errors.txt"; then restore_class='duplicate_object'
   elif grep -Eiq '^ERROR:.*does not exist' "$BBK_BACKUP_DIR/schema-restore-errors.txt"; then restore_class='missing_dependency'
   else restore_class='other'; fi
-  printf '::error title=isolated schema restore::PostgreSQL SQLSTATE %s; category=%s\n' "$sqlstate" "$restore_class"
+  safe_object="$(python3 - "$BBK_BACKUP_DIR/schema-restore-errors.txt" <<'PYDIAG'
+import pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text(errors='replace')
+patterns = (
+    ('schema', r'\bschema\s+["\']([A-Za-z_][A-Za-z0-9_]*)["\']'),
+    ('relation', r'\b(?:relation|table)\s+["\']([A-Za-z_][A-Za-z0-9_]*)["\']'),
+    ('type', r'\btype\s+["\']([A-Za-z_][A-Za-z0-9_]*)["\']'),
+    ('function', r'\bfunction\s+["\']([A-Za-z_][A-Za-z0-9_.]*)["\']'),
+)
+for kind, pattern in patterns:
+    match = re.search(pattern, text, re.IGNORECASE)
+    if match:
+        print(f'{kind}:{match.group(1)}')
+        break
+else:
+    print('unknown')
+PYDIAG
+)"
+  printf '::error title=isolated schema restore::PostgreSQL SQLSTATE %s; category=%s; object=%s\n' "$sqlstate" "$restore_class" "$safe_object"
   echo 'schema.sql restore failed in isolated PostgreSQL 17; details remain runner-local.' >&2
   exit 12
 fi
