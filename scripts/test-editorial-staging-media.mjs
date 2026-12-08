@@ -15,7 +15,7 @@ function required(name) {
 }
 function fail(message) { throw new Error(message); }
 function mark(stage) {
-  if (!/^[a-z_]+$/.test(stage)) throw new Error('Invalid internal media test stage label.');
+  if (!/^[a-z0-9_]+$/.test(stage)) throw new Error('Invalid internal media test stage label.');
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `stage=${stage}\n`, { encoding: 'utf8' });
   console.log(`STAGE: ${stage}`);
 }
@@ -96,12 +96,11 @@ async function downloadMatches(token, path, expectedBytes, description) {
   if (!response.ok) fail(`${description} could not read the staging test object.`);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), expectedBytes, `${description} returned unexpected persisted bytes`);
 }
-async function update(token, path, bytes, description) {
-  const response = await api(objectEndpoint(path), {
+async function update(token, path, bytes) {
+  return api(objectEndpoint(path), {
     token, method: 'PUT', contentType: 'image/png', body: bytes,
     extraHeaders: { 'cache-control': 'max-age=60' },
   });
-  if (!response.ok) fail(`${description} could not update the staging test object.`);
 }
 async function deleteObjects(token, paths) {
   const response = await api(`/storage/v1/object/${BUCKET}`, {
@@ -151,16 +150,24 @@ try {
 
   const chiefReplacement = Buffer.concat([PNG, Buffer.from('chief editor staging media update')]);
   const assistantReplacement = Buffer.concat([PNG, Buffer.from('assistant editor staging media update')]);
-  await update(chief, chiefPath, chiefReplacement, 'Chief Editor');
+  const chiefUpdate = await update(chief, chiefPath, chiefReplacement);
+  mark(`chief_update_http_${chiefUpdate.status}`);
+  if (!chiefUpdate.ok) fail('Chief Editor could not update the staging test object.');
   await downloadMatches(chief, chiefPath, chiefReplacement, 'Chief Editor after update');
   mark('chief_update_ok');
-  await update(assistant, assistantPath, assistantReplacement, 'Assistant Chief Editor');
+  const assistantUpdate = await update(assistant, assistantPath, assistantReplacement);
+  mark(`assistant_update_http_${assistantUpdate.status}`);
+  if (!assistantUpdate.ok) fail('Assistant Chief Editor could not update the staging test object.');
   await downloadMatches(assistant, assistantPath, assistantReplacement, 'Assistant Chief Editor after update');
   mark('assistant_update_ok');
-  await update(assistant, chiefPath, PNG, 'Assistant Chief Editor cross-editor update');
+  const assistantCrossUpdate = await update(assistant, chiefPath, PNG);
+  mark(`assistant_cross_update_http_${assistantCrossUpdate.status}`);
+  if (!assistantCrossUpdate.ok) fail('Assistant Chief Editor could not update the Chief Editor test object.');
   await downloadMatches(chief, chiefPath, PNG, 'Chief Editor after cross-editor update');
   mark('assistant_cross_update_ok');
-  await update(chief, assistantPath, PNG, 'Chief Editor cross-editor update');
+  const chiefCrossUpdate = await update(chief, assistantPath, PNG);
+  mark(`chief_cross_update_http_${chiefCrossUpdate.status}`);
+  if (!chiefCrossUpdate.ok) fail('Chief Editor could not update the Assistant Chief Editor test object.');
   await downloadMatches(assistant, assistantPath, PNG, 'Assistant Chief Editor after cross-editor update');
   mark('chief_cross_update_ok');
   console.log('PASS: both editors updated own and cross-editor objects; persisted bytes verified.');
