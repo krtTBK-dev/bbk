@@ -12,6 +12,7 @@ on:
           - backup-restore-rbac
           - apply-rbac-schema
           - deploy-and-e2e
+          - media-acceptance
 
 permissions:
   contents: read
@@ -119,7 +120,7 @@ jobs:
           rm -rf "${{ runner.temp }}/bbk-staging-backup-${{ github.run_id }}" "${{ runner.temp }}/bbk-staging-cli-${{ github.run_id }}"
 
   apply-rbac-schema:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'apply-rbac-schema'
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 25
@@ -154,11 +155,78 @@ jobs:
           cp supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql "$workdir/supabase/migrations/20261207083702_editorial_staging_bootstrap_and_recovery.sql"
           cp supabase/staging/0003_mvp_public_projection.sql "$workdir/supabase/migrations/20261207095402_bbk_mvp_public_projection.sql"
           cp supabase/staging/0004_editorial_rbac_onboarding_succession.sql "$workdir/supabase/migrations/20261208000000_bbk_editorial_rbac_onboarding_succession.sql"
+          cp supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql "$workdir/supabase/migrations/20261208010000_fix_initial_chief_service_role_bootstrap.sql"
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
+
+  staging-media-acceptance:
+    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.operation == 'media-acceptance'
+    runs-on: ubuntu-24.04
+    environment: editorial-staging
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify the pinned staging target and test real editor Storage CRUD
+        env:
+          BBK_STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
+          BBK_STAGING_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
+          BBK_STAGING_MUTATION_APPROVAL: ${{ secrets.BBK_STAGING_MUTATION_APPROVAL }}
+          BBK_STAGING_CHIEF_TEST_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
+          BBK_STAGING_CHIEF_TEST_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
+          BBK_STAGING_ASSISTANT_TEST_EMAIL: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_EMAIL }}
+          BBK_STAGING_ASSISTANT_TEST_PASSWORD: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_PASSWORD }}
+          BBK_STAGING_JOURNALIST_TEST_EMAIL: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_EMAIL }}
+          BBK_STAGING_JOURNALIST_TEST_PASSWORD: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_PASSWORD }}
+        run: node scripts/test-editorial-staging-media.mjs
+
+  staging-preflight:
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
+    runs-on: ubuntu-24.04
+    environment: editorial-staging
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Complete live staging preflight before build/deploy
+        env:
+          BBK_STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          BBK_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
+          BBK_PRODUCTION_APP_HOSTS: ${{ vars.BBK_PRODUCTION_APP_HOSTS }}
+          BBK_PRODUCTION_EMAIL_DOMAINS: ${{ vars.BBK_PRODUCTION_EMAIL_DOMAINS }}
+          BBK_STAGING_EMAIL_DOMAIN: ${{ vars.BBK_STAGING_EMAIL_DOMAIN }}
+          BBK_STAGING_EMAIL_FROM: ${{ vars.BBK_STAGING_EMAIL_FROM }}
+          BBK_STAGING_EMAIL_REPLY_TO: ${{ vars.BBK_STAGING_EMAIL_REPLY_TO }}
+          BBK_STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
+          BBK_STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
+          BBK_STAGING_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
+          BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          BBK_STAGING_MUTATION_APPROVAL: ${{ secrets.BBK_STAGING_MUTATION_APPROVAL }}
+          BBK_STAGING_CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_STAGING_CLOUDFLARE_API_TOKEN }}
+          BBK_STAGING_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_STAGING_CLOUDFLARE_ACCOUNT_ID }}
+          BBK_STAGING_EDITORIAL_OUTBOX_SECRET: ${{ secrets.BBK_STAGING_EDITORIAL_OUTBOX_SECRET }}
+          BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET: ${{ secrets.BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET }}
+          BBK_STAGING_EDITORIAL_OPERATOR_SECRET: ${{ secrets.BBK_STAGING_EDITORIAL_OPERATOR_SECRET }}
+          BBK_STAGING_RESEND_API_KEY: ${{ secrets.BBK_STAGING_RESEND_API_KEY }}
+          BBK_STAGING_CHIEF_TEST_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
+          BBK_STAGING_CHIEF_TEST_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
+          BBK_STAGING_ASSISTANT_TEST_EMAIL: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_EMAIL }}
+          BBK_STAGING_ASSISTANT_TEST_PASSWORD: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_PASSWORD }}
+          BBK_STAGING_JOURNALIST_TEST_EMAIL: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_EMAIL }}
+          BBK_STAGING_JOURNALIST_TEST_PASSWORD: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_PASSWORD }}
+        run: node scripts/ci/staging-acceptance-preflight.mjs
 
   deploy-and-e2e:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
-    needs: apply-rbac-schema
+    needs: staging-preflight
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 45
@@ -220,7 +288,12 @@ jobs:
           NEXT_PUBLIC_SITE_URL: ${{ vars.BBK_STAGING_APP_URL }}
           BBK_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
           BBK_DEPLOYMENT_ENVIRONMENT: staging
+          BBK_WORKER_TARGET_NAME: bbk-editorial-staging
+          BBK_EDITORIAL_RBAC_V2: 'true'
           SUPABASE_MEDIA_BUCKET: newsroom-media
+          BBK_EMAIL_PROVIDER: resend
+          BBK_EMAIL_FROM: ${{ vars.BBK_STAGING_EMAIL_FROM }}
+          BBK_EMAIL_REPLY_TO: ${{ vars.BBK_STAGING_EMAIL_REPLY_TO }}
         run: |
           npm run test:editorial:outbox-cron
           npm run build:cloudflare
@@ -233,12 +306,14 @@ jobs:
           BBK_EDITORIAL_OUTBOX_SECRET: ${{ secrets.BBK_STAGING_EDITORIAL_OUTBOX_SECRET }}
           BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET: ${{ secrets.BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET }}
           BBK_EDITORIAL_OPERATOR_SECRET: ${{ secrets.BBK_STAGING_EDITORIAL_OPERATOR_SECRET }}
+          RESEND_API_KEY: ${{ secrets.BBK_STAGING_RESEND_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
           set +x
           for name in NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY \
-            BBK_EDITORIAL_OUTBOX_SECRET BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET BBK_EDITORIAL_OPERATOR_SECRET; do
+            BBK_EDITORIAL_OUTBOX_SECRET BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET \
+            BBK_EDITORIAL_OPERATOR_SECRET RESEND_API_KEY; do
             value="${!name}"
             if [[ -z "$value" ]]; then echo "Missing staging Worker secret: $name" >&2; exit 2; fi
             if ! printf '%s' "$value" | npx wrangler secret put "$name" --env staging >/dev/null 2>&1; then
@@ -253,15 +328,39 @@ jobs:
           STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
           STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
           STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
+          BBK_EMAIL_FROM: ${{ vars.BBK_STAGING_EMAIL_FROM }}
+          BBK_EMAIL_REPLY_TO: ${{ vars.BBK_STAGING_EMAIL_REPLY_TO }}
         shell: bash
         run: |
           set -euo pipefail
-          npx wrangler deploy --env staging --name bbk-editorial-staging \
+          npx wrangler deploy --config wrangler.jsonc --env staging --name bbk-editorial-staging \
             --var "NEXT_PUBLIC_SUPABASE_URL:$STAGING_SUPABASE_URL" \
             --var "NEXT_PUBLIC_SITE_URL:$STAGING_APP_URL" \
             --var "BBK_STAGING_APP_HOST:$STAGING_APP_HOST" \
             --var 'BBK_DEPLOYMENT_ENVIRONMENT:staging' \
-            --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
+            --var 'BBK_WORKER_TARGET_NAME:bbk-editorial-staging' \
+            --var 'BBK_EDITORIAL_RBAC_V2:true' \
+            --var 'SUPABASE_MEDIA_BUCKET:newsroom-media' \
+            --var 'BBK_EMAIL_PROVIDER:resend' \
+            --var "BBK_EMAIL_FROM:$BBK_EMAIL_FROM" \
+            --var "BBK_EMAIL_REPLY_TO:$BBK_EMAIL_REPLY_TO"
+      - name: Verify only the three pre-approved staging identities
+        env:
+          BBK_STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          BBK_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
+          BBK_STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
+          BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          BBK_STAGING_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
+          BBK_STAGING_EDITORIAL_OUTBOX_SECRET: ${{ secrets.BBK_STAGING_EDITORIAL_OUTBOX_SECRET }}
+          BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET: ${{ secrets.BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET }}
+          BBK_STAGING_MUTATION_APPROVAL: ${{ secrets.BBK_STAGING_MUTATION_APPROVAL }}
+          BBK_STAGING_CHIEF_TEST_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
+          BBK_STAGING_CHIEF_TEST_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
+          BBK_STAGING_ASSISTANT_TEST_EMAIL: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_EMAIL }}
+          BBK_STAGING_ASSISTANT_TEST_PASSWORD: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_PASSWORD }}
+          BBK_STAGING_JOURNALIST_TEST_EMAIL: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_EMAIL }}
+          BBK_STAGING_JOURNALIST_TEST_PASSWORD: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_PASSWORD }}
+        run: node scripts/provision-editorial-staging-acceptance.mjs
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
       - name: Run guarded browser-to-API-to-Supabase acceptance and recovery
@@ -272,9 +371,11 @@ jobs:
           BBK_E2E_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
           BBK_E2E_PRODUCTION_APP_HOSTS: ${{ vars.BBK_PRODUCTION_APP_HOSTS }}
           BBK_E2E_PROJECT_REF: xoilwpfffnhzemvftwxs
+          BBK_E2E_EXPECTED_WORKER_NAME: bbk-editorial-staging
+          BBK_E2E_EMAIL_FROM: ${{ vars.BBK_STAGING_EMAIL_FROM }}
           BBK_E2E_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
           BBK_E2E_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
-          BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY }}
+          BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           BBK_E2E_EDITOR_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
           BBK_E2E_EDITOR_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
         run: npm run test:e2e:staging-editor
