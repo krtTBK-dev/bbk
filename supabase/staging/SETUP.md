@@ -46,17 +46,20 @@ Store configuration only in the repository environment—never in source files o
 Use the same `BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY` for provisioning and recovery. Do not create separate service-role values for the two purposes.
 
 
-## Gmail Apps Script setup and real-delivery evidence
+## Apps Script authentication status and safe next step
 
-No one needs to type, paste, or edit Apps Script code. The repository already contains the reviewed `Code.gs` and manifest, and the setup script pushes those files with `clasp`.
+The Apps Script API toggle being **On** is necessary but does not authorize this workspace to create or deploy a project. The previously attempted `clasp login` used an OAuth redirect to `localhost`; that process was stopped and the repository setup script that invoked it has been removed.
 
-1. Sign in to Google as `krtbukitkepayang@gmail.com`. In Apps Script user settings (`https://script.google.com/home/usersettings`), enable **Google Apps Script API** for CLI deployment. Do not use a personal Gmail account or a different send-as identity.
-2. On a trusted computer with this repository checked out on branch `arena/645367b9-bbk`, run `bash scripts/setup-krt-gmail-appsscript.sh`. When Google's sign-in opens, choose the official KRT account and approve Apps Script access. The script creates the standalone Web App project, pushes the repository-managed code and manifest, and creates a deployment configured to run as the deploying KRT account. It prints the editor link and `/exec` URL. This is an automated push; no code is manually entered.
-3. Open the printed editor link. Choose `authorizeGmail` in the function selector, click **Run**, and approve the Gmail permission prompt. This only verifies the account and requests Gmail send permission; it sends no email. Confirm the active account is `krtbukitkepayang@gmail.com`.
-4. In **Project Settings → Script Properties**, add `BBK_GMAIL_APPS_SCRIPT_SECRET`. Generate a new secret locally with `openssl rand -hex 32`; do not send or paste it into chat. The secret must be at least 32 bytes.
-5. In GitHub → repository **Settings → Environments → `editorial-staging`**, set variable `BBK_STAGING_GMAIL_APPS_SCRIPT_URL` to the printed `/exec` URL, and secret `BBK_STAGING_GMAIL_APPS_SCRIPT_SECRET` to the exact same value stored in Apps Script. The staging workflow installs the matching `BBK_GMAIL_APPS_SCRIPT_SECRET` on the staging Worker; never add it to source files.
-6. Tell the agent only **“konfigurasi Gmail staging selesai”**—do not share the URL or secret in chat. Once notified, the agent can run the staging-only `deploy-and-e2e` workflow. Its preflight sends an actual smoke email to `krtbukitkepayang@gmail.com` before any migration or Worker deployment. After the staging deployment, a synthetic complaint is posted through the public API, verified as persisted with notification status `sent`, then deleted from staging. The Actions log records the smoke-test ID/receipt and E2E pass/cleanup results; Apps Script → **Executions** shows the matching actual Gmail invocation.
-7. If preflight stops before its Gmail `PASS` line, it does not deploy or apply the complaint migration. Do not rerun until its redacted failure is addressed. Production remains out of scope.
+The supported `clasp` alternatives were checked against the installed `@google/clasp` 3.4.1 documentation:
+
+- `clasp login --no-localhost` avoids the localhost callback, but requires copying the OAuth authorization code into the CLI. That still requires terminal interaction and exposes a credential to the CLI, so it does not satisfy the stated user constraints.
+- `clasp --adc` is documented by `clasp` as **experimental/not working** for service accounts; service accounts cannot own Apps Script projects and need explicit project sharing. It is not an acceptable production setup path here.
+- A custom OAuth client or service-account-based deployment would require additional Google Cloud credentials and configuration, and is not a browser-only approval flow in the current Arena tools.
+- The connected Gmail/Drive tools do not expose Apps Script project creation, source upload, or deployment. No Apps Script connector is available in this session.
+
+Therefore there is currently **no verified method in this Arena session** that both deploys the checked-in script and meets all constraints (browser-only user approval, no terminal, no manual code edits, no credential disclosure). Do not run the staging workflow until a supported Apps Script authorization/deployment path exists. No Apps Script project, Script Property, GitHub Apps Script secret, or `/exec` URL has been configured through this workspace.
+
+Once a supported deployment route is available, the required app configuration remains: deploy as `krtbukitkepayang@gmail.com`; authorize the Gmail scope; store `BBK_GMAIL_APPS_SCRIPT_SECRET` in Script Properties; set GitHub Environment variable `BBK_STAGING_GMAIL_APPS_SCRIPT_URL` and matching secret `BBK_STAGING_GMAIL_APPS_SCRIPT_SECRET`. Never send secret values in chat. Only then run the staging-only preflight, confirm the real Gmail smoke message, apply the complaint migration, deploy the staging Worker, and run complaint E2E—in that order.
 
 ## Manual workflow operations
 
