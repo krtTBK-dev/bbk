@@ -124,11 +124,16 @@ const cfAccount = await safeFetch(`https://api.cloudflare.com/client/v4/accounts
 if (!cfAccount.response.ok || cfAccount.body?.success !== true || cfAccount.body?.result?.id !== cloudflareAccountId) {
   fail(`Cloudflare account ID does not match the authorized staging account (${safeCloudflareErrorSummary(cfAccount, [cloudflareToken, cloudflareAccountId])}).`);
 }
-const cfWorker = await safeFetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareAccountId)}/workers/scripts/${STAGING_WORKER_NAME}`, {
+const cfWorkers = await safeFetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareAccountId)}/workers/scripts`, {
   headers: { Authorization: `Bearer ${cloudflareToken}` },
-}, 'Cloudflare staging Worker verification');
-if (!cfWorker.response.ok || cfWorker.body?.success !== true) {
-  fail(`The dedicated staging Worker is not visible to the staging Cloudflare credentials (${safeCloudflareErrorSummary(cfWorker, [cloudflareToken, cloudflareAccountId])}).`);
+}, 'Cloudflare staging Worker listing');
+if (!cfWorkers.response.ok || cfWorkers.body?.success !== true || !Array.isArray(cfWorkers.body?.result)) {
+  fail(`Cloudflare could not list scripts in the authorized staging account (${safeCloudflareErrorSummary(cfWorkers, [cloudflareToken, cloudflareAccountId])}).`);
+}
+const stagingWorkerVisible = cfWorkers.body.result.some((script) =>
+  script?.id === STAGING_WORKER_NAME || script?.name === STAGING_WORKER_NAME);
+if (!stagingWorkerVisible) {
+  fail(`The authorized Cloudflare account does not list the dedicated staging Worker ${STAGING_WORKER_NAME} (HTTP ${cfWorkers.response.status}; listing succeeded).`);
 }
 pass('Cloudflare token/account and dedicated staging Worker identity; details withheld');
 
