@@ -14,6 +14,7 @@ on:
           - deploy-and-e2e
           - media-acceptance
           - preflight-only
+          - storage-audit-only
 
 permissions:
   contents: read
@@ -189,6 +190,21 @@ jobs:
       - name: Safe media test stage ${{ steps.media-test.outputs.stage || 'unknown' }}
         if: always()
         run: echo 'Non-secret media-test checkpoint is included in this step name.' >> "$GITHUB_STEP_SUMMARY"
+
+  staging-storage-audit:
+    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.operation == 'storage-audit-only'
+    runs-on: ubuntu-24.04
+    environment: editorial-staging
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read-only anonymous listing probe for the pinned staging bucket
+        env:
+          BBK_STAGING_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
+        run: node scripts/ci/staging-storage-list-audit.mjs
 
   staging-preflight:
     if: github.ref == 'refs/heads/arena/645367b9-bbk' && (inputs.operation == 'deploy-and-e2e' || inputs.operation == 'preflight-only')
