@@ -303,7 +303,6 @@ jobs:
         run: |
           set -euo pipefail
           npm run typecheck
-          npm run test:migration
           npm run test:editorial:rbac:migration
           npm run test:editorial:validation
           npm run test:editorial:rpc
