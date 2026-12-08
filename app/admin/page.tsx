@@ -1,6 +1,8 @@
-import type { Metadata } from 'next';
-import { AdminShell } from '@/components/admin/admin-shell';
+import { notFound } from 'next/navigation';
 
-export const metadata: Metadata = { title: 'Newsroom', robots: { index: false, follow: false, nocache: true } };
+export const metadata = { title: 'Newsroom', robots: { index: false, follow: false, nocache: true } };
 
-export default function AdminPage() { return <AdminShell />; }
+/** Editorial administration is intentionally absent from the public-only release. */
+export default function AdminPage() {
+  notFound();
+}

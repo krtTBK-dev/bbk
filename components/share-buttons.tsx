@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { Check, Link as LinkIcon, MessageCircle } from 'lucide-react';
 import type { Article } from '@/lib/types';
 import { useNewsroom } from '@/context/newsroom';
-import { PARENT_DEMO_LABEL } from './news-card';
 import { cx } from '@/lib/utils';
 
 export function ShareButtons({ article, compact = false }: { article: Article; compact?: boolean }) {
@@ -15,15 +14,14 @@ export function ShareButtons({ article, compact = false }: { article: Article; c
     return window.location.href;
   }
 
-  /** Teks yang disalin mesti membawa label induk supaya konteks tidak hilang. */
   function shareText() {
-    return article.demo ? `[${PARENT_DEMO_LABEL}]\n${article.title}\n\n${articleUrl()}` : `${article.title}\n\n${articleUrl()}`;
+    return `${article.title}\n\n${articleUrl()}`;
   }
 
   function share(platform: 'whatsapp' | 'facebook') {
     const url = articleUrl();
     const target = platform === 'whatsapp'
-      ? `https://wa.me/?text=${encodeURIComponent(`${article.demo ? `[${PARENT_DEMO_LABEL}]\n` : ''}${article.title}\n\n${url}`)}`
+      ? `https://wa.me/?text=${encodeURIComponent(`${article.title}\n\n${url}`)}`
       : `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`;
     trackEvent({ type: 'share', articleId: article.id, platform });
     window.open(target, '_blank', 'noopener,noreferrer');

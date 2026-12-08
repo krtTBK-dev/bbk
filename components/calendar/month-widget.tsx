@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { BULAN_MS, formatIsoPanjang, shiftMonth, todayIso } from '@/lib/calendar/grid';
@@ -16,6 +17,7 @@ import { MonthGrid } from './month-grid';
  */
 export function MonthWidget({ judul = 'Kalendar Komuniti' }: { judul?: string }) {
   const hariIni = todayIso();
+  const router = useRouter();
   const [tahun, setTahun] = useState(Number(hariIni.slice(0, 4)));
   const [bulan, setBulan] = useState(Number(hariIni.slice(5, 7)));
   const events = useCalendarEvents();
@@ -69,7 +71,7 @@ export function MonthWidget({ judul = 'Kalendar Komuniti' }: { judul?: string })
           today={hariIni}
           events={events}
           selected={hariIni}
-          onSelect={(iso) => { window.location.href = `/kalendar?tarikh=${iso}`; }}
+          onSelect={(iso) => router.push(`/kalendar?tarikh=${iso}`)}
           showHijri={false}
           compact
         />

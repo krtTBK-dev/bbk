@@ -5,7 +5,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
 import { CategoryTicker, type TickerItem } from '@/components/category-ticker';
-import { categories } from '@/lib/data';
 import { cx, formatDate, todayLongDate, truncate } from '@/lib/utils';
 
 /**
@@ -25,12 +24,6 @@ export const OFFICIAL_FACEBOOK = 'https://www.facebook.com/krttbk';
 /** E-mel rasmi KRT Taman Bukit Kepayang. */
 export const OFFICIAL_EMAIL = 'krtbukitkepayang@gmail.com';
 
-const navItems: TickerItem[] = [
-  ...categories.map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
-  { href: '/laporan-khas', label: 'Laporan Khas' },
-  { href: '/arkib', label: 'Arkib' },
-];
-
 export function SiteHeader() {
   const pathname = usePathname();
   /**
@@ -40,7 +33,13 @@ export function SiteHeader() {
    */
   const isHomePage = pathname === '/' || pathname === '';
   const router = useRouter();
-  const { announcements, publishedArticles, settings } = useNewsroom();
+  const { announcements, publishedArticles, settings, categories } = useNewsroom();
+  const navigationCategories = categories;
+  const navItems: TickerItem[] = [
+    ...navigationCategories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
+    { href: '/laporan-khas', label: 'Laporan Khas' },
+    { href: '/arkib', label: 'Arkib' },
+  ];
   /* Identiti header (logo, banner, masthead, slogan) — baca TERBITAN sahaja. */
   const identity = useSiteIdentity();
   const idCfg = identity.config;
@@ -48,31 +47,11 @@ export function SiteHeader() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [announcementIndex, setAnnouncementIndex] = useState(0);
-  /**
-   * PENTING — elak ralat hidrasi.
-   * `announcements` datang daripada konteks newsroom yang membaca localStorage
-   * di dalam useEffect. Semasa render pertama (pelayan), senarai masih kosong;
-   * selepas hidrasi, senarai berisi. Jika HTML pelayan mengandungi <span> tetapi
-   * klien menjana <Link> (kerana item ada articleSlug), React membuang seluruh
-   * pokok DOM dan menjana semula — pada ketika itu teks separa lama boleh
-   * terpapar sekejap sebelum diganti.
-   *
-   * Penyelesaian: jangan render bar pengumuman sehingga hidrasi selesai.
-   * Bar muncul ~1 bingkai kemudian, tanpa ketidakpadanan HTML.
-   */
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => { setHydrated(true); }, []);
-  const activeAnnouncements = hydrated ? announcements.filter((item) => item.active) : [];
-  // `settings` juga datang daripada localStorage — nilainya berbeza antara
-  // HTML pelayan (kosong) dan klien (ada pautan), jadi ia mesti dikawal sama.
-  const safeSettings = hydrated ? settings : null;
+  // Pengumuman dan tetapan awam hanya dipaparkan daripada state yang tersedia.
+  const activeAnnouncements = announcements.filter((item) => item.active);
+  const safeSettings = settings;
   const currentAnnouncement = activeAnnouncements[announcementIndex % Math.max(activeAnnouncements.length, 1)];
   const results = query.trim().length > 1 ? publishedArticles.filter((article) => `${article.title} ${article.summary}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5) : [];
-
-  useEffect(() => {
-    setMenuOpen(false);
-    setSearchOpen(false);
-  }, [pathname]);
 
   useEffect(() => {
     document.body.style.overflow = menuOpen || searchOpen ? 'hidden' : '';
@@ -88,15 +67,6 @@ export function SiteHeader() {
 
   return (
     <>
-      {safeSettings?.demoNotice && (
-        <div className="demo-notice" role="note">
-          <div className="container demo-notice-inner">
-            <span className="demo-label">PRATONTON</span>
-            <p>Kandungan berita awal ialah demonstrasi reka bentuk dan aliran editorial—bukan laporan kejadian yang telah disahkan.</p>
-            <Link href="/tentang-kami">Status projek</Link>
-          </div>
-        </div>
-      )}
       <div className="utility-bar">
         <div className="container utility-inner">
           {/* Nilai bergantung pada jam sebenar — React dibenarkan memaafkan perbezaan teks di sini sahaja. */}
@@ -136,7 +106,6 @@ export function SiteHeader() {
             {/* Arahan editor: "Tentang Kami" di sebelah kiri "Hubungi editor". */}
             <Link href="/tentang-kami" className="about-link">Tentang Kami</Link>
             <Link href="/hubungi-editor">Hubungi editor</Link>
-            <Link href="/admin" className="newsroom-link">Newsroom</Link>
           </div>
         </div>
       </div>
@@ -253,14 +222,14 @@ export function SiteHeader() {
             <div className="drawer-head"><strong>BERITA BUKIT KEPAYANG</strong><button className="icon-button" onClick={() => setMenuOpen(false)} aria-label="Tutup"><X /></button></div>
             <button className="drawer-search" onClick={() => { setMenuOpen(false); setSearchOpen(true); }}><Search size={18} /> Cari berita</button>
             <nav className="drawer-nav">
-              <Link href="/">Utama</Link>
-              {categories.map((category) => <Link key={category.id} href={`/kategori/${category.slug}`}>{category.name}</Link>)}
-              <Link href="/galeri">Galeri Foto & Video</Link>
-              <Link href="/laporan-khas">Laporan Khas</Link>
-              <Link href="/dunia-perniagaan-digital">Dunia Perniagaan &amp; Digital</Link>
-              <Link href="/arkib">Arkib Berita</Link>
+              <Link href="/" onClick={() => setMenuOpen(false)}>Utama</Link>
+              {navigationCategories.filter((category) => category.active !== false).map((category) => <Link key={category.id} href={`/kategori/${category.slug}`} onClick={() => setMenuOpen(false)}>{category.name}</Link>)}
+              <Link href="/galeri" onClick={() => setMenuOpen(false)}>Galeri Foto & Video</Link>
+              <Link href="/laporan-khas" onClick={() => setMenuOpen(false)}>Laporan Khas</Link>
+              <Link href="/dunia-perniagaan-digital" onClick={() => setMenuOpen(false)}>Dunia Perniagaan &amp; Digital</Link>
+              <Link href="/arkib" onClick={() => setMenuOpen(false)}>Arkib Berita</Link>
             </nav>
-            <div className="drawer-footer"><Link href="/tentang-kami">Tentang kami</Link><Link href="/polisi-editorial">Polisi editorial</Link><Link href="/admin">Masuk newsroom</Link></div>
+            <div className="drawer-footer"><Link href="/tentang-kami" onClick={() => setMenuOpen(false)}>Tentang kami</Link><Link href="/polisi-editorial" onClick={() => setMenuOpen(false)}>Polisi editorial</Link></div>
           </div>
         </div>
       )}
@@ -280,7 +249,7 @@ export function SiteHeader() {
             {results.length > 0 && <div className="search-suggestions">{results.map((article) => <Link key={article.id} href={`/berita/${article.slug}`}><span>{article.title}</span><small>{formatDate(article.publishedAt)}</small></Link>)}</div>}
             {query.trim().length > 1 && results.length === 0 && <div className="empty-search"><p>Tiada padanan pantas. Cuba carian arkib penuh.</p><button onClick={submitSearch} className="text-link">Buka hasil carian</button></div>}
             {!query && <div className="popular-searches"><span>Terokai:</span>{['Komuniti', 'Pendidikan', 'Keselamatan', 'Ekonomi'].map((term) => <button key={term} onClick={() => setQuery(term)}>{term}</button>)}</div>}
-            <p className="search-note">Carian merangkumi artikel yang diterbitkan pada peranti ini sahaja.</p>
+            <p className="search-note">Carian merangkumi artikel yang dimuatkan daripada arkib berita BBK.</p>
           </div>
         </div>
       )}
