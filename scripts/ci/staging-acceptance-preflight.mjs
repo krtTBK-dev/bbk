@@ -1,17 +1,25 @@
 import { randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import { assertStagingExecutionGate, STAGING_PROJECT_REF, STAGING_WORKER_NAME } from '../../lib/editorial/staging-execution-gate.mjs';
 
 const APPROVAL = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
 const PRODUCTION_IDENTITY = 'krtbukitkepayang@gmail.com';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lHcAAAAASUVORK5CYII=', 'base64');
+let phase = 'configuration';
+let safeFailure = '';
+function setPhase(value) { phase = value; }
+function addSummary(line) {
+  const path = process.env.GITHUB_STEP_SUMMARY;
+  if (path) { try { appendFileSync(path, `${line}\n`); } catch { /* Diagnostics must not mask preflight. */ } }
+}
 
 function required(name) {
   const value = process.env[name]?.trim();
-  if (!value) throw new Error(`Missing required staging configuration: ${name}`);
+  if (!value) fail(`Missing required staging configuration: ${name}`);
   return value;
 }
-function pass(message) { console.log(`PASS: ${message}`); }
-function fail(message) { throw new Error(message); }
+function pass(message) { console.log(`PASS: ${message}`); addSummary(`- PASS: ${message}`); }
+function fail(message) { safeFailure = message; throw new Error(message); }
 function parseJsonOrNull(text) { try { return text ? JSON.parse(text) : null; } catch { return null; } }
 function decodeJwtClaims(key) {
   const parts = key.split('.');
@@ -34,6 +42,8 @@ async function safeFetch(url, options, label) {
   return { response, body: parseJsonOrNull(text) };
 }
 
+async function runPreflight() {
+setPhase('configuration and staging target guards');
 const appUrl = required('BBK_STAGING_APP_URL');
 const stagingAppHost = required('BBK_STAGING_APP_HOST');
 const productionAppHosts = required('BBK_PRODUCTION_APP_HOSTS').split(',');
@@ -75,6 +85,7 @@ const gateConfig = {
 };
 
 // Confirm the scoped Cloudflare account/token and existing staging Worker without writes.
+setPhase('Cloudflare token, account and Worker verification');
 const cfVerify = await safeFetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
   headers: { Authorization: `Bearer ${cloudflareToken}` },
 }, 'Cloudflare token verification');
@@ -94,6 +105,7 @@ if (!cfWorker.response.ok || cfWorker.body?.success !== true) fail('The dedicate
 pass('Cloudflare token/account and dedicated staging Worker identity; details withheld');
 
 // Read the live Supabase Auth configuration through the project's Management API.
+setPhase('Supabase Auth configuration verification');
 const authConfigResult = await safeFetch(`https://api.supabase.com/v1/projects/${STAGING_PROJECT_REF}/config/auth`, {
   headers: { Authorization: `Bearer ${managementToken}`, Accept: 'application/json' },
 }, 'Supabase Auth configuration preflight');
@@ -104,6 +116,7 @@ if (authConfig.disable_signup !== true || authConfig.external_email_enabled !== 
 }
 
 // Validate both API keys against this project using non-mutating, zero-row reads.
+setPhase('staging Supabase API key verification');
 const anonProbe = await safeFetch(`${supabaseUrl}/rest/v1/public_editorial_categories?select=id&limit=0`, {
   headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
 }, 'Staging anon-key project probe');
@@ -115,6 +128,7 @@ if (!serviceProbe.response.ok || !Array.isArray(serviceProbe.body)) fail('Stagin
 pass('staging anon and service-role API credentials validated against the pinned Supabase project');
 
 // Prove all three test credentials and roles before any Worker build/deploy.
+setPhase('three staging role login and RBAC verification');
 const sessions = new Map();
 for (const person of people) {
   const login = await safeFetch(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
@@ -137,6 +151,7 @@ for (const person of people) {
 pass('three distinct staging test identities authenticate and carry exactly their active expected roles');
 
 // Exercise Storage policy behavior before deploy using unique temporary objects.
+setPhase('staging Storage policy checks and temporary-object cleanup');
 // Every path is random, and cleanup uses only the pinned staging service-role key.
 const runId = randomUUID().replaceAll('-', '');
 const chiefPath = `editorial/preflight-${runId}-chief.png`;
@@ -218,5 +233,17 @@ try {
 }
 if (storageFailure) throw storageFailure;
 
+setPhase('final non-production deployment guard');
 const acceptanceGate = assertStagingExecutionGate({ ...gateConfig, authConfig });
 pass(`predeploy configuration gate passed (${acceptanceGate.projectRef}, ${acceptanceGate.workerName}, staging Auth callbacks and denylist); no mutation or Worker deployment performed by this script`);
+
+}
+
+runPreflight().catch((error) => {
+  const reason = safeFailure || (error instanceof Error && error.message.startsWith('Missing required staging configuration:')
+    ? error.message : 'unexpected preflight error; details withheld');
+  const diagnostic = `FAIL: staging preflight phase "${phase}"; ${reason}; no migration or Worker deployment was performed.`;
+  console.error(`::error title=staging preflight failed::${diagnostic}`);
+  addSummary(`- ${diagnostic}`);
+  process.exitCode = 1;
+});
