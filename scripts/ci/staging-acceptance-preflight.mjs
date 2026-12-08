@@ -21,6 +21,32 @@ function required(name) {
 function pass(message) { console.log(`PASS: ${message}`); addSummary(`- PASS: ${message}`); }
 function fail(message) { safeFailure = message; throw new Error(message); }
 function parseJsonOrNull(text) { try { return text ? JSON.parse(text) : null; } catch { return null; } }
+function safeCloudflareErrorSummary(result, sensitiveValues = []) {
+  const errors = Array.isArray(result.body?.errors) ? result.body.errors.slice(0, 4) : [];
+  const codes = [...new Set(errors
+    .map((error) => error?.code)
+    .filter((code) => Number.isInteger(code) || (typeof code === 'string' && /^\d{1,10}$/.test(code)))
+    .map(String))];
+  const messages = errors.map((error) => {
+    if (typeof error?.message !== 'string') return '';
+    let message = error.message;
+    for (const secret of sensitiveValues) {
+      if (secret) message = message.split(secret).join('[REDACTED]');
+    }
+    return message
+      .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+      .replace(/https?:\/\/\S+/gi, '[URL]')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[REDACTED]')
+      .replace(/\b[0-9a-f]{32,}\b/gi, '[REDACTED]')
+      .replace(/\b[A-Za-z0-9_+/=-]{24,}\b/g, '[REDACTED]')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+      .slice(0, 180);
+  }).filter(Boolean);
+  const message = messages.length ? messages.join(' | ').slice(0, 400) : 'not provided';
+  return `HTTP ${result.response.status}; Cloudflare error code(s): ${codes.length ? codes.join(', ') : 'not provided'}; message: ${message}`;
+}
 function decodeJwtClaims(key) {
   const parts = key.split('.');
   if (parts.length !== 3) return null;
@@ -90,18 +116,20 @@ const cfVerify = await safeFetch('https://api.cloudflare.com/client/v4/user/toke
   headers: { Authorization: `Bearer ${cloudflareToken}` },
 }, 'Cloudflare token verification');
 if (!cfVerify.response.ok || cfVerify.body?.success !== true || cfVerify.body?.result?.status !== 'active') {
-  fail('Cloudflare staging API token is invalid or inactive.');
+  fail(`Cloudflare staging API token is invalid or inactive (${safeCloudflareErrorSummary(cfVerify, [cloudflareToken])}).`);
 }
 const cfAccount = await safeFetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareAccountId)}`, {
   headers: { Authorization: `Bearer ${cloudflareToken}` },
 }, 'Cloudflare account verification');
 if (!cfAccount.response.ok || cfAccount.body?.success !== true || cfAccount.body?.result?.id !== cloudflareAccountId) {
-  fail('Cloudflare account ID does not match the authorized staging account.');
+  fail(`Cloudflare account ID does not match the authorized staging account (${safeCloudflareErrorSummary(cfAccount, [cloudflareToken, cloudflareAccountId])}).`);
 }
 const cfWorker = await safeFetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareAccountId)}/workers/scripts/${STAGING_WORKER_NAME}`, {
   headers: { Authorization: `Bearer ${cloudflareToken}` },
 }, 'Cloudflare staging Worker verification');
-if (!cfWorker.response.ok || cfWorker.body?.success !== true) fail('The dedicated staging Worker is not visible to the staging Cloudflare credentials.');
+if (!cfWorker.response.ok || cfWorker.body?.success !== true) {
+  fail(`The dedicated staging Worker is not visible to the staging Cloudflare credentials (${safeCloudflareErrorSummary(cfWorker, [cloudflareToken, cloudflareAccountId])}).`);
+}
 pass('Cloudflare token/account and dedicated staging Worker identity; details withheld');
 
 // Read the live Supabase Auth configuration through the project's Management API.

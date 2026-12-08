@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Select staging logical backup/restore, RBAC migration, or staging deployment
+        description: Select staging checks, migration, deployment, backup, or restore
         required: true
         type: choice
         options:
@@ -13,6 +13,7 @@ on:
           - apply-rbac-schema
           - deploy-and-e2e
           - media-acceptance
+          - preflight-only
 
 permissions:
   contents: read
@@ -190,7 +191,7 @@ jobs:
         run: echo 'Non-secret media-test checkpoint is included in this step name.' >> "$GITHUB_STEP_SUMMARY"
 
   staging-preflight:
-    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.operation == 'deploy-and-e2e'
+    if: github.ref == 'refs/heads/arena/645367b9-bbk' && (inputs.operation == 'deploy-and-e2e' || inputs.operation == 'preflight-only')
     runs-on: ubuntu-24.04
     environment: editorial-staging
     timeout-minutes: 30
