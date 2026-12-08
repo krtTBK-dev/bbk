@@ -99,7 +99,7 @@ async function downloadMatches(token, path, expectedBytes, description) {
 async function update(token, path, bytes, description) {
   const response = await api(objectEndpoint(path), {
     token, method: 'PUT', contentType: 'image/png', body: bytes,
-    extraHeaders: { 'x-upsert': 'true' },
+    extraHeaders: { 'cache-control': 'max-age=60' },
   });
   if (!response.ok) fail(`${description} could not update the staging test object.`);
 }
@@ -153,12 +153,16 @@ try {
   const assistantReplacement = Buffer.concat([PNG, Buffer.from('assistant editor staging media update')]);
   await update(chief, chiefPath, chiefReplacement, 'Chief Editor');
   await downloadMatches(chief, chiefPath, chiefReplacement, 'Chief Editor after update');
+  mark('chief_update_ok');
   await update(assistant, assistantPath, assistantReplacement, 'Assistant Chief Editor');
   await downloadMatches(assistant, assistantPath, assistantReplacement, 'Assistant Chief Editor after update');
+  mark('assistant_update_ok');
   await update(assistant, chiefPath, PNG, 'Assistant Chief Editor cross-editor update');
   await downloadMatches(chief, chiefPath, PNG, 'Chief Editor after cross-editor update');
+  mark('assistant_cross_update_ok');
   await update(chief, assistantPath, PNG, 'Chief Editor cross-editor update');
   await downloadMatches(assistant, assistantPath, PNG, 'Assistant Chief Editor after cross-editor update');
+  mark('chief_cross_update_ok');
   console.log('PASS: both editors updated own and cross-editor objects; persisted bytes verified.');
   mark('editor_updates_ok');
 
@@ -170,7 +174,7 @@ try {
   if (journalistUpload.ok) fail('Journalist unexpectedly uploaded to the editor-managed media bucket.');
   const journalistUpdate = await api(objectEndpoint(chiefPath), {
     token: journalist, method: 'PUT', contentType: 'image/png', body: PNG,
-    extraHeaders: { 'x-upsert': 'true' },
+    extraHeaders: { 'cache-control': 'max-age=60' },
   });
   if (journalistUpdate.ok) fail('Journalist unexpectedly updated an editor-owned media object.');
   const journalistDelete = await deleteObjects(journalist, [chiefPath]);
