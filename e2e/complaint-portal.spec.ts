@@ -37,9 +37,9 @@ test('public complaint persistence, private status, editor response history and 
     const context = await browser.newContext({ baseURL: target!.app.origin });
     const page = await context.newPage();
     await page.goto('/login');
-    await page.getByLabel('E-mel rasmi').fill(account.email);
-    await page.getByLabel('Kata laluan').fill(account.password);
-    await page.getByRole('button', { name: 'Log Masuk' }).click();
+    await page.getByRole('textbox', { name: 'E-mel rasmi', exact: true }).fill(account.email);
+    await page.getByRole('textbox', { name: 'Kata laluan', exact: true }).fill(account.password);
+    await page.getByRole('button', { name: 'Log Masuk', exact: true }).click();
     if (account.role === 'journalist') await expect(page).toHaveURL(/\/journalist(?:\?.*)?$/);
     else await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
     return { context, page };
@@ -47,11 +47,11 @@ test('public complaint persistence, private status, editor response history and 
 
   try {
     await anonPage.goto('/aduan');
-    await anonPage.getByLabel('Nama / inisial').fill('Penduduk ujian browser');
-    await anonPage.getByLabel('E-mel / nombor hubungan').fill('browser-test@invalid.example');
-    await anonPage.getByLabel('Isu ringkas').fill(marker);
+    await anonPage.getByRole('textbox', { name: 'Nama / inisial', exact: true }).fill('Penduduk ujian browser');
+    await anonPage.getByRole('textbox', { name: 'E-mel / nombor hubungan', exact: true }).fill('browser-test@invalid.example');
+    await anonPage.getByRole('textbox', { name: 'Isu ringkas', exact: true }).fill(marker);
     await anonPage.getByRole('textbox', { name: 'Butiran', exact: true }).fill(`Mesej sintetik untuk menguji portal staging. ${marker}`);
-    await anonPage.getByRole('button', { name: 'Hantar aduan kepada editor' }).click();
+    await anonPage.getByRole('button', { name: 'Hantar aduan kepada editor', exact: true }).click();
     await expect(anonPage.getByRole('heading', { name: 'Aduan disimpan' })).toBeVisible();
     referenceNumber = (await anonPage.locator('.complaint-reference dd').nth(0).innerText()).trim();
     const accessCode = (await anonPage.locator('.complaint-reference dd code').innerText()).trim();
@@ -66,9 +66,9 @@ test('public complaint persistence, private status, editor response history and 
     expect(rows[0].access_code_hash).toBe(accessCodeHash(accessCode));
     expect(rows[0].subject).toBe(marker);
 
-    await anonPage.getByLabel('Nombor rujukan').fill(referenceNumber);
-    await anonPage.getByLabel('Kod akses').fill(accessCode);
-    await anonPage.getByRole('button', { name: 'Semak status' }).click();
+    await anonPage.getByRole('textbox', { name: 'Nombor rujukan', exact: true }).fill(referenceNumber);
+    await anonPage.getByRole('textbox', { name: 'Kod akses', exact: true }).fill(accessCode);
+    await anonPage.getByRole('button', { name: 'Semak status', exact: true }).click();
     await expect(anonPage.getByText('Status:', { exact: false })).toBeVisible();
     const publicLookup = await anonPage.evaluate(async ({ referenceNumber: ref, accessCode: code }) => {
       const response = await fetch('/api/editorial/complaints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lookup', referenceNumber: ref, accessCode: code }) });
@@ -86,30 +86,30 @@ test('public complaint persistence, private status, editor response history and 
     expect(await anonPage.evaluate(async () => (await fetch('/api/editorial/complaints')).status)).toBe(403);
 
     const chief = await staffContext(accounts[0]);
-    await chief.page.getByRole('button', { name: 'Aduan & maklum balas' }).click();
+    await chief.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
     const complaintItem = chief.page.getByRole('button', { name: new RegExp(marker) });
     await expect(complaintItem).toBeVisible();
     await expect(chief.page.getByText(/1 baharu/)).toBeVisible();
     await complaintItem.click();
-    await chief.page.getByLabel('Jawapan kepada pengadu').fill('Terima kasih. Aduan ini sedang disemak oleh editor.');
-    await chief.page.getByLabel('Status').selectOption('reviewing');
-    await chief.page.getByRole('button', { name: 'Simpan tindakan' }).click();
-    await expect(chief.page.getByText('Jawapan kepada pengadu')).toBeVisible();
+    await chief.page.getByRole('textbox', { name: 'Jawapan kepada pengadu', exact: true }).fill('Terima kasih. Aduan ini sedang disemak oleh editor.');
+    await chief.page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('reviewing');
+    await chief.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
+    await expect(chief.page.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.', { exact: true })).toBeVisible();
     await chief.context.close();
 
     const assistant = await staffContext(accounts[1]);
-    await assistant.page.getByRole('button', { name: 'Aduan & maklum balas' }).click();
+    await assistant.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
     await assistant.page.getByRole('button', { name: new RegExp(marker) }).click();
-    await assistant.page.getByLabel(/Jenis rekod/).selectOption('internal_note');
-    await assistant.page.getByLabel('Nota dalaman').fill('Nota ujian dalaman: susulan disahkan.');
-    await assistant.page.getByRole('button', { name: 'Simpan tindakan' }).click();
+    await assistant.page.getByRole('combobox', { name: 'Jenis rekod', exact: true }).selectOption('internal_note');
+    await assistant.page.getByRole('textbox', { name: 'Nota dalaman', exact: true }).fill('Nota ujian dalaman: susulan disahkan.');
+    await assistant.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
     await expect(assistant.page.getByText('Nota ujian dalaman: susulan disahkan.')).toBeVisible();
     await assistant.context.close();
 
     await anonPage.reload();
-    await anonPage.getByLabel('Nombor rujukan').fill(referenceNumber);
-    await anonPage.getByLabel('Kod akses').fill(accessCode);
-    await anonPage.getByRole('button', { name: 'Semak status' }).click();
+    await anonPage.getByRole('textbox', { name: 'Nombor rujukan', exact: true }).fill(referenceNumber);
+    await anonPage.getByRole('textbox', { name: 'Kod akses', exact: true }).fill(accessCode);
+    await anonPage.getByRole('button', { name: 'Semak status', exact: true }).click();
     await expect(anonPage.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.')).toBeVisible();
     await expect(anonPage.getByText('Nota ujian dalaman: susulan disahkan.')).toHaveCount(0);
     await expect(anonPage.getByText(/Sedang disemak/)).toBeVisible();
@@ -117,7 +117,7 @@ test('public complaint persistence, private status, editor response history and 
     const journalist = await staffContext(accounts[2]);
     const journalistAttempt = await journalist.page.evaluate(async () => (await fetch('/api/editorial/complaints')).status);
     expect(journalistAttempt).toBe(403);
-    await expect(journalist.page.getByRole('button', { name: 'Aduan & maklum balas' })).toHaveCount(0);
+    await expect(journalist.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true })).toHaveCount(0);
     await journalist.context.close();
 
     const history = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,actor_role,status_from,status_to&complaint_id=eq.${encodeURIComponent(complaintId)}&order=created_at.asc`, { headers: serviceHeaders });
