@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 
@@ -93,8 +92,14 @@ async function upload(token, path) {
 }
 async function downloadMatches(token, path, expectedBytes, description) {
   const response = await api(objectEndpoint(path, 'authenticated'), { token });
+  mark(`download_http_${response.status}`);
   if (!response.ok) fail(`${description} could not read the staging test object.`);
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()), expectedBytes, `${description} returned unexpected persisted bytes`);
+  const actualBytes = Buffer.from(await response.arrayBuffer());
+  if (!actualBytes.equals(expectedBytes)) {
+    mark(`download_mismatch_${actualBytes.length}_${expectedBytes.length}`);
+    fail(`${description} returned unexpected persisted bytes.`);
+  }
+  mark('download_bytes_match');
 }
 async function update(token, path, bytes) {
   return api(objectEndpoint(path), {
