@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { assertStagingExecutionGate, STAGING_PROJECT_REF, STAGING_WORKER_NAME } from '../../lib/editorial/staging-execution-gate.mjs';
 import { evaluateRestrictedStorageListing, findVerifiedStorageReference, storageListingContainsReference } from '../../lib/editorial/staging-storage-list-assertion.mjs';
+import { cleanupStoragePrefix } from '../../lib/editorial/staging-storage-cleanup.mjs';
 
 const APPROVAL = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
 const PRODUCTION_IDENTITY = 'krtbukitkepayang@gmail.com';
@@ -193,31 +194,33 @@ const chiefPath = `${testPrefix}/chief.png`;
 const journalistPath = `${testPrefix}/journalist.png`;
 const wrongMimePath = `${testPrefix}/wrong-mime.txt`;
 const tooLargePath = `${testPrefix}/too-large.png`;
-const createdPaths = new Set();
 const storageRequest = (route, { token, method = 'GET', body, headers = {}, timeout = 30_000 } = {}) => safeFetch(
   `${supabaseUrl}/storage/v1/${route}`,
   { method, headers: { apikey: anonKey, Authorization: `Bearer ${token ?? anonKey}`, ...headers }, body, signal: AbortSignal.timeout(timeout) },
   'Staging Storage policy check',
 );
 async function upload(path, token, bytes, mime, timeout = 30_000) {
-  // Register before the request so even an interrupted upload is covered by finally cleanup.
-  createdPaths.add(path);
   return storageRequest(`object/newsroom-media/${path}`, {
     token, method: 'POST', body: bytes, timeout,
     headers: { 'Content-Type': mime, 'x-upsert': 'false' },
   });
 }
 async function cleanupStorage() {
-  let cleanupOk = true;
-  for (const path of createdPaths) {
-    try {
+  return cleanupStoragePrefix({
+    prefix: testPrefix,
+    candidates: [chiefPath, journalistPath, wrongMimePath, tooLargePath],
+    list: async (prefix) => {
+      const result = await storageRequest('object/list/newsroom-media', {
+        token: serviceRoleKey, method: 'POST', body: JSON.stringify({ prefix, limit: 100, offset: 0 }),
+        headers: { 'Content-Type': 'application/json' },
+      });
+      return { ok: result.response.ok, status: result.response.status, body: result.body };
+    },
+    remove: async (path) => {
       const result = await storageRequest(`object/newsroom-media/${path}`, { token: serviceRoleKey, method: 'DELETE' });
-      if (!result.response.ok && result.response.status !== 404) cleanupOk = false;
-    } catch {
-      cleanupOk = false;
-    }
-  }
-  return cleanupOk;
+      return { ok: result.response.ok, status: result.response.status };
+    },
+  });
 }
 let storageFailure = null;
 try {
@@ -280,8 +283,14 @@ try {
 } catch (error) {
   storageFailure = error;
 } finally {
-  const cleanupOk = await cleanupStorage();
-  if (!cleanupOk) fail('Staging Storage preflight cleanup failed; do not deploy or rerun until the random preflight objects are removed.');
+  const cleanupResult = await cleanupStorage();
+  if (!cleanupResult.ok) {
+    const status = Number.isInteger(cleanupResult.status) ? `HTTP ${cleanupResult.status}` : 'HTTP status unavailable';
+    const problem = cleanupResult.reason === 'objects_remain'
+      ? 'random test objects remain after cleanup retries'
+      : 'final cleanup verification failed';
+    fail(`Staging Storage cleanup ${problem} (${status}); no object names, response bodies, or credentials were logged.`);
+  }
   pass('All random staging Storage test paths were deleted or confirmed absent by the staging service role.');
 }
 if (storageFailure) throw storageFailure;
