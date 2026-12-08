@@ -35,10 +35,17 @@ try {
   // Report only the response shape; never print the body or object metadata.
 }
 
+let summary;
 if (Array.isArray(body)) {
-  console.log(`Read-only Storage list audit: HTTP ${response.status}; content type ${contentType}; JSON array with ${body.length} returned item(s), limit 1; object names withheld.`);
+  summary = `HTTP ${response.status}; content type ${contentType}; JSON array with ${body.length} returned item(s), limit 1; object names withheld.`;
 } else if (body === null) {
-  console.log(`Read-only Storage list audit: HTTP ${response.status}; content type ${contentType}; response was not a JSON array; body withheld.`);
+  summary = `HTTP ${response.status}; content type ${contentType}; response was not a JSON array; body withheld.`;
 } else {
-  console.log(`Read-only Storage list audit: HTTP ${response.status}; content type ${contentType}; JSON ${Array.isArray(body) ? 'array' : typeof body}; body withheld.`);
+  summary = `HTTP ${response.status}; content type ${contentType}; JSON ${typeof body}; body withheld.`;
+}
+console.log(`Read-only Storage list audit: ${summary}`);
+console.log(`::notice title=Read-only staging Storage list audit::${summary}`);
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const { appendFileSync } = await import('node:fs');
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${summary}\n`);
 }
