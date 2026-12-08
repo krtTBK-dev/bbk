@@ -8,7 +8,7 @@ import { CompactHeadline, NewsListItem, StandardStory } from './news-card';
 export function CategoryView({ slug }: { slug: string }) {
   const { publishedArticles, bureaus, categories, hydrated } = useNewsroom();
   const category = categories.find((item) => item.slug === slug);
-  if (!hydrated) return <div className="page-loading"><span /><p>Menyediakan kategori…</p></div>;
+  if (!hydrated) return <div className="page-loading"><span /><p>Menyemak kategori daripada backend…</p></div>;
   if (!category) return <main className="container empty-publication"><h1>Kategori tidak ditemui</h1><Link href="/">Kembali ke utama</Link></main>;
   const articles = publishedArticles.filter((article) => article.category === slug);
   const lead = articles[0];

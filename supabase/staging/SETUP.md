@@ -1,59 +1,57 @@
-# BBK editorial staging bootstrap
+# BBK editorial staging operations
 
-This target is **only** Supabase project `xoilwpfffnhzemvftwxs` (`bbk-staging`, `ap-southeast-1`). Do not copy this bootstrap into a production deployment. It is derived from the reviewed candidate baseline but has a separate migration name and manifest ID; it does not activate Migration 0004 on production.
+## Target and current state
 
-## 1. Bootstrap the empty staging database
+All live operations in this runbook are pinned to Supabase project `xoilwpfffnhzemvftwxs` (`bbk-staging`, `ap-southeast-1`) and Worker `bbk-editorial-staging`. Production is outside this work and must not be deployed, migrated, or used for test data.
 
-The workflow checks the project ref and a pinned SHA-256 digest, and applies only `supabase/staging/0001_editorial_bootstrap.sql` to the fixed staging project. It has two explicit manual operations: `bootstrap-schema` and `deploy-and-e2e`. The workflow is available on `arena/645367b9-bbk` and was successfully dispatched without merging to `main`.
+Read-only project checks confirm the staging migrations through `20261208051151_bbk_newsroom_media_editor_policies` are recorded, and the three distinct staging identities have exactly one active role each: `chief_editor`, `assistant_chief_editor`, and `journalist`. Do not create or overwrite accounts unless a separate, reviewed staging task requires it.
 
-Required environment values/secrets are listed in the workflow and must be stored in the GitHub environment, never in this file, a commit, or chat:
+## Storage policies — applied through versioned migration
 
-- Secrets: `BBK_STAGING_SUPABASE_ACCESS_TOKEN` (database-write scope limited to this staging project) and `BBK_STAGING_DB_PASSWORD`.
+Migration `20261208051151_bbk_newsroom_media_editor_policies.sql` is recorded for project `xoilwpfffnhzemvftwxs`. Read-only `storage.objects` inspection confirmed exactly these four policies:
 
-The initial migration attempt through the Supabase management connector returned a SQL syntax error and was rolled back. That historical result is not the current staging state: the staging bootstrap was subsequently applied through the checked-in workflow. Before any further staging action, verify the target project and its current migration/bucket state read-only; never use this historical note as evidence of current state.
+- `bbk_newsroom_media_editor_select` — SELECT, authenticated; bucket `newsroom-media` and `public.is_bbk_editor()`.
+- `bbk_newsroom_media_editor_insert` — INSERT, authenticated; same bucket/editor predicate plus `owner_id = auth.uid()`.
+- `bbk_newsroom_media_editor_update` — UPDATE, authenticated; bucket/editor predicate in USING and WITH CHECK.
+- `bbk_newsroom_media_editor_delete` — DELETE, authenticated; bucket/editor predicate.
 
-## 2. Storage policies — installed and verified on staging
+No journalist or anonymous mutation policy is present. The bucket is public for direct object reads; this does not permit anonymous object listing or mutation. Metadata is set to 10 MiB maximum and MIME allowlist JPEG, PNG, WebP and GIF.
 
-The four policies for project `xoilwpfffnhzemvftwxs` have now been installed through Supabase Dashboard → Storage → Policies and verified in `storage.objects` (SELECT, INSERT, UPDATE, DELETE). The verified policy names are `bbk_newsroom_media_editor_select`, `bbk_newsroom_media_editor_insert`, `bbk_newsroom_media_editor_update`, and `bbk_newsroom_media_editor_delete`. Each is scoped to bucket `newsroom-media` and the authenticated editor predicate `public.is_bbk_editor()`; INSERT additionally checks that the object owner is the authenticated user. These rules do not grant journalists Storage-management access. The bucket remains public for direct object reads; public read does not grant object listing or mutation.
+The Dashboard-only comments in historical bootstrap `0001_editorial_bootstrap.sql` describe the earlier deny-by-default state; they are now clarified to point to the versioned follow-up migration. `storage_policies_editorial.sql` is a companion review copy, not an additional install step. Future changes must use a new reviewed, staging-only migration and preserve the four-policy boundary. Before any deployment, recheck policy names, commands, roles, predicates, bucket metadata and absence of unexpected policies; stop on drift.
 
-`storage_policies_editorial.sql` is the canonical definition/reference for those four policies. It is **not** a migration or a command to reapply: do not execute it through SQL, add a second set of policies, or alter platform-owned Storage ACLs. Before repeating media acceptance, recheck the exact policy names, commands, roles, predicates, bucket metadata, and absence of unexpected policies with read-only queries. If they drift, stop and have the staging owner review the Dashboard policy state.
+**Live media result:** manual operation `media-acceptance` in workflow run [47999204302](https://github.com/krtTBK-dev/bbk/actions/runs/47999204302) passed against the pinned staging Supabase project. It authenticated the three real test roles, verified both editors can upload/read/update/delete, verified direct public reads and journalist denials, and confirmed test-object cleanup. A follow-up read-only query found no `editorial/media-acceptance-*` objects remaining. This run did not build or deploy the Worker.
 
-Database policy presence is not operational acceptance. The remaining media acceptance is to use the real, confirmed staging Chief Editor and Assistant Chief Editor sessions to upload, read, replace, and delete a unique test object through the application/API, then verify cleanup. Also verify that a journalist cannot manage media. Do not use production identities or targets.
+## GitHub Environment `editorial-staging`
 
-## 3. Create the staging editor identity
-
-Create/confirm the official Chief Editor Auth identity in **staging only**, with email confirmation enabled. Never copy production Auth users/passwords or production data. Then grant the editorial role in the staging SQL editor only, using the confirmed identity and checking that exactly one row is inserted:
-
-```sql
-INSERT INTO public.editorial_roles (user_id, role)
-SELECT id, 'chief_editor'
-FROM auth.users
-WHERE lower(btrim(email)) = 'krtbukitkepayang@gmail.com'
-  AND email_confirmed_at IS NOT NULL;
-```
-
-Verify in the authenticated staging session that `public.is_bbk_chief_editor()` returns true. In the staging project's Auth URL configuration, set Site URL to the exact `BBK_STAGING_APP_URL` and allow only the staging origin/callback required by the app; do not add production URLs to the staging allowlist. Store the staging account password in the GitHub Actions `editorial-staging` environment secret `BBK_STAGING_EDITOR_PASSWORD`; do not put it in chat or the application deployment.
-
-## 4. Staging Worker and browser acceptance
-
-The workflow builds/deploys the distinct Worker `bbk-editorial-staging` (`wrangler.jsonc` `env.staging`) and then invokes the guarded Playwright runner. It sends the recovery service-role key only to the runner step. The runner strips that variable from the Playwright child environment; it is never set on the Worker.
-
-Configure GitHub environment `editorial-staging`:
+Store configuration only in the repository environment—never in source files or chat. The workflows fail closed before deployment if preflight requirements are absent or inconsistent.
 
 **Variables**
 
-- `BBK_STAGING_SUPABASE_URL` — exactly `https://xoilwpfffnhzemvftwxs.supabase.co`.
-- `BBK_STAGING_APP_URL` — the HTTPS URL of the dedicated `bbk-editorial-staging` Worker.
-- `BBK_STAGING_APP_HOST` — its exact hostname, matching the URL.
-- `BBK_PRODUCTION_APP_HOSTS` — comma-separated list containing every production hostname, including custom domains.
+- `BBK_STAGING_APP_URL` — HTTPS origin of the dedicated staging Worker.
+- `BBK_STAGING_APP_HOST` — exact hostname of that URL; it must match the existing Auth Site URL and callbacks.
+- `BBK_PRODUCTION_APP_HOSTS` — comma-separated production hostname denylist.
+- `BBK_PRODUCTION_EMAIL_DOMAINS` — production sender-domain denylist.
+- `BBK_STAGING_EMAIL_DOMAIN` — verified staging sender domain.
+- `BBK_STAGING_EMAIL_FROM` and optional `BBK_STAGING_EMAIL_REPLY_TO` — exact staging sender configuration.
 
 **Secrets**
 
-- `BBK_STAGING_CLOUDFLARE_API_TOKEN` and `BBK_STAGING_CLOUDFLARE_ACCOUNT_ID` — deployment access scoped to the staging Worker/account.
-- `BBK_STAGING_SUPABASE_ANON_KEY` — staging project's publishable/anon key.
-- `BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY` — staging service-role key; used by the runner's recovery code only. Never add it to Wrangler, app vars, build args or browser context.
-- `BBK_STAGING_EDITOR_EMAIL` — `krtbukitkepayang@gmail.com`.
-- `BBK_STAGING_EDITOR_PASSWORD` — the confirmed staging-only editor password.
+- `BBK_STAGING_SUPABASE_ACCESS_TOKEN` and `BBK_STAGING_DB_PASSWORD` — staging-only management/migration access.
+- `BBK_STAGING_SUPABASE_ANON_KEY` and `BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY` — keys for the pinned staging project. The service-role key is used only by guarded server-side steps and recovery; it is never set on a browser.
 - `BBK_STAGING_MUTATION_APPROVAL` — exact value `I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET`.
+- `BBK_STAGING_CLOUDFLARE_API_TOKEN` and `BBK_STAGING_CLOUDFLARE_ACCOUNT_ID` — scoped to the dedicated staging Worker/account.
+- `BBK_STAGING_EDITORIAL_OUTBOX_SECRET`, `BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET`, and `BBK_STAGING_EDITORIAL_OPERATOR_SECRET` — distinct staging Worker secrets.
+- `BBK_STAGING_RESEND_API_KEY` — staging email provider credential.
+- `BBK_STAGING_CHIEF_TEST_EMAIL` / `PASSWORD`, `BBK_STAGING_ASSISTANT_TEST_EMAIL` / `PASSWORD`, and `BBK_STAGING_JOURNALIST_TEST_EMAIL` / `PASSWORD` — three distinct confirmed non-production identities with their matching active roles.
 
-Run `deploy-and-e2e` only after steps 1–3 are complete and the deployment URL/host variables are correct. A successful workflow run is the required evidence for the actual browser → API → Supabase flow and recovery. `--list`, build, or a green schema-bootstrap job alone is not E2E acceptance.
+Use the same `BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY` for provisioning and recovery. Do not create separate service-role values for the two purposes.
+
+## Manual workflow operations
+
+The existing `Editorial staging` workflow is the supported manual entry point on branch `arena/645367b9-bbk`:
+
+- `media-acceptance` — storage-only live CRUD checks. It does not build, deploy, provision, or recover.
+- `deploy-and-e2e` — first runs the complete read-only/configuration and temporary Storage preflight; only if that succeeds does it run local tests, build and deploy `bbk-editorial-staging`, verify the three pre-approved identities, and run guarded browser/API/Supabase acceptance plus cleanup/recovery.
+- Schema/bootstrap and backup operations have separate job/ref gates. The target schema and the policy migration above are already applied; do not rerun schema changes as a shortcut for acceptance.
+
+A green media-only run does not complete article workflow acceptance. The remaining full staging acceptance must prove login and RBAC for all three roles, journalist draft/submit and cross-owner restrictions, editor review/return/approve/publish, public visibility only for published articles, persistence and recovery/cleanup. No full `deploy-and-e2e` run has been performed in this continuation.

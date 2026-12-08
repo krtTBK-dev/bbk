@@ -1,22 +1,39 @@
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
 import { CategoryView } from '@/components/category-view';
-import { categories } from '@/lib/data';
+import { categories as defaultCategories } from '@/lib/data';
+import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
+import type { NewsCategory } from '@/lib/types';
 
 interface PageProps { params: Promise<{ slug: string }> }
+export const dynamic = 'force-dynamic';
 
-export function generateStaticParams() {
-  return categories.map((category) => ({ slug: category.slug }));
+async function getCategory(slug: string): Promise<NewsCategory | undefined> {
+  if (supabaseConfigured()) {
+    try {
+      const supabase = await createSupabaseServerClient();
+      const { data, error } = await supabase.from('public_editorial_categories')
+        .select('id,name,slug,bureau_id,description,active,sort_order').eq('slug', slug).maybeSingle();
+      if (!error && data) {
+        return {
+          id: data.id, name: data.name, slug: data.slug, description: data.description,
+          bureauId: data.bureau_id ?? undefined, active: data.active, sortOrder: data.sort_order,
+        };
+      }
+    } catch {
+      // Configured-backend failures do not silently substitute a local category.
+    }
+    return undefined;
+  }
+  return defaultCategories.find((category) => category.slug === slug);
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const category = categories.find((item) => item.slug === slug);
+  const category = await getCategory(slug);
   return { title: category?.name ?? 'Kategori Berita', description: category?.description ?? 'Berita komuniti Bukit Kepayang.' };
 }
 
 export default async function CategoryPage({ params }: PageProps) {
   const { slug } = await params;
-  if (!categories.some((category) => category.slug === slug)) notFound();
   return <CategoryView slug={slug} />;
 }

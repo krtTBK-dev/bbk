@@ -1,4 +1,4 @@
-/** Jenis data kalendar awam; entri aktivitinya dijana daripada snapshot artikel. */
+/** Jenis data kalendar awam; entri aktivitinya dijana daripada artikel Supabase. */
 
 export type CalendarEventStatus =
   | 'akan-datang'

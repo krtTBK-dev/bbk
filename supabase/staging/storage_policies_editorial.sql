@@ -1,12 +1,12 @@
--- Canonical reference for the four staging policies entered through
--- Supabase Dashboard > Storage > Policies. Current staging installation was
--- verified in storage.objects; this SQL is not a migration or rerun command.
--- Do not create duplicates, bypass storage.objects ownership/privileges, or
--- change GRANT/REVOKE/ownership. If policy state drifts, stop and review it in
--- the Dashboard before any repair.
--- Policies are bucket-scoped and require public.is_bbk_editor(); journalists
--- and other API roles receive no Storage-management access. The bucket is
--- public for direct object downloads; anon receives no object-list policy.
+-- Companion review copy of the statements in staging migration
+-- 20261208051151_bbk_newsroom_media_editor_policies.sql. The versioned staging
+-- migration is the supported installation path; this standalone file is not a
+-- second migration or a command to apply manually. The project migration is
+-- already recorded and verified in storage.objects.
+-- Do not create duplicate policies, bypass platform ownership/privileges, or
+-- change grants/ownership. Policies require public.is_bbk_editor() and are
+-- bucket-scoped; journalists/anon receive no mutation policy. Direct public
+-- object reads do not grant anonymous object-list access.
 
 CREATE POLICY bbk_newsroom_media_editor_select ON storage.objects FOR SELECT TO authenticated
   USING (bucket_id='newsroom-media' AND public.is_bbk_editor());

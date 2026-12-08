@@ -156,6 +156,7 @@ jobs:
           cp supabase/staging/0003_mvp_public_projection.sql "$workdir/supabase/migrations/20261207095402_bbk_mvp_public_projection.sql"
           cp supabase/staging/0004_editorial_rbac_onboarding_succession.sql "$workdir/supabase/migrations/20261208000000_bbk_editorial_rbac_onboarding_succession.sql"
           cp supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql "$workdir/supabase/migrations/20261208010000_fix_initial_chief_service_role_bootstrap.sql"
+          cp supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql "$workdir/supabase/migrations/20261208051151_bbk_newsroom_media_editor_policies.sql"
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   staging-media-acceptance:
@@ -189,7 +190,7 @@ jobs:
         run: echo 'Non-secret media-test checkpoint is included in this step name.' >> "$GITHUB_STEP_SUMMARY"
 
   staging-preflight:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
+    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.operation == 'deploy-and-e2e'
     runs-on: ubuntu-24.04
     environment: editorial-staging
     timeout-minutes: 30
@@ -229,7 +230,7 @@ jobs:
         run: node scripts/ci/staging-acceptance-preflight.mjs
 
   deploy-and-e2e:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
+    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.operation == 'deploy-and-e2e'
     needs: staging-preflight
     runs-on: ubuntu-latest
     environment: editorial-staging
@@ -285,6 +286,21 @@ jobs:
             console.error('::error title=invalid editorial test accounts::Accounts are invalid or duplicate a reserved production identity.'); process.exit(2);
           }
           NODE
+      - name: Run local code, migration, RBAC, outbox and staging-guard tests before deployment
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          npm run test:migration
+          npm run test:editorial:rbac:migration
+          npm run test:editorial:validation
+          npm run test:editorial:rpc
+          npm run test:editorial:media-replacement
+          npm run test:editorial-timeout
+          npm run test:editorial:auth-outbox
+          npm run test:editorial:runtime-identity
+          npm run test:editorial:staging-guard
+          npm run test:editorial:staging-execution-gate
+          npm run test:editorial:outbox-cron
       - name: Build isolated staging Worker
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
@@ -298,9 +314,7 @@ jobs:
           BBK_EMAIL_PROVIDER: resend
           BBK_EMAIL_FROM: ${{ vars.BBK_STAGING_EMAIL_FROM }}
           BBK_EMAIL_REPLY_TO: ${{ vars.BBK_STAGING_EMAIL_REPLY_TO }}
-        run: |
-          npm run test:editorial:outbox-cron
-          npm run build:cloudflare
+        run: npm run build:cloudflare
       - name: Install staging-only Cloudflare Worker secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_STAGING_CLOUDFLARE_API_TOKEN }}
