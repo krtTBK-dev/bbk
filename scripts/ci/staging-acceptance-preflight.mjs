@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { assertStagingExecutionGate, STAGING_PROJECT_REF, STAGING_WORKER_NAME } from '../../lib/editorial/staging-execution-gate.mjs';
+import { assertStagingExecutionGate, OFFICIAL_GMAIL_ACCOUNT, STAGING_PROJECT_REF, STAGING_WORKER_NAME } from '../../lib/editorial/staging-execution-gate.mjs';
+import { createEmailSender, getEmailProviderConfiguration, EmailDeliveryError } from '../../lib/editorial/email-provider.ts';
 
 const APPROVAL = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
 const PRODUCTION_IDENTITY = 'krtbukitkepayang@gmail.com';
@@ -48,10 +49,9 @@ const cloudflareAccountId = required('BBK_STAGING_CLOUDFLARE_ACCOUNT_ID');
 const outboxSecret = required('BBK_STAGING_EDITORIAL_OUTBOX_SECRET');
 const bootstrapSecret = required('BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET');
 const operatorSecret = required('BBK_STAGING_EDITORIAL_OPERATOR_SECRET');
-const resendKey = required('BBK_STAGING_RESEND_API_KEY');
-const emailFrom = required('BBK_STAGING_EMAIL_FROM');
-const emailDomain = required('BBK_STAGING_EMAIL_DOMAIN');
-const emailReplyTo = process.env.BBK_STAGING_EMAIL_REPLY_TO?.trim() ?? '';
+const gmailAppsScriptUrl = required('BBK_STAGING_GMAIL_APPS_SCRIPT_URL');
+const gmailAppsScriptSecret = required('BBK_STAGING_GMAIL_APPS_SCRIPT_SECRET');
+const emailProvider = required('BBK_EMAIL_PROVIDER').toLowerCase();
 const people = [
   { role: 'chief_editor', email: required('BBK_STAGING_CHIEF_TEST_EMAIL'), password: required('BBK_STAGING_CHIEF_TEST_PASSWORD') },
   { role: 'assistant_chief_editor', email: required('BBK_STAGING_ASSISTANT_TEST_EMAIL'), password: required('BBK_STAGING_ASSISTANT_TEST_PASSWORD') },
@@ -68,7 +68,16 @@ for (const secret of [outboxSecret, bootstrapSecret, operatorSecret]) {
   if (Buffer.byteLength(secret, 'utf8') < 32) fail('An internal staging worker secret is shorter than 32 bytes.');
 }
 if (new Set([outboxSecret, bootstrapSecret, operatorSecret]).size !== 3) fail('Internal staging secrets must be distinct.');
-if (resendKey === serviceRoleKey || resendKey === anonKey) fail('Email and Supabase credentials must be separate secrets.');
+if (emailProvider !== 'apps_script_gmail') fail('Staging notifications must use the Gmail Apps Script adapter.');
+if (Buffer.byteLength(gmailAppsScriptSecret, 'utf8') < 32) fail('Gmail Apps Script shared secret is shorter than 32 bytes.');
+if (gmailAppsScriptSecret === serviceRoleKey || gmailAppsScriptSecret === anonKey) fail('Gmail and Supabase credentials must be separate secrets.');
+const gmailConfiguration = getEmailProviderConfiguration({
+  ...process.env,
+  BBK_EMAIL_PROVIDER: emailProvider,
+  BBK_GMAIL_APPS_SCRIPT_URL: gmailAppsScriptUrl,
+  BBK_GMAIL_APPS_SCRIPT_SECRET: gmailAppsScriptSecret,
+});
+if (gmailConfiguration.provider !== 'apps_script_gmail') fail('Gmail Apps Script configuration did not resolve to the approved provider.');
 assertKeyClaims(anonKey, 'anon', 'Staging publishable/anon key');
 assertKeyClaims(serviceRoleKey, 'service_role', 'Staging service-role key');
 
@@ -78,8 +87,9 @@ const gateConfig = {
   productionAppHosts,
   workerEnvironment: 'staging', expectedWorkerName: STAGING_WORKER_NAME, actualWorkerName: STAGING_WORKER_NAME,
   authRedirectUri: `${new URL(appUrl).origin}/auth/callback`,
-  emailProvider: 'resend', emailApiKey: resendKey, emailFrom,
-  expectedStagingEmailFrom: emailFrom, expectedStagingEmailDomain: emailDomain,
+  emailProvider,
+  gmailAppsScriptUrl,
+  gmailAccount: OFFICIAL_GMAIL_ACCOUNT,
   productionEmailDomains,
 };
 
@@ -112,15 +122,8 @@ if (authConfig.disable_signup !== true || authConfig.external_email_enabled !== 
   fail('Staging Auth signup/email confirmation settings do not match the closed-signup acceptance policy.');
 }
 
-// Verify the Resend key and exact verified staging sender domain without sending email.
-if (!resendKey.startsWith('re_')) fail('Resend API key has an unexpected format.');
-const resend = await safeFetch('https://api.resend.com/domains', {
-  headers: { Authorization: `Bearer ${resendKey}`, Accept: 'application/json' },
-}, 'Resend domain verification');
-if (!resend.response.ok || !Array.isArray(resend.body?.data)) fail(`Resend domain preflight failed (HTTP ${resend.response.status}).`);
-const verifiedEmailDomains = resend.body.data.map((domain) => ({ name: domain.name, status: domain.status }));
-const acceptanceGate = assertStagingExecutionGate({ ...gateConfig, authConfig, verifiedEmailDomains });
-pass(`predeploy configuration gate (${acceptanceGate.projectRef}, ${acceptanceGate.workerName}, Auth callbacks and verified staging sender); values withheld`);
+// Sender preflight is intentionally a real Apps Script/Gmail delivery, not a mocked provider check.
+// It is performed after the read-only configuration, identity and Storage policy checks below.
 
 // Validate both API keys against this project using non-mutating, zero-row reads.
 const anonProbe = await safeFetch(`${supabaseUrl}/rest/v1/public_editorial_categories?select=id&limit=0`, {
@@ -237,4 +240,25 @@ try {
 }
 if (storageFailure) throw storageFailure;
 
-pass('all guarded staging preflight checks passed; no Worker deployment was performed by this script');
+const gmailTestId = `bbk-staging-${randomUUID()}`;
+let gmailSmokeReceipt;
+try {
+  const sender = createEmailSender(gmailConfiguration);
+  gmailSmokeReceipt = await sender.sendSmokeTest({
+    idempotencyKey: `bbk-staging-gmail-smoke-${gmailTestId}`,
+    testId: gmailTestId,
+  });
+} catch (error) {
+  const code = error instanceof EmailDeliveryError ? error.code : 'gmail_smoke_failed';
+  fail(`Gmail Apps Script real-delivery smoke test failed (${code}); no Worker deployment was performed.`);
+}
+const gmailSmokeTest = {
+  ok: true,
+  account: OFFICIAL_GMAIL_ACCOUNT,
+  recipient: OFFICIAL_GMAIL_ACCOUNT,
+  messageId: gmailSmokeReceipt.providerMessageId,
+  testId: gmailTestId,
+};
+const acceptanceGate = assertStagingExecutionGate({ ...gateConfig, authConfig, gmailSmokeTest });
+pass(`Gmail Apps Script sent a real staging test to ${OFFICIAL_GMAIL_ACCOUNT}; test_id=${gmailTestId}; receipt=${gmailSmokeReceipt.providerMessageId}`);
+pass(`predeploy configuration gate passed (${acceptanceGate.projectRef}, ${acceptanceGate.workerName}, Gmail account and exact staging callbacks); no Worker deployment performed by this script`);

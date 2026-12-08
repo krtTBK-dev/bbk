@@ -6,6 +6,8 @@ import { getOutboxFailure, performEditorialOutboxOperation, type EditorialInvita
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { getPublicSiteUrl } from '@/lib/site-url';
 import { applyOutboxInvitationScope, parseOutboxInvitationScope } from '@/lib/editorial/outbox-scope.mjs';
+import { processComplaintNotification } from '@/lib/editorial/complaint-notification';
+import { createEditorialComplaintStore } from '@/lib/supabase/editorial-complaints';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -211,5 +213,27 @@ export async function POST(request: Request) {
       }
     }
   }
-  return NextResponse.json({ claimed, reclaimed, completed, retryScheduled, failed }, { headers: { 'Cache-Control': 'no-store' } });
+  const complaintQuery = await admin.from('editorial_complaints').select('id')
+    .in('notification_status', ['pending', 'processing'])
+    .lte('notification_next_attempt_at', now.toISOString())
+    .order('created_at', { ascending: true }).limit(10);
+  if (complaintQuery.error) return NextResponse.json({ error: 'Aduan tertunda tidak dapat dibaca.' }, { status: 503 });
+  let complaintsSent = 0;
+  let complaintsQueued = 0;
+  let complaintsFailed = 0;
+  const complaintStore = createEditorialComplaintStore(admin);
+  for (const candidate of complaintQuery.data ?? []) {
+    try {
+      const outcome = await processComplaintNotification(complaintStore, candidate.id, () => emailSender);
+      if (outcome === 'sent') complaintsSent += 1;
+      else if (outcome === 'failed') complaintsFailed += 1;
+      else complaintsQueued += 1;
+    } catch {
+      complaintsQueued += 1;
+    }
+  }
+  return NextResponse.json({
+    claimed, reclaimed, completed, retryScheduled, failed,
+    complaintsSent, complaintsQueued, complaintsFailed,
+  }, { headers: { 'Cache-Control': 'no-store' } });
 }

@@ -74,9 +74,9 @@ function parseStoredPayload(value: unknown): InvitationDeliveryPayload | null {
 }
 
 /**
- * Generate and durably store the bearer link before provider delivery. Resend's
- * stable idempotency key plus this immutable request payload makes ambiguous
- * timeouts/reclaims safe to repeat without sending a second message.
+ * Generate and durably store the bearer link before provider delivery. The
+ * stable delivery id and immutable payload make ambiguous retries safe to
+ * repeat without generating a second bearer link or duplicate invitation.
  */
 export async function performEditorialOutboxOperation(
   row: EditorialOutboxRow,

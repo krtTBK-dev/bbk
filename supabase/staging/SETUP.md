@@ -4,7 +4,7 @@
 
 All live operations in this runbook are pinned to Supabase project `xoilwpfffnhzemvftwxs` (`bbk-staging`, `ap-southeast-1`) and Worker `bbk-editorial-staging`. Production is outside this work and must not be deployed, migrated, or used for test data.
 
-Read-only project checks confirm the staging migrations through `20261208051151_bbk_newsroom_media_editor_policies` are recorded, and the three distinct staging identities have exactly one active role each: `chief_editor`, `assistant_chief_editor`, and `journalist`. Do not create or overwrite accounts unless a separate, reviewed staging task requires it.
+Read-only project checks confirm the staging migrations through `20261208051151_bbk_newsroom_media_editor_policies` are recorded, and the three distinct staging identities have exactly one active role each: `chief_editor`, `assistant_chief_editor`, and `journalist`. The complaint/Gmail migration `20261208060000_bbk_complaints_gmail_notifications.sql` is prepared in this branch but is not yet applied; the approved staging deployment workflow applies it only after local tests pass. Do not create or overwrite accounts unless a separate, reviewed staging task requires it.
 
 ## Storage policies — applied through versioned migration
 
@@ -30,9 +30,8 @@ Store configuration only in the repository environment—never in source files o
 - `BBK_STAGING_APP_URL` — HTTPS origin of the dedicated staging Worker.
 - `BBK_STAGING_APP_HOST` — exact hostname of that URL; it must match the existing Auth Site URL and callbacks.
 - `BBK_PRODUCTION_APP_HOSTS` — comma-separated production hostname denylist.
-- `BBK_PRODUCTION_EMAIL_DOMAINS` — production sender-domain denylist.
-- `BBK_STAGING_EMAIL_DOMAIN` — verified staging sender domain.
-- `BBK_STAGING_EMAIL_FROM` and optional `BBK_STAGING_EMAIL_REPLY_TO` — exact staging sender configuration.
+- `BBK_PRODUCTION_EMAIL_DOMAINS` — keep exactly `gmail.com` in the production sender-domain denylist.
+- `BBK_STAGING_GMAIL_APPS_SCRIPT_URL` — deployed Apps Script web-app URL ending in `/exec`; the script must run as `krtbukitkepayang@gmail.com`.
 
 **Secrets**
 
@@ -41,10 +40,23 @@ Store configuration only in the repository environment—never in source files o
 - `BBK_STAGING_MUTATION_APPROVAL` — exact value `I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET`.
 - `BBK_STAGING_CLOUDFLARE_API_TOKEN` and `BBK_STAGING_CLOUDFLARE_ACCOUNT_ID` — scoped to the dedicated staging Worker/account.
 - `BBK_STAGING_EDITORIAL_OUTBOX_SECRET`, `BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET`, and `BBK_STAGING_EDITORIAL_OPERATOR_SECRET` — distinct staging Worker secrets.
-- `BBK_STAGING_RESEND_API_KEY` — staging email provider credential.
+- `BBK_STAGING_GMAIL_APPS_SCRIPT_SECRET` — at least 32 bytes; set the identical value in Apps Script Project Settings → Script Properties as `BBK_GMAIL_APPS_SCRIPT_SECRET`. Never commit or print it.
 - `BBK_STAGING_CHIEF_TEST_EMAIL` / `PASSWORD`, `BBK_STAGING_ASSISTANT_TEST_EMAIL` / `PASSWORD`, and `BBK_STAGING_JOURNALIST_TEST_EMAIL` / `PASSWORD` — three distinct confirmed non-production identities with their matching active roles.
 
 Use the same `BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY` for provisioning and recovery. Do not create separate service-role values for the two purposes.
+
+
+## Gmail Apps Script setup and real-delivery evidence
+
+No one needs to type, paste, or edit Apps Script code. The repository already contains the reviewed `Code.gs` and manifest, and the setup script pushes those files with `clasp`.
+
+1. Sign in to Google as `krtbukitkepayang@gmail.com`. In Apps Script user settings (`https://script.google.com/home/usersettings`), enable **Google Apps Script API** for CLI deployment. Do not use a personal Gmail account or a different send-as identity.
+2. On a trusted computer with this repository checked out on branch `arena/645367b9-bbk`, run `bash scripts/setup-krt-gmail-appsscript.sh`. When Google's sign-in opens, choose the official KRT account and approve Apps Script access. The script creates the standalone Web App project, pushes the repository-managed code and manifest, and creates a deployment configured to run as the deploying KRT account. It prints the editor link and `/exec` URL. This is an automated push; no code is manually entered.
+3. Open the printed editor link. Choose `authorizeGmail` in the function selector, click **Run**, and approve the Gmail permission prompt. This only verifies the account and requests Gmail send permission; it sends no email. Confirm the active account is `krtbukitkepayang@gmail.com`.
+4. In **Project Settings → Script Properties**, add `BBK_GMAIL_APPS_SCRIPT_SECRET`. Generate a new secret locally with `openssl rand -hex 32`; do not send or paste it into chat. The secret must be at least 32 bytes.
+5. In GitHub → repository **Settings → Environments → `editorial-staging`**, set variable `BBK_STAGING_GMAIL_APPS_SCRIPT_URL` to the printed `/exec` URL, and secret `BBK_STAGING_GMAIL_APPS_SCRIPT_SECRET` to the exact same value stored in Apps Script. The staging workflow installs the matching `BBK_GMAIL_APPS_SCRIPT_SECRET` on the staging Worker; never add it to source files.
+6. Tell the agent only **“konfigurasi Gmail staging selesai”**—do not share the URL or secret in chat. Once notified, the agent can run the staging-only `deploy-and-e2e` workflow. Its preflight sends an actual smoke email to `krtbukitkepayang@gmail.com` before any migration or Worker deployment. After the staging deployment, a synthetic complaint is posted through the public API, verified as persisted with notification status `sent`, then deleted from staging. The Actions log records the smoke-test ID/receipt and E2E pass/cleanup results; Apps Script → **Executions** shows the matching actual Gmail invocation.
+7. If preflight stops before its Gmail `PASS` line, it does not deploy or apply the complaint migration. Do not rerun until its redacted failure is addressed. Production remains out of scope.
 
 ## Manual workflow operations
 

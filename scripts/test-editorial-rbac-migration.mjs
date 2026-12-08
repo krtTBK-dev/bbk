@@ -12,6 +12,7 @@ const migrations = await Promise.all([
   readFile(new URL('../supabase/staging/0004_editorial_rbac_onboarding_succession.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql', import.meta.url), 'utf8'),
+  readFile(new URL('../supabase/staging/20261208060000_bbk_complaints_gmail_notifications.sql', import.meta.url), 'utf8'),
 ]);
 const db = new PGlite();
 const run = randomBytes(6).toString('hex');
@@ -113,7 +114,7 @@ try {
   `);
   assert.equal(safeViews.rows.length, 3);
   assert.ok(safeViews.rows.every((v) => v.reloptions?.includes('security_invoker=true')));
-  console.log('PASS migration order: actual staging migrations 0001 → 0002 → 0003 → 0004 → 0005 → 0006 apply in one disposable database; RLS roles/status/author and protected manifest exist');
+  console.log('PASS migration order: actual staging migrations 0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 apply in one disposable database; editorial complaints are private and notification-claim RPC exists');
 
   const editorFunctions = [
     'public.bbk_invite_initial_chief(text)',
@@ -154,6 +155,34 @@ try {
     "SELECT public.bbk_resign_chief_editor('not yet')",
   )), '55000', 'succession without an Assistant is atomic and refused');
   assert.equal((await db.query("SELECT status FROM public.editorial_roles WHERE user_id=$1", [users.chief0])).rows[0].status, 'active');
+
+  const complaintKey = randomUUID();
+  const storedComplaint = await session('service_role', null, null, () => db.query(
+    `INSERT INTO public.editorial_complaints(submission_key,name,contact,subject,message)
+     VALUES($1,'Test resident','resident@example.test','Test issue','Private complaint details') RETURNING id`, [complaintKey],
+  ));
+  const complaintId = storedComplaint.rows[0].id;
+  await expectState(() => session('anon', null, null, () => db.query('SELECT * FROM public.editorial_complaints')),
+    '42501', 'anon cannot read private complaints');
+  await expectState(() => session('anon', null, null, () => db.query(
+    `INSERT INTO public.editorial_complaints(submission_key,name,contact,subject,message)
+     VALUES($1,'Bot','bot@example.test','spam','spam')`, [randomUUID()],
+  )), '42501', 'anon cannot bypass the server complaint API');
+  assert.equal((await session('authenticated', null, null, () => db.query('SELECT count(*)::int AS n FROM public.editorial_complaints'))).rows[0].n, 0,
+    'unassigned authenticated user cannot read complaint content');
+  assert.equal((await session('authenticated', users.chief0, emails.chief0, () => db.query(
+    'SELECT count(*)::int AS n FROM public.editorial_complaints',
+  ))).rows[0].n, 1, 'Chief Editor can read private complaint records');
+  await expectState(() => session('authenticated', users.chief0, emails.chief0, () => db.query(
+    'SELECT * FROM public.claim_bbk_complaint_notification($1::uuid)', [complaintId],
+  )), '42501', 'authenticated editor cannot claim service notification work');
+  const complaintClaim = await session('service_role', null, null, () => db.query(
+    'SELECT * FROM public.claim_bbk_complaint_notification($1::uuid)', [complaintId],
+  ));
+  assert.equal(complaintClaim.rows.length, 1);
+  assert.equal(complaintClaim.rows[0].attempts, 1);
+  assert.equal((await db.query('SELECT notification_status FROM public.editorial_complaints WHERE id=$1', [complaintId])).rows[0].notification_status, 'processing');
+  console.log('PASS complaint migration: service-only insert/claim; anon and unassigned users cannot read or write; editors can read; notification claim is leased and atomic');
   console.log('PASS first editor: service invitation + confirmed one-time claim assigns Chief; no second registration path or role parameter');
 
   const assistantInvite = await session('authenticated', users.chief0, emails.chief0, () => db.query(

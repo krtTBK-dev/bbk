@@ -57,7 +57,7 @@ const email = {
   async sendInvitation(message) {
     assert.equal(persistBeforeSend, true, 'provider is not called before the bearer link is persisted');
     sent.push(message);
-    return { providerMessageId: 'resend-message-1' };
+    return { providerMessageId: 'apps-script-message-1' };
   },
 };
 await performEditorialOutboxOperation(row, invitation, auth, email, 'https://staging.example.test', async (payload) => {
@@ -89,7 +89,7 @@ const idempotentProvider = {
       providerAccepted = true;
       throw new EmailDeliveryError('provider_network', true); // accepted, response lost
     }
-    return { providerMessageId: 'resend-message-1' };
+    return { providerMessageId: 'apps-script-message-1' };
   },
 };
 const storedPayload = persisted[0];
@@ -108,31 +108,19 @@ await assert.rejects(performEditorialOutboxOperation(row, invitation, auth, emai
   (error) => error.code === 'outbox_lease_lost' && error.retryable);
 console.log('PASS fail-closed validation: expired invitation rejected; lost lease prevents send');
 
-const senderConfig = { provider: 'resend', apiKey: 're_test_key_not_real', from: 'BBK Editorial <newsroom@example.test>' };
-let lastRequest;
-const mockFetch = async (url, init) => {
-  lastRequest = { url, init, body: JSON.parse(init.body) };
-  return new Response(JSON.stringify({ id: 'provider-id-123' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-};
-const sender = createEmailSender(senderConfig, mockFetch);
-const receipt = await sender.sendInvitation({ idempotencyKey: 'bbk-editorial-outbox-42', to: invitation.email, actionLink: generatedLinks[0], targetRole: 'journalist' });
-assert.deepEqual(receipt, { providerMessageId: 'provider-id-123' });
-assert.equal(lastRequest.url, 'https://api.resend.com/emails');
-assert.equal(lastRequest.init.headers.Authorization, `Bearer ${senderConfig.apiKey}`);
-assert.equal(lastRequest.init.headers['Idempotency-Key'], 'bbk-editorial-outbox-42');
-assert.equal(lastRequest.body.to[0], invitation.email);
-assert.match(lastRequest.body.html, /token_hash=opaque-1/);
-assert.match(lastRequest.body.html, /staging\.example\.test\/auth\/callback/);
-console.log('PASS Resend adapter: environment-configured sender, bearer API auth, HTTPS delivery and idempotency header');
-
+const senderConfig = getEmailProviderConfiguration({
+  BBK_EMAIL_PROVIDER: 'apps_script_gmail',
+  BBK_GMAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbx-test_script-id/exec',
+  BBK_GMAIL_APPS_SCRIPT_SECRET: 'test-only-shared-secret-0123456789abcdef',
+});
 for (const [status, retryable] of [[408, true], [409, true], [429, true], [503, true], [400, false]]) {
   const rejectingSender = createEmailSender(senderConfig, async () => new Response('redacted provider error', { status }));
   await assert.rejects(rejectingSender.sendInvitation({ idempotencyKey: 'key', to: invitation.email, actionLink: generatedLinks[0], targetRole: 'journalist' }),
     (error) => error instanceof EmailDeliveryError && error.retryable === retryable && !error.message.includes(invitation.email));
 }
 assert.throws(() => getEmailProviderConfiguration({}), EmailProviderConfigurationError);
-assert.throws(() => getEmailProviderConfiguration({ BBK_EMAIL_PROVIDER: 'resend', RESEND_API_KEY: 'x', BBK_EMAIL_FROM: 'bad\\r\\nBcc: attacker@example.test' }), EmailProviderConfigurationError);
-console.log('PASS provider failures/config: 429 and 5xx retry, permanent 4xx terminates, missing/unsafe provider configuration rejected without leaking response body');
+assert.throws(() => getEmailProviderConfiguration({ BBK_EMAIL_PROVIDER: 'smtp', SMTP_PASSWORD: 'x' }), EmailProviderConfigurationError);
+console.log('PASS Gmail provider failures/config: 429 and 5xx retry, permanent 4xx terminates, unsupported or missing configuration rejected without leaking response body');
 
 const banned = [];
 await performEditorialOutboxOperation(

@@ -1136,6 +1136,8 @@ input, select, textarea { font: inherit; color: inherit; }
 
 .editorial-form { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--line); background: var(--white); }
 .editorial-form h2 { font-size: var(--step-3); }
+.editorial-honeypot { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.form-error { color: var(--danger); font-size: .8125rem; }
 .editorial-form label, .admin-modal label, .settings-page label { display: grid; gap: 5px; font-size: .75rem; font-weight: 700; letter-spacing: .03em; color: #414A44; }
 .editorial-form input, .editorial-form select, .editorial-form textarea, .admin-modal input, .admin-modal select, .admin-modal textarea, .settings-page input, .settings-page select, .settings-page textarea, .report-editor input, .report-editor select, .report-editor textarea, .review-editor-panel input, .review-editor-panel select, .review-editor-panel textarea, .admin-filter-bar select, .admin-search-field input, .announcement-form textarea {
   width: 100%; padding: 9px 11px; background: var(--white); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-family: var(--font-sans); font-size: .875rem; font-weight: 400; color: var(--charcoal); letter-spacing: 0; transition: border-color .16s, box-shadow .16s;

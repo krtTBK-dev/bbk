@@ -1,4 +1,5 @@
 node_modules/
+google-apps-script/.clasp.json
 .next/
 .open-next/
 .wrangler/

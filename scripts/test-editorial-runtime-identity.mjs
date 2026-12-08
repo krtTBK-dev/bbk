@@ -7,8 +7,8 @@ const staging = createEditorialRuntimeIdentity({
   requestUrl: 'https://editor-staging.example.test/api/editorial/identity',
   deploymentEnvironment: 'staging',
   workerTargetName: 'bbk-editorial-staging',
-  emailProvider: 'Resend',
-  emailFrom: 'BBK Staging <editorial@example.test>',
+  emailProvider: 'apps_script_gmail',
+  emailFrom: 'krtbukitkepayang@gmail.com',
 });
 assert.deepEqual(staging, {
   projectRef: 'stagingref123',
@@ -16,8 +16,8 @@ assert.deepEqual(staging, {
   requestHost: 'editor-staging.example.test',
   deploymentEnvironment: 'staging',
   workerTargetName: 'bbk-editorial-staging',
-  emailProvider: 'resend',
-  emailFrom: 'BBK Staging <editorial@example.test>',
+  emailProvider: 'apps_script_gmail',
+  emailFrom: 'krtbukitkepayang@gmail.com',
 });
 console.log('PASS: runtime identity derives staging project, app host, Worker target and sender configuration.');
 
