@@ -1,28 +1,72 @@
-# BBK Editorial Supabase — status dan operator docs
+# Sambungan Supabase — Konfigurasi Belum Aktif
 
-**Backend masih belum aktif.** Migration 0004 belum dipasang, akaun Ketua Editor/role belum diprovision, dan Auth URL/Cloudflare belum dikonfigurasi. Tiada perubahan DB/Auth/Cloudflare produksi dibuat dalam penyediaan pakej ini.
+Dokumen ini menyatakan dengan tepat **apa yang sudah ada**, **apa yang belum disambungkan**, dan **apa yang perlu dilakukan** sebelum portal boleh berjalan atas backend sebenar.
 
-## Dokumen autoritatif
+> Status keseluruhan: **TIADA INTEGRASI AKTIF.** Aplikasi versi ini menyimpan semua data dalam `localStorage` pelayar. `/admin` menggunakan pemilihan peranan demo tanpa kata laluan. Semua tindakan editorial berfungsi pada tahap UI sahaja.
 
-- **Runbook aktivasi produksi**: [`PRODUCTION-ACTIVATION-RUNBOOK.md`](PRODUCTION-ACTIVATION-RUNBOOK.md). Inilah arahan operasi semasa, termasuk backup, keputusan staging-optional, remediation `rls_auto_enable`, migration, satu akaun rasmi, Auth URL, acceptance tests dan pemulihan.
-- **Audit fungsi terdahulu**: [`RLS-AUTO-ENABLE-AUDIT.md`](RLS-AUTO-ENABLE-AUDIT.md).
-- **Migration candidate**: [`candidates/0004_editorial_baseline_hardened.sql`](candidates/0004_editorial_baseline_hardened.sql); jangan apply tanpa approval dan hash verification.
-- **Rollback empty-baseline sahaja**: [`candidates/0004_rollback_empty_baseline.sql`](candidates/0004_rollback_empty_baseline.sql).
-- **Remediation fail-closed yang belum dijalankan**: [`candidates/rls_auto_enable_fail_closed.sql`](candidates/rls_auto_enable_fail_closed.sql).
-- [`PRODUCTION-ACTIVATION-PLAN.md`](PRODUCTION-ACTIVATION-PLAN.md) ialah pointer ke runbook semasa. [`STAGING-VALIDATION-PLAN.md`](STAGING-VALIDATION-PLAN.md) ialah pilihan ujian staging, bukan prasyarat mutlak aktivasi menurut arahan CTO terbaru.
+---
 
-## Ujian lokal
+## 1. Apa yang sudah disediakan dalam repositori
 
-Jalankan `npm run test:migration`. Ia menggunakan PGlite lokal, tiada koneksi Supabase. Suite meliputi migration editorial, polisi/rollback Storage fail-closed dan simulasi fail-closed `rls_auto_enable` dengan DDL berjaya serta fault injection yang sengaja abort DDL. Hasil ini bukan ujian Supabase, Auth, Cloudflare, Security Advisor atau bukti backup/restore sebenar.
+| Perkara | Lokasi | Status |
+| --- | --- | --- |
+| Skema jadual + enum | `supabase/migrations/0001_initial_schema.sql` | Ditulis, belum dijalankan |
+| Polisi RLS untuk 16 jadual | Fail yang sama | Ditulis, belum diuji pada Supabase |
+| Fungsi bantuan `has_role`, `is_editor`, `current_reporter_id` | Fail yang sama | Ditulis |
+| Polisi storan `newsroom-media` | Hujung fail | Ditulis, bucket belum dibuat |
+| Templat pembolehubah persekitaran | `.env.example` | Ada, nilai kosong |
 
-## Snapshot projek untuk konteks sahaja
+## 2. Apa yang BELUM ada
 
-Snapshot read-only terdahulu projek `mplzoqudbzrevhehghbc` merekodkan servis sihat, migration history kosong, schema public tanpa relasi aplikasi, Auth user kosong, tiada bucket Storage BBK, signup disabled, email enabled, auto-confirm disabled, Site URL localhost dan redirect allow-list kosong. Ia bukan inventori live hari aktivasi. Operator mesti ulang preflight read-only dalam runbook dan berhenti jika ada drift.
+- Projek Supabase (URL, anon key, service role key) — **belum dibuat dan belum dimasukkan**.
+- Klien Supabase (`@supabase/supabase-js`, `@supabase/ssr`) — **belum dipasang**.
+- Adapter data: `context/newsroom.tsx` masih membaca/menulis `localStorage`.
+- Auth UI: tiada halaman log masuk, tiada middleware sesi, tiada `auth.users` sebenar.
+- Middleware perlindungan `/admin`.
+- Endpoint pelayan untuk `complaints` dan `analytics_events`.
+- Jadual penerbitan sebenar (`pg_cron` atau edge function berjadual).
 
-## Batas sistem
+## 3. Langkah penyambungan (urutan disyorkan)
 
-- Candidate baseline mensyaratkan fresh schema dan menolak bucket `newsroom-media` yang sedia ada.
-- Migration mengaktifkan RLS secara eksplisit pada jadual editorial; ia tidak mencipta event trigger `rls_auto_enable`.
-- App env yang dijangka: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_MEDIA_BUCKET`. Jangan letak service-role key pada app.
-- SQL remediation fail-closed memperketat behavior event trigger live. Ia candidate sahaja dan hanya untuk pelaksanaan selepas approval CTO; jangan jalankan sebahagian transaksi.
-- Rollback SQL hanya sah untuk keadaan empty/default yang memenuhi guard. Selepas kandungan sebenar wujud, utamakan forward repair atau pemulihan backup/PITR yang diputuskan CTO/DBA; pulihkan object Storage bytes secara berasingan daripada database.
+1. **Cipta projek Supabase** dan jalankan migration:
+   ```bash
+   supabase link --project-ref <ref>
+   supabase db push          # atau tampal fail SQL dalam SQL Editor
+   ```
+2. **Cipta bucket** `newsroom-media` (private), kemudian jalankan blok polisi storan di hujung migration.
+3. **Pasang klien**:
+   ```bash
+   npm install @supabase/supabase-js @supabase/ssr
+   ```
+4. **Tetapkan env** pada hos (bukan dalam Git):
+   ```
+   NEXT_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
+   SUPABASE_SERVICE_ROLE_KEY=<service-role-key>   # hanya pelayan
+   ```
+5. **Buat akaun staf** melalui Supabase Auth (jemputan e-mel), kemudian masukkan baris dalam `profiles`, `user_roles` dan `reporters` mengikut peranan.
+6. **Tulis semula `NewsroomProvider`** supaya operasi CRUD memanggil Supabase dan bukan `localStorage`. Elakkan mengekalkan dua sumber kebenaran.
+7. **Tambah middleware** yang menyemak sesi pada `/admin/*` dan mengalih keluar pengguna tanpa peranan editor/reporter.
+8. **Uji RLS** dengan tiga akaun sebenar: editor, wartawan A, wartawan B.
+   - Wartawan B **tidak boleh** membaca atau mengemas kini artikel wartawan A.
+   - Wartawan **tidak boleh** menetapkan `status = 'published'`.
+   - Pembaca tanpa sesi **tidak boleh** membaca artikel `pending_review` atau `complaints`.
+9. **Pindahkan penjadualan** daripada pemprosesan klien kepada `pg_cron`/edge function.
+10. **Aktifkan semula `robots.index`** hanya selepas domain rasmi dan pengesahan editorial dibuat.
+
+## 4. Keputusan reka bentuk penting
+
+- **Artikel awam** mesti `status = 'published'` **dan** `published_at <= now()`. Dikuatkuasakan oleh polisi RLS *dan* `constraint published_requires_timestamp`.
+- **Wartawan tidak boleh menerbitkan**: polisi `articles_reporter_update` menghadkan status yang dibenarkan. Hanya `articles_editor_all` membenarkan `published`, `scheduled`, `archived`, `retracted`.
+- **Data aduan tiada polisi awam**. Penghantaran mesti melalui endpoint pelayan dengan validasi, had kadar dan pemadaman data.
+- **Kunci perkhidmatan** tidak boleh berada dalam pembolehubah `NEXT_PUBLIC_*`.
+- **Keahlian biro** mempunyai lajur `verified`; halaman awam hanya memaparkan nama ahli apabila `verified = true`.
+
+## 5. Risiko yang perlu diterima pemilik projek
+
+| Risiko | Kesan | Mitigasi |
+| --- | --- | --- |
+| Semua kandungan demo hilang bila localStorage dibersihkan | Portal kosong pada peranti baharu | Migrasi ke Supabase sebelum pelancaran |
+| Tiada pengesahan identiti editor | Sesiapa yang membuka `/admin` boleh mencuba aliran kerja | Auth + middleware sebelum pelancaran |
+| Analitik hanya pada satu pelayar | Keputusan editorial tersasar | Acara pelayan atau alat analitik sah |
+| Tiada semakan lesen imej automatik | Risiko hak cipta | Gantikan dengan foto sendiri + kredit |

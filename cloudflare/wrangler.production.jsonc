@@ -16,8 +16,6 @@
   ],
   "vars": {
     "BBK_DEPLOYMENT_ENVIRONMENT": "production",
-    "BBK_WORKER_TARGET_NAME": "bbk",
-    "BBK_EDITORIAL_RBAC_V2": "false",
-    "SUPABASE_MEDIA_BUCKET": "newsroom-media"
+    "BBK_WORKER_TARGET_NAME": "bbk"
   }
 }

@@ -1,6 +1,6 @@
 import type { Bureau, NewsCategory, NewsroomState } from './types';
 
-/** Kategori portal yang digunakan oleh editorial dan navigasi awam. */
+/** Kategori portal statik untuk navigasi awam. */
 export const categories: NewsCategory[] = [
   { id: 'community', name: 'Berita Komuniti', slug: 'berita-komuniti', description: 'Berita, rekod dan isu setempat Taman Bukit Kepayang.' },
   { id: 'economy', name: 'Ekonomi', slug: 'ekonomi', bureauId: 'economy', description: 'Usahawan, peluang perniagaan dan ekonomi tempatan.' },
@@ -15,10 +15,10 @@ export const categories: NewsCategory[] = [
   { id: 'voices', name: 'Suara Penduduk', slug: 'suara-penduduk', description: 'Pandangan dan isu kepentingan bersama.' },
 ];
 
-/** Seed kosong dikekalkan untuk keserasian route statik; kandungan awam datang dari Supabase. */
+/** Artikel awam dimuatkan daripada snapshot baca sahaja dalam `lib/public-fallback.ts`. */
 export const seedArticles: import('./types').Article[] = [];
 
-/** Tiada seed artikel, akaun, assignment atau pengumuman. Kandungan awam datang dari Supabase sahaja. */
+/** Tiada akaun atau rekod editorial dalam release portal awam ini. */
 export const initialBureaus: Bureau[] = [];
 
 export const initialNewsroomState: NewsroomState = {

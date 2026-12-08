@@ -3,10 +3,9 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
+import { CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
 import { CategoryTicker, type TickerItem } from '@/components/category-ticker';
 import { cx, formatDate, todayLongDate, truncate } from '@/lib/utils';
-import { categories as fallbackCategories } from '@/lib/data';
 
 /**
  * Tarikh hari ini dikira dengan zon masa MALAYSIA secara eksplisit.
@@ -34,10 +33,8 @@ export function SiteHeader() {
    */
   const isHomePage = pathname === '/' || pathname === '';
   const router = useRouter();
-  const { announcements, publishedArticles, settings, categories, backendAvailability, publicContentSource, storageError, retryBackend } = useNewsroom();
-  // Keep public taxonomy navigation usable while a configured backend is loading
-  // or unavailable. A successful empty Supabase response stays authoritative.
-  const navigationCategories = backendAvailability === 'ready' || categories.length > 0 ? categories : fallbackCategories;
+  const { announcements, publishedArticles, settings, categories } = useNewsroom();
+  const navigationCategories = categories;
   const navItems: TickerItem[] = [
     ...navigationCategories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
     { href: '/laporan-khas', label: 'Laporan Khas' },
@@ -54,13 +51,6 @@ export function SiteHeader() {
   const activeAnnouncements = announcements.filter((item) => item.active);
   const safeSettings = settings;
   const currentAnnouncement = activeAnnouncements[announcementIndex % Math.max(activeAnnouncements.length, 1)];
-  const publicStatusMessage = backendAvailability === 'ready' ? null
-    : backendAvailability === 'loading' ? 'Menyemak kandungan Supabase. Kandungan setempat tidak dipaparkan sementara backend sedang disahkan.'
-      : backendAvailability === 'disabled' ? 'Backend Supabase belum dikonfigurasi. Paparan snapshot awam baca sahaja digunakan; pengurusan artikel dan media memerlukan backend.'
-        : publicContentSource === 'supabase' ? 'Backend tidak tersedia. Kandungan Supabase terakhir yang berjaya dimuatkan dikekalkan; perubahan mungkin tertangguh.'
-          : storageError
-            ? `Backend Supabase tidak tersedia. ${storageError}`
-            : 'Backend Supabase tidak tersedia. Tiada kandungan editorial setempat dipaparkan sehingga sambungan backend pulih.';
   const results = query.trim().length > 1 ? publishedArticles.filter((article) => `${article.title} ${article.summary}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5) : [];
 
   useEffect(() => {
@@ -77,7 +67,6 @@ export function SiteHeader() {
 
   return (
     <>
-      {publicStatusMessage && <div className="public-source-status" role="status" aria-live="polite"><AlertTriangle size={15} /><span>{publicStatusMessage}</span>{backendAvailability === 'unavailable' && <button type="button" className="public-source-retry" onClick={retryBackend}>Cuba semula</button>}</div>}
       <div className="utility-bar">
         <div className="container utility-inner">
           {/* Nilai bergantung pada jam sebenar — React dibenarkan memaafkan perbezaan teks di sini sahaja. */}
@@ -117,7 +106,6 @@ export function SiteHeader() {
             {/* Arahan editor: "Tentang Kami" di sebelah kiri "Hubungi editor". */}
             <Link href="/tentang-kami" className="about-link">Tentang Kami</Link>
             <Link href="/hubungi-editor">Hubungi editor</Link>
-            <Link href="/admin" className="newsroom-link">Newsroom</Link>
           </div>
         </div>
       </div>
@@ -241,7 +229,7 @@ export function SiteHeader() {
               <Link href="/dunia-perniagaan-digital" onClick={() => setMenuOpen(false)}>Dunia Perniagaan &amp; Digital</Link>
               <Link href="/arkib" onClick={() => setMenuOpen(false)}>Arkib Berita</Link>
             </nav>
-            <div className="drawer-footer"><Link href="/tentang-kami" onClick={() => setMenuOpen(false)}>Tentang kami</Link><Link href="/polisi-editorial" onClick={() => setMenuOpen(false)}>Polisi editorial</Link><Link href="/admin" onClick={() => setMenuOpen(false)}>Masuk newsroom</Link></div>
+            <div className="drawer-footer"><Link href="/tentang-kami" onClick={() => setMenuOpen(false)}>Tentang kami</Link><Link href="/polisi-editorial" onClick={() => setMenuOpen(false)}>Polisi editorial</Link></div>
           </div>
         </div>
       )}

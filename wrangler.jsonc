@@ -14,25 +14,8 @@
       "service": "bbk"
     }
   ],
-  "env": {
-    "staging": {
-      "name": "bbk-editorial-staging",
-      "main": "cloudflare-worker.mjs",
-      "services": [
-        {
-          "binding": "WORKER_SELF_REFERENCE",
-          "service": "bbk-editorial-staging"
-        }
-      ],
-      "triggers": {
-        "crons": ["*/5 * * * *"]
-      },
-      "vars": {
-        "BBK_DEPLOYMENT_ENVIRONMENT": "staging",
-        "BBK_WORKER_TARGET_NAME": "bbk-editorial-staging",
-        "BBK_EDITORIAL_RBAC_V2": "true",
-        "SUPABASE_MEDIA_BUCKET": "newsroom-media"
-      }
-    }
+  "vars": {
+    "BBK_DEPLOYMENT_ENVIRONMENT": "production",
+    "BBK_WORKER_TARGET_NAME": "bbk"
   }
 }

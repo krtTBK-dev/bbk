@@ -57,7 +57,6 @@ export function SiteFooter() {
           <Link href="/polisi-editorial">Polisi editorial <ArrowUpRight size={13} /></Link>
           <Link href="/polisi-privasi">Polisi privasi <ArrowUpRight size={13} /></Link>
           <Link href="/pembetulan-berita">Pembetulan berita <ArrowUpRight size={13} /></Link>
-          <Link href="/admin">Newsroom KRT <ArrowUpRight size={13} /></Link>
         </div>
 
         {/*
