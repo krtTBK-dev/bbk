@@ -8,6 +8,8 @@ assert.equal(findVerifiedStorageReference(null, expectedPath), null);
 assert.equal(findVerifiedStorageReference([{ id: null, name: 'known-reference.png' }], expectedPath), null);
 assert.equal(findVerifiedStorageReference([{ id: 'other-id', name: 'different.png' }], expectedPath), null);
 assert.deepEqual(findVerifiedStorageReference([{ id: 'object-id', name: 'known-reference.png' }], expectedPath), { id: 'object-id', name: 'known-reference.png' });
+assert.deepEqual(findVerifiedStorageReference([{ id: 'object-id', name: expectedPath }], expectedPath), { id: 'object-id', name: expectedPath });
+assert.deepEqual(findVerifiedStorageReference([{ id: 'object-id', name: 'preflight-random/known-reference.png' }], expectedPath), { id: 'object-id', name: 'preflight-random/known-reference.png' });
 assert.equal(storageListingContainsReference([{ name: 'known-reference.png' }], reference), true);
 assert.equal(storageListingContainsReference([{ name: 'different.png' }], reference), false);
 
