@@ -187,7 +187,7 @@ pass('three distinct staging test identities authenticate and carry exactly thei
 
 // Exercise Storage policy behavior before deploy using unique temporary objects.
 setPhase('staging Storage policy checks and temporary-object cleanup');
-// Every path is random, and cleanup uses only the pinned staging service-role key.
+// Every path is random; cleanup lists and deletes only under this run prefix with the verified Assistant Chief Editor session.
 const runId = randomUUID().replaceAll('-', '');
 const testPrefix = `editorial/preflight-${runId}`;
 const chiefPath = `${testPrefix}/chief.png`;
@@ -205,19 +205,20 @@ async function upload(path, token, bytes, mime, timeout = 30_000) {
     headers: { 'Content-Type': mime, 'x-upsert': 'false' },
   });
 }
-async function cleanupStorage() {
+async function cleanupStorage(token) {
   return cleanupStoragePrefix({
     prefix: testPrefix,
     candidates: [chiefPath, journalistPath, wrongMimePath, tooLargePath],
-    list: async (prefix) => {
+    token,
+    list: async (prefix, assistantToken) => {
       const result = await storageRequest('object/list/newsroom-media', {
-        token: serviceRoleKey, method: 'POST', body: JSON.stringify({ prefix, limit: 100, offset: 0 }),
+        token: assistantToken, method: 'POST', body: JSON.stringify({ prefix, limit: 100, offset: 0 }),
         headers: { 'Content-Type': 'application/json' },
       });
       return { ok: result.response.ok, status: result.response.status, body: result.body };
     },
-    remove: async (path) => {
-      const result = await storageRequest(`object/newsroom-media/${path}`, { token: serviceRoleKey, method: 'DELETE' });
+    remove: async (path, assistantToken) => {
+      const result = await storageRequest(`object/newsroom-media/${path}`, { token: assistantToken, method: 'DELETE' });
       return { ok: result.response.ok, status: result.response.status };
     },
   });
@@ -283,7 +284,7 @@ try {
 } catch (error) {
   storageFailure = error;
 } finally {
-  const cleanupResult = await cleanupStorage();
+  const cleanupResult = await cleanupStorage(sessions.get('assistant_chief_editor'));
   if (!cleanupResult.ok) {
     const status = Number.isInteger(cleanupResult.status) ? `HTTP ${cleanupResult.status}` : 'HTTP status unavailable';
     const problem = cleanupResult.reason === 'objects_remain'
@@ -291,7 +292,7 @@ try {
       : 'final cleanup verification failed';
     fail(`Staging Storage cleanup ${problem} (${status}); no object names, response bodies, or credentials were logged.`);
   }
-  pass('All random staging Storage test paths were deleted or confirmed absent by the staging service role.');
+  pass('All random staging Storage test paths were deleted or confirmed absent using the verified Assistant Chief Editor session.');
 }
 if (storageFailure) throw storageFailure;
 
