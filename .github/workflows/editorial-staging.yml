@@ -182,7 +182,11 @@ jobs:
           BBK_STAGING_ASSISTANT_TEST_PASSWORD: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_PASSWORD }}
           BBK_STAGING_JOURNALIST_TEST_EMAIL: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_EMAIL }}
           BBK_STAGING_JOURNALIST_TEST_PASSWORD: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_PASSWORD }}
+        id: media-test
         run: node scripts/test-editorial-staging-media.mjs
+      - name: Safe media test stage ${{ steps.media-test.outputs.stage || 'unknown' }}
+        if: always()
+        run: echo 'Non-secret media-test checkpoint is included in this step name.' >> "$GITHUB_STEP_SUMMARY"
 
   staging-preflight:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'

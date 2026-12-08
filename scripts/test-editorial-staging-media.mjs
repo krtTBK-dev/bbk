@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 
 const PROJECT_REF = 'xoilwpfffnhzemvftwxs';
 const APPROVAL = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
@@ -13,6 +14,11 @@ function required(name) {
   return value;
 }
 function fail(message) { throw new Error(message); }
+function mark(stage) {
+  if (!/^[a-z_]+$/.test(stage)) throw new Error('Invalid internal media test stage label.');
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `stage=${stage}\n`, { encoding: 'utf8' });
+  console.log(`STAGE: ${stage}`);
+}
 
 const configuredUrl = required('BBK_STAGING_SUPABASE_URL');
 const anonKey = required('BBK_STAGING_SUPABASE_ANON_KEY');
@@ -28,13 +34,14 @@ const emails = people.map(({ email }) => email.trim().toLowerCase());
 if (new Set(emails).size !== people.length || emails.includes('krtbukitkepayang@gmail.com')) {
   fail('The three test accounts must be distinct and must not use the reserved production identity.');
 }
+mark('preflight_ok');
 
 const chiefPath = `editorial/media-acceptance-chief-${randomUUID()}.png`;
 const assistantPath = `editorial/media-acceptance-assistant-${randomUUID()}.png`;
 const journalistPath = `editorial/media-acceptance-denied-${randomUUID()}.png`;
 const sessions = new Map();
-const createdPaths = new Set();
-let unexpectedJournalistUpload = false;
+// Register before each upload attempt so an ambiguous network timeout still triggers cleanup.
+const cleanupCandidates = new Set();
 let testFailure;
 
 async function api(path, { token, method = 'GET', body, contentType, extraHeaders = {} } = {}) {
@@ -77,12 +84,12 @@ function objectEndpoint(path, mode = '') {
   return `/storage/v1/object/${mode ? `${mode}/` : ''}${BUCKET}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 async function upload(token, path) {
+  cleanupCandidates.add(path);
   const response = await api(objectEndpoint(path), {
     token, method: 'POST', contentType: 'image/png', body: PNG,
     extraHeaders: { 'x-upsert': 'false' },
   });
   if (!response.ok) fail('An authorized editor could not upload its unique staging test object.');
-  createdPaths.add(path);
 }
 async function downloadMatches(token, path, expectedBytes, description) {
   const response = await api(objectEndpoint(path, 'authenticated'), { token });
@@ -108,13 +115,14 @@ function deletionConfirmed(body, path) {
 }
 async function assertDeleted(path, token) {
   const response = await api(objectEndpoint(path, 'authenticated'), { token });
-  if (response.ok) fail('A staging test object remained readable after deletion.');
+  if (response.ok || ![400, 404].includes(response.status)) fail('The staging test object deletion could not be confirmed.');
 }
 
 try {
   const chief = await signIn(people[0]);
   const assistant = await signIn(people[1]);
   const journalist = await signIn(people[2]);
+  mark('accounts_authenticated');
 
   for (const [role, token] of [['Chief Editor', chief], ['Assistant Chief Editor', assistant]]) {
     const list = await api(`/storage/v1/object/list/${BUCKET}`, {
@@ -123,10 +131,12 @@ try {
     });
     if (!list.ok) fail(`${role} could not list/read the staging media bucket.`);
   }
+  mark('editor_select_ok');
 
   await upload(chief, chiefPath);
   await upload(assistant, assistantPath);
   console.log('PASS: Chief Editor and Assistant Chief Editor uploaded separate unique image/png objects.');
+  mark('editor_uploads_ok');
 
   await downloadMatches(chief, chiefPath, PNG, 'Chief Editor');
   await downloadMatches(assistant, chiefPath, PNG, 'Assistant Chief Editor reading Chief-owned object');
@@ -137,6 +147,7 @@ try {
     fail('Public direct read did not return the staging test image bytes.');
   }
   console.log('PASS: both editors can read each other’s media; public direct read returns the image bytes.');
+  mark('editor_reads_ok');
 
   const chiefReplacement = Buffer.concat([PNG, Buffer.from('chief editor staging media update')]);
   const assistantReplacement = Buffer.concat([PNG, Buffer.from('assistant editor staging media update')]);
@@ -149,16 +160,14 @@ try {
   await update(chief, assistantPath, PNG, 'Chief Editor cross-editor update');
   await downloadMatches(assistant, assistantPath, PNG, 'Assistant Chief Editor after cross-editor update');
   console.log('PASS: both editors updated own and cross-editor objects; persisted bytes verified.');
+  mark('editor_updates_ok');
 
+  cleanupCandidates.add(journalistPath);
   const journalistUpload = await api(objectEndpoint(journalistPath), {
     token: journalist, method: 'POST', contentType: 'image/png', body: PNG,
     extraHeaders: { 'x-upsert': 'false' },
   });
-  if (journalistUpload.ok) {
-    unexpectedJournalistUpload = true;
-    createdPaths.add(journalistPath);
-    fail('Journalist unexpectedly uploaded to the editor-managed media bucket.');
-  }
+  if (journalistUpload.ok) fail('Journalist unexpectedly uploaded to the editor-managed media bucket.');
   const journalistUpdate = await api(objectEndpoint(chiefPath), {
     token: journalist, method: 'PUT', contentType: 'image/png', body: PNG,
     extraHeaders: { 'x-upsert': 'true' },
@@ -169,44 +178,52 @@ try {
     fail('Journalist unexpectedly deleted an editor-owned media object.');
   }
   console.log('PASS: journalist upload, update and delete are denied.');
+  mark('journalist_denied');
 
   const assistantDelete = await deleteObjects(assistant, [chiefPath]);
   if (!assistantDelete.response.ok || !deletionConfirmed(assistantDelete.body, chiefPath)) {
     fail('Assistant Chief Editor could not delete the Chief Editor test object.');
   }
-  createdPaths.delete(chiefPath);
+  cleanupCandidates.delete(chiefPath);
   await assertDeleted(chiefPath, chief);
 
   const chiefDelete = await deleteObjects(chief, [assistantPath]);
   if (!chiefDelete.response.ok || !deletionConfirmed(chiefDelete.body, assistantPath)) {
     fail('Chief Editor could not delete the Assistant Chief Editor test object.');
   }
-  createdPaths.delete(assistantPath);
+  cleanupCandidates.delete(assistantPath);
   await assertDeleted(assistantPath, assistant);
   console.log('PASS: each editor deleted the other editor’s object; both were unreadable after deletion.');
+  mark('editor_deletes_ok');
 } catch (error) {
   testFailure = error;
 } finally {
-  if (createdPaths.size > 0) {
+  if (cleanupCandidates.size > 0) {
     const chief = sessions.get('chief_editor');
     if (!chief) {
-      console.error('CLEANUP FAILURE: staging test objects exist but no Chief Editor session is available to remove them.');
+      console.error('CLEANUP FAILURE: staging test objects may exist but no Chief Editor session is available to verify/remove them.');
       testFailure ??= new Error('Staging media cleanup could not authenticate the Chief Editor.');
     } else {
-      try {
-        const paths = [...createdPaths];
-        const cleanup = await deleteObjects(chief, paths);
-        if (!cleanup.response.ok || paths.some((path) => !deletionConfirmed(cleanup.body, path))) {
-          console.error('CLEANUP FAILURE: staging test object removal was not confirmed; manually remove only this run’s random media-acceptance object paths.');
-          testFailure ??= new Error('Staging media cleanup was not confirmed.');
-        } else {
-          createdPaths.clear();
-          unexpectedJournalistUpload = false;
-          console.log('PASS: unique staging test object cleanup confirmed.');
+      let cleanupComplete = true;
+      for (const path of cleanupCandidates) {
+        try {
+          await deleteObjects(chief, [path]);
+          const check = await api(objectEndpoint(path, 'authenticated'), { token: chief });
+          if (check.ok || ![400, 404].includes(check.status)) {
+            cleanupComplete = false;
+          } else {
+            cleanupCandidates.delete(path);
+          }
+        } catch {
+          cleanupComplete = false;
         }
-      } catch {
-        console.error('CLEANUP FAILURE: staging test object removal could not be confirmed; manually remove only this run’s random media-acceptance object paths.');
+      }
+      if (!cleanupComplete || cleanupCandidates.size > 0) {
+        console.error('CLEANUP FAILURE: staging test object absence was not confirmed; manually inspect only this run’s random media-acceptance object paths.');
         testFailure ??= new Error('Staging media cleanup was not confirmed.');
+      } else {
+        console.log('PASS: staging media test cleanup confirmed; all attempted object paths are absent.');
+        mark('cleanup_ok');
       }
     }
   }
