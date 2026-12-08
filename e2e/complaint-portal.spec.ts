@@ -38,7 +38,7 @@ test('public complaint persistence, private status, editor response history and 
     const page = await context.newPage();
     await page.goto('/login');
     await page.getByRole('textbox', { name: 'E-mel rasmi', exact: true }).fill(account.email);
-    await page.getByRole('textbox', { name: 'Kata laluan', exact: true }).fill(account.password);
+    await page.getByLabel('Kata laluan', { exact: true }).fill(account.password);
     await page.getByRole('button', { name: 'Log Masuk', exact: true }).click();
     if (account.role === 'journalist') await expect(page).toHaveURL(/\/journalist(?:\?.*)?$/);
     else await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
