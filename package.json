@@ -33,7 +33,7 @@
     "test:editorial:auth-outbox": "node --experimental-strip-types scripts/test-editorial-auth-outbox.mjs",
     "test:editorial:outbox-cron": "node scripts/test-editorial-outbox-cron.mjs",
     "test:editorial:complaints": "node --experimental-strip-types scripts/test-editorial-complaints.mjs",
-    "test:e2e:staging-complaint": "node scripts/test-editorial-staging-complaints.mjs",
+    "test:e2e:staging-complaint": "playwright test --config=playwright.config.ts e2e/complaint-portal.spec.ts",
     "test:editorial:supabase-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs",
     "test:acceptance:local": "npm run test:migration && npm run test:e2e:public"
   },

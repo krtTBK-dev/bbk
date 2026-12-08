@@ -214,7 +214,6 @@ async function main() {
   const supabaseUrl = parseHttpsUrl('BBK_E2E_SUPABASE_URL', required('BBK_E2E_SUPABASE_URL'));
   const expectedRef = required('BBK_E2E_PROJECT_REF');
   const expectedWorkerName = required('BBK_E2E_EXPECTED_WORKER_NAME');
-  const expectedEmailFrom = 'krtbukitkepayang@gmail.com';
   const anonKey = required('BBK_E2E_SUPABASE_ANON_KEY');
   const recoveryServiceKey = required('BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY');
   assertServiceRoleKeyClaims(recoveryServiceKey, expectedRef);
@@ -252,7 +251,7 @@ async function main() {
     if (!appIdentity.response.ok) throw new Error('Refusing E2E: the deployed application identity endpoint is unavailable.');
     assertEditorialAppRuntimeIdentity(appIdentity.body, {
       expectedProjectRef: expectedRef, appHost: appUrl.host, productionProjectRef: productionRef,
-      expectedWorkerName, expectedEmailProvider: 'apps_script_gmail', expectedEmailFrom,
+      expectedWorkerName,
     });
   }
 
@@ -330,6 +329,8 @@ async function main() {
         BBK_E2E_SUPABASE_ANON_KEY: anonKey,
         BBK_E2E_EDITOR_EMAIL: email,
         BBK_E2E_EDITOR_PASSWORD: password,
+        BBK_E2E_JOURNALIST_EMAIL: required('BBK_E2E_JOURNALIST_EMAIL'),
+        BBK_E2E_JOURNALIST_PASSWORD: required('BBK_E2E_JOURNALIST_PASSWORD'),
         BBK_E2E_RUN_ID: runId,
         BBK_E2E_CATEGORY_SNAPSHOT: JSON.stringify(categorySnapshot),
       };

@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { signOutAction } from '@/app/auth/actions';
 
 type ArticleRow = { id: string; slug: string; status: string; payload: Record<string, unknown>; updated_at: string };
 type Category = { id: string; slug: string; name: string; active: boolean };
@@ -95,7 +97,7 @@ export function JournalistWorkspace() {
   }
 
   return <div className="journalist-workspace">
-    <header className="journalist-workspace-head"><div><span className="eyebrow">WARTAWAN</span><h1>Ruang kerja artikel</h1><p>Anda hanya boleh melihat dan mengubah artikel milik sendiri. Kelulusan dan penerbitan dilakukan oleh editor.</p></div><button className="button admin-primary-button" type="button" onClick={startNew}>Artikel baharu</button></header>
+    <header className="journalist-workspace-head"><div><span className="eyebrow">WARTAWAN</span><h1>Ruang kerja artikel</h1><p>Anda hanya boleh melihat dan mengubah artikel milik sendiri. Kelulusan dan penerbitan dilakukan oleh editor.</p><div className="journalist-session-actions"><Link href="/">Lihat portal awam</Link><form action={signOutAction}><button className="button admin-secondary-button" type="submit">Log keluar</button></form></div></div><button className="button admin-primary-button" type="button" onClick={startNew}>Artikel baharu</button></header>
     {error && <p role="alert" className="form-inline-error">{error}</p>}{notice && <p role="status" className="form-inline-success">{notice}</p>}
     {editingId && <section className="admin-panel journalist-article-form">
       <h2>{articles.some((row) => row.id === editingId) ? 'Sunting draf' : 'Draf baharu'}</h2>

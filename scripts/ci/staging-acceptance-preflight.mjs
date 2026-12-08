@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { assertStagingExecutionGate, OFFICIAL_GMAIL_ACCOUNT, STAGING_PROJECT_REF, STAGING_WORKER_NAME } from '../../lib/editorial/staging-execution-gate.mjs';
-import { createEmailSender, getEmailProviderConfiguration, EmailDeliveryError } from '../../lib/editorial/email-provider.ts';
+import { assertStagingExecutionGate, STAGING_PROJECT_REF, STAGING_WORKER_NAME } from '../../lib/editorial/staging-execution-gate.mjs';
 
 const APPROVAL = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
 const PRODUCTION_IDENTITY = 'krtbukitkepayang@gmail.com';
@@ -38,7 +37,6 @@ async function safeFetch(url, options, label) {
 const appUrl = required('BBK_STAGING_APP_URL');
 const stagingAppHost = required('BBK_STAGING_APP_HOST');
 const productionAppHosts = required('BBK_PRODUCTION_APP_HOSTS').split(',');
-const productionEmailDomains = required('BBK_PRODUCTION_EMAIL_DOMAINS').split(',');
 const supabaseUrl = required('BBK_STAGING_SUPABASE_URL');
 const anonKey = required('BBK_STAGING_SUPABASE_ANON_KEY');
 const serviceRoleKey = required('BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY');
@@ -49,9 +47,6 @@ const cloudflareAccountId = required('BBK_STAGING_CLOUDFLARE_ACCOUNT_ID');
 const outboxSecret = required('BBK_STAGING_EDITORIAL_OUTBOX_SECRET');
 const bootstrapSecret = required('BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET');
 const operatorSecret = required('BBK_STAGING_EDITORIAL_OPERATOR_SECRET');
-const gmailAppsScriptUrl = required('BBK_STAGING_GMAIL_APPS_SCRIPT_URL');
-const gmailAppsScriptSecret = required('BBK_STAGING_GMAIL_APPS_SCRIPT_SECRET');
-const emailProvider = required('BBK_EMAIL_PROVIDER').toLowerCase();
 const people = [
   { role: 'chief_editor', email: required('BBK_STAGING_CHIEF_TEST_EMAIL'), password: required('BBK_STAGING_CHIEF_TEST_PASSWORD') },
   { role: 'assistant_chief_editor', email: required('BBK_STAGING_ASSISTANT_TEST_EMAIL'), password: required('BBK_STAGING_ASSISTANT_TEST_PASSWORD') },
@@ -68,16 +63,6 @@ for (const secret of [outboxSecret, bootstrapSecret, operatorSecret]) {
   if (Buffer.byteLength(secret, 'utf8') < 32) fail('An internal staging worker secret is shorter than 32 bytes.');
 }
 if (new Set([outboxSecret, bootstrapSecret, operatorSecret]).size !== 3) fail('Internal staging secrets must be distinct.');
-if (emailProvider !== 'apps_script_gmail') fail('Staging notifications must use the Gmail Apps Script adapter.');
-if (Buffer.byteLength(gmailAppsScriptSecret, 'utf8') < 32) fail('Gmail Apps Script shared secret is shorter than 32 bytes.');
-if (gmailAppsScriptSecret === serviceRoleKey || gmailAppsScriptSecret === anonKey) fail('Gmail and Supabase credentials must be separate secrets.');
-const gmailConfiguration = getEmailProviderConfiguration({
-  ...process.env,
-  BBK_EMAIL_PROVIDER: emailProvider,
-  BBK_GMAIL_APPS_SCRIPT_URL: gmailAppsScriptUrl,
-  BBK_GMAIL_APPS_SCRIPT_SECRET: gmailAppsScriptSecret,
-});
-if (gmailConfiguration.provider !== 'apps_script_gmail') fail('Gmail Apps Script configuration did not resolve to the approved provider.');
 assertKeyClaims(anonKey, 'anon', 'Staging publishable/anon key');
 assertKeyClaims(serviceRoleKey, 'service_role', 'Staging service-role key');
 
@@ -87,13 +72,9 @@ const gateConfig = {
   productionAppHosts,
   workerEnvironment: 'staging', expectedWorkerName: STAGING_WORKER_NAME, actualWorkerName: STAGING_WORKER_NAME,
   authRedirectUri: `${new URL(appUrl).origin}/auth/callback`,
-  emailProvider,
-  gmailAppsScriptUrl,
-  gmailAccount: OFFICIAL_GMAIL_ACCOUNT,
-  productionEmailDomains,
 };
 
-// Confirm the exact account, active token, and already-deployed staging script without writes.
+// Confirm the scoped Cloudflare account/token and existing staging Worker without writes.
 const cfVerify = await safeFetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
   headers: { Authorization: `Bearer ${cloudflareToken}` },
 }, 'Cloudflare token verification');
@@ -121,9 +102,6 @@ const authConfig = authConfigResult.body;
 if (authConfig.disable_signup !== true || authConfig.external_email_enabled !== true || authConfig.mailer_autoconfirm !== false) {
   fail('Staging Auth signup/email confirmation settings do not match the closed-signup acceptance policy.');
 }
-
-// Sender preflight is intentionally a real Apps Script/Gmail delivery, not a mocked provider check.
-// It is performed after the read-only configuration, identity and Storage policy checks below.
 
 // Validate both API keys against this project using non-mutating, zero-row reads.
 const anonProbe = await safeFetch(`${supabaseUrl}/rest/v1/public_editorial_categories?select=id&limit=0`, {
@@ -240,25 +218,5 @@ try {
 }
 if (storageFailure) throw storageFailure;
 
-const gmailTestId = `bbk-staging-${randomUUID()}`;
-let gmailSmokeReceipt;
-try {
-  const sender = createEmailSender(gmailConfiguration);
-  gmailSmokeReceipt = await sender.sendSmokeTest({
-    idempotencyKey: `bbk-staging-gmail-smoke-${gmailTestId}`,
-    testId: gmailTestId,
-  });
-} catch (error) {
-  const code = error instanceof EmailDeliveryError ? error.code : 'gmail_smoke_failed';
-  fail(`Gmail Apps Script real-delivery smoke test failed (${code}); no Worker deployment was performed.`);
-}
-const gmailSmokeTest = {
-  ok: true,
-  account: OFFICIAL_GMAIL_ACCOUNT,
-  recipient: OFFICIAL_GMAIL_ACCOUNT,
-  messageId: gmailSmokeReceipt.providerMessageId,
-  testId: gmailTestId,
-};
-const acceptanceGate = assertStagingExecutionGate({ ...gateConfig, authConfig, gmailSmokeTest });
-pass(`Gmail Apps Script sent a real staging test to ${OFFICIAL_GMAIL_ACCOUNT}; test_id=${gmailTestId}; receipt=${gmailSmokeReceipt.providerMessageId}`);
-pass(`predeploy configuration gate passed (${acceptanceGate.projectRef}, ${acceptanceGate.workerName}, Gmail account and exact staging callbacks); no Worker deployment performed by this script`);
+const acceptanceGate = assertStagingExecutionGate({ ...gateConfig, authConfig });
+pass(`predeploy configuration gate passed (${acceptanceGate.projectRef}, ${acceptanceGate.workerName}, staging Auth callbacks and denylist); no mutation or Worker deployment performed by this script`);

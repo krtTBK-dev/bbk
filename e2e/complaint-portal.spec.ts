@@ -1,0 +1,138 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { test, expect } from '@playwright/test';
+
+const appUrlText = process.env.BBK_COMPLAINT_E2E_APP_URL ?? '';
+const supabaseUrlText = process.env.BBK_COMPLAINT_E2E_SUPABASE_URL ?? '';
+const projectRef = process.env.BBK_COMPLAINT_E2E_PROJECT_REF ?? '';
+const anonKey = process.env.BBK_COMPLAINT_E2E_ANON_KEY ?? '';
+const serviceKey = process.env.BBK_COMPLAINT_E2E_SERVICE_ROLE_KEY ?? '';
+const approval = process.env.BBK_COMPLAINT_E2E_MUTATION_APPROVAL ?? '';
+const productionHosts = (process.env.BBK_COMPLAINT_E2E_PRODUCTION_HOSTS ?? '').split(',').map((value) => value.trim().toLowerCase());
+const accounts = [
+  { role: 'chief_editor', email: process.env.BBK_STAGING_CHIEF_TEST_EMAIL ?? '', password: process.env.BBK_STAGING_CHIEF_TEST_PASSWORD ?? '' },
+  { role: 'assistant_chief_editor', email: process.env.BBK_STAGING_ASSISTANT_TEST_EMAIL ?? '', password: process.env.BBK_STAGING_ASSISTANT_TEST_PASSWORD ?? '' },
+  { role: 'journalist', email: process.env.BBK_STAGING_JOURNALIST_TEST_EMAIL ?? '', password: process.env.BBK_STAGING_JOURNALIST_TEST_PASSWORD ?? '' },
+];
+const target = (() => { try { return { app: new URL(appUrlText), supabase: new URL(supabaseUrlText) }; } catch { return null; } })();
+const validTarget = approval === 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET'
+  && projectRef === 'xoilwpfffnhzemvftwxs' && target?.app.protocol === 'https:'
+  && target?.supabase.toString().replace(/\/$/, '') === `https://${projectRef}.supabase.co`
+  && !productionHosts.includes(target.app.hostname.toLowerCase())
+  && accounts.every((account) => account.email && account.password)
+  && new Set(accounts.map((account) => account.email.toLowerCase())).size === 3
+  && accounts.every((account) => account.email.toLowerCase() !== 'krtbukitkepayang@gmail.com')
+  && anonKey.length > 0 && serviceKey.length > 40;
+
+test.skip(!validTarget, 'Complaint E2E requires the exact approved staging Supabase project, three staging-only roles and mutation approval.');
+
+test('public complaint persistence, private status, editor response history and role-based inbox access', async ({ browser, request }) => {
+  if (!target) throw new Error('Staging target URL is invalid.');
+  const marker = `BBK browser complaint ${randomUUID()}`;
+  let referenceNumber = '';
+  let complaintId = '';
+  const accessCodeHash = (code: string) => createHash('sha256').update(code).digest('hex');
+  const serviceHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
+  const anonPage = await browser.newPage({ baseURL: target.app.origin });
+  const staffContext = async (account: typeof accounts[number]) => {
+    const context = await browser.newContext({ baseURL: target!.app.origin });
+    const page = await context.newPage();
+    await page.goto('/login');
+    await page.getByLabel('E-mel rasmi').fill(account.email);
+    await page.getByLabel('Kata laluan').fill(account.password);
+    await page.getByRole('button', { name: 'Log Masuk' }).click();
+    if (account.role === 'journalist') await expect(page).toHaveURL(/\/journalist(?:\?.*)?$/);
+    else await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
+    return { context, page };
+  };
+
+  try {
+    await anonPage.goto('/aduan');
+    await anonPage.getByLabel('Nama / inisial').fill('Penduduk ujian browser');
+    await anonPage.getByLabel('E-mel / nombor hubungan').fill('browser-test@invalid.example');
+    await anonPage.getByLabel('Isu ringkas').fill(marker);
+    await anonPage.getByLabel('Butiran').fill(`Mesej sintetik untuk menguji portal staging. ${marker}`);
+    await anonPage.getByRole('button', { name: 'Hantar aduan kepada editor' }).click();
+    await expect(anonPage.getByRole('heading', { name: 'Aduan disimpan' })).toBeVisible();
+    referenceNumber = (await anonPage.locator('.complaint-reference dd').nth(0).innerText()).trim();
+    const accessCode = (await anonPage.locator('.complaint-reference dd code').innerText()).trim();
+    expect(referenceNumber).toMatch(/^BBK-[0-9]{4}-[0-9]{8}$/);
+    expect(accessCode).toMatch(/^[A-Za-z0-9_-]{40,64}$/);
+
+    const persisted = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=id,reference_number,access_code_hash,name,contact,subject,message,status&reference_number=eq.${encodeURIComponent(referenceNumber)}`, { headers: serviceHeaders });
+    expect(persisted.ok()).toBeTruthy();
+    const rows = await persisted.json();
+    expect(rows).toHaveLength(1);
+    complaintId = rows[0].id;
+    expect(rows[0].access_code_hash).toBe(accessCodeHash(accessCode));
+    expect(rows[0].subject).toBe(marker);
+
+    await anonPage.getByLabel('Nombor rujukan').fill(referenceNumber);
+    await anonPage.getByLabel('Kod akses').fill(accessCode);
+    await anonPage.getByRole('button', { name: 'Semak status' }).click();
+    await expect(anonPage.getByText('Status:', { exact: false })).toBeVisible();
+    const publicLookup = await anonPage.evaluate(async ({ referenceNumber: ref, accessCode: code }) => {
+      const response = await fetch('/api/editorial/complaints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lookup', referenceNumber: ref, accessCode: code }) });
+      return { status: response.status, body: await response.json() };
+    }, { referenceNumber, accessCode });
+    expect(publicLookup.status).toBe(200);
+    expect(publicLookup.body.complaint).not.toHaveProperty('name');
+    expect(publicLookup.body.complaint).not.toHaveProperty('contact');
+    expect(publicLookup.body.complaint).not.toHaveProperty('message');
+    const wrongCode = await anonPage.evaluate(async (ref) => {
+      const response = await fetch('/api/editorial/complaints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lookup', referenceNumber: ref, accessCode: 'A'.repeat(43) }) });
+      return response.status;
+    }, referenceNumber);
+    expect(wrongCode).toBe(404);
+    expect(await anonPage.evaluate(async () => (await fetch('/api/editorial/complaints')).status)).toBe(403);
+
+    const chief = await staffContext(accounts[0]);
+    await chief.page.getByRole('button', { name: 'Aduan & maklum balas' }).click();
+    const complaintItem = chief.page.getByRole('button', { name: new RegExp(marker) });
+    await expect(complaintItem).toBeVisible();
+    await expect(chief.page.getByText(/1 baharu/)).toBeVisible();
+    await complaintItem.click();
+    await chief.page.getByLabel('Jawapan kepada pengadu').fill('Terima kasih. Aduan ini sedang disemak oleh editor.');
+    await chief.page.getByLabel('Status').selectOption('reviewing');
+    await chief.page.getByRole('button', { name: 'Simpan tindakan' }).click();
+    await expect(chief.page.getByText('Jawapan kepada pengadu')).toBeVisible();
+    await chief.context.close();
+
+    const assistant = await staffContext(accounts[1]);
+    await assistant.page.getByRole('button', { name: 'Aduan & maklum balas' }).click();
+    await assistant.page.getByRole('button', { name: new RegExp(marker) }).click();
+    await assistant.page.getByLabel(/Jenis rekod/).selectOption('internal_note');
+    await assistant.page.getByLabel('Nota dalaman').fill('Nota ujian dalaman: susulan disahkan.');
+    await assistant.page.getByRole('button', { name: 'Simpan tindakan' }).click();
+    await expect(assistant.page.getByText('Nota ujian dalaman: susulan disahkan.')).toBeVisible();
+    await assistant.context.close();
+
+    await anonPage.reload();
+    await anonPage.getByLabel('Nombor rujukan').fill(referenceNumber);
+    await anonPage.getByLabel('Kod akses').fill(accessCode);
+    await anonPage.getByRole('button', { name: 'Semak status' }).click();
+    await expect(anonPage.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.')).toBeVisible();
+    await expect(anonPage.getByText('Nota ujian dalaman: susulan disahkan.')).toHaveCount(0);
+    await expect(anonPage.getByText(/Sedang disemak/)).toBeVisible();
+
+    const journalist = await staffContext(accounts[2]);
+    const journalistAttempt = await journalist.page.evaluate(async () => (await fetch('/api/editorial/complaints')).status);
+    expect(journalistAttempt).toBe(403);
+    await expect(journalist.page.getByRole('button', { name: 'Aduan & maklum balas' })).toHaveCount(0);
+    await journalist.context.close();
+
+    const history = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,actor_role,status_from,status_to&complaint_id=eq.${encodeURIComponent(complaintId)}&order=created_at.asc`, { headers: serviceHeaders });
+    expect(history.ok()).toBeTruthy();
+    const events = await history.json();
+    expect(events.map((item: { event_type: string }) => item.event_type)).toEqual(['public_reply', 'internal_note']);
+    expect(events.map((item: { actor_role: string }) => item.actor_role)).toEqual(['chief_editor', 'assistant_chief_editor']);
+    expect(events.map((item: { visibility: string }) => item.visibility)).toEqual(['public', 'internal']);
+    console.log(`PASS browser → staging API → Supabase complaint workflow; reference=${referenceNumber}; public access and staff privacy/RBAC verified`);
+  } finally {
+    await anonPage.close();
+    if (complaintId) {
+      await request.delete(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?complaint_id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
+      const removed = await request.delete(`${target.supabase.origin}/rest/v1/editorial_complaints?id=eq.${encodeURIComponent(complaintId)}`, { headers: { ...serviceHeaders, Prefer: 'return=minimal' } });
+      if (!removed.ok()) throw new Error('Synthetic staging complaint cleanup failed; preserve the test reference for recovery.');
+    }
+  }
+});

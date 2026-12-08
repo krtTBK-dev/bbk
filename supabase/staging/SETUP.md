@@ -4,7 +4,7 @@
 
 All live operations in this runbook are pinned to Supabase project `xoilwpfffnhzemvftwxs` (`bbk-staging`, `ap-southeast-1`) and Worker `bbk-editorial-staging`. Production is outside this work and must not be deployed, migrated, or used for test data.
 
-Read-only project checks confirm the staging migrations through `20261208051151_bbk_newsroom_media_editor_policies` are recorded, and the three distinct staging identities have exactly one active role each: `chief_editor`, `assistant_chief_editor`, and `journalist`. The complaint/Gmail migration `20261208060000_bbk_complaints_gmail_notifications.sql` is prepared in this branch but is not yet applied; the approved staging deployment workflow applies it only after local tests pass. Do not create or overwrite accounts unless a separate, reviewed staging task requires it.
+Read-only project checks confirm the staging migrations through `20261208051151_bbk_newsroom_media_editor_policies` are recorded, and the three distinct staging identities have exactly one active role each: `chief_editor`, `assistant_chief_editor`, and `journalist`. The new public complaint portal migration `20261208060000_bbk_public_complaint_portal.sql` is prepared in this branch but is not yet applied. It is gated behind live staging preflight and local acceptance checks. Do not create or overwrite accounts unless a separate, reviewed staging task requires it.
 
 ## Storage policies — applied through versioned migration
 
@@ -30,8 +30,6 @@ Store configuration only in the repository environment—never in source files o
 - `BBK_STAGING_APP_URL` — HTTPS origin of the dedicated staging Worker.
 - `BBK_STAGING_APP_HOST` — exact hostname of that URL; it must match the existing Auth Site URL and callbacks.
 - `BBK_PRODUCTION_APP_HOSTS` — comma-separated production hostname denylist.
-- `BBK_PRODUCTION_EMAIL_DOMAINS` — keep exactly `gmail.com` in the production sender-domain denylist.
-- `BBK_STAGING_GMAIL_APPS_SCRIPT_URL` — deployed Apps Script web-app URL ending in `/exec`; the script must run as `krtbukitkepayang@gmail.com`.
 
 **Secrets**
 
@@ -40,26 +38,18 @@ Store configuration only in the repository environment—never in source files o
 - `BBK_STAGING_MUTATION_APPROVAL` — exact value `I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET`.
 - `BBK_STAGING_CLOUDFLARE_API_TOKEN` and `BBK_STAGING_CLOUDFLARE_ACCOUNT_ID` — scoped to the dedicated staging Worker/account.
 - `BBK_STAGING_EDITORIAL_OUTBOX_SECRET`, `BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET`, and `BBK_STAGING_EDITORIAL_OPERATOR_SECRET` — distinct staging Worker secrets.
-- `BBK_STAGING_GMAIL_APPS_SCRIPT_SECRET` — at least 32 bytes; set the identical value in Apps Script Project Settings → Script Properties as `BBK_GMAIL_APPS_SCRIPT_SECRET`. Never commit or print it.
 - `BBK_STAGING_CHIEF_TEST_EMAIL` / `PASSWORD`, `BBK_STAGING_ASSISTANT_TEST_EMAIL` / `PASSWORD`, and `BBK_STAGING_JOURNALIST_TEST_EMAIL` / `PASSWORD` — three distinct confirmed non-production identities with their matching active roles.
 
 Use the same `BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY` for provisioning and recovery. Do not create separate service-role values for the two purposes.
 
 
-## Apps Script authentication status and safe next step
+## Public complaint portal (no email dependency)
 
-The Apps Script API toggle being **On** is necessary but does not authorize this workspace to create or deploy a project. The previously attempted `clasp login` used an OAuth redirect to `localhost`; that process was stopped and the repository setup script that invoked it has been removed.
-
-The supported `clasp` alternatives were checked against the installed `@google/clasp` 3.4.1 documentation:
-
-- `clasp login --no-localhost` avoids the localhost callback, but requires copying the OAuth authorization code into the CLI. That still requires terminal interaction and exposes a credential to the CLI, so it does not satisfy the stated user constraints.
-- `clasp --adc` is documented by `clasp` as **experimental/not working** for service accounts; service accounts cannot own Apps Script projects and need explicit project sharing. It is not an acceptable production setup path here.
-- A custom OAuth client or service-account-based deployment would require additional Google Cloud credentials and configuration, and is not a browser-only approval flow in the current Arena tools.
-- The connected Gmail/Drive tools do not expose Apps Script project creation, source upload, or deployment. No Apps Script connector is available in this session.
-
-Therefore there is currently **no verified method in this Arena session** that both deploys the checked-in script and meets all constraints (browser-only user approval, no terminal, no manual code edits, no credential disclosure). Do not run the staging workflow until a supported Apps Script authorization/deployment path exists. No Apps Script project, Script Property, GitHub Apps Script secret, or `/exec` URL has been configured through this workspace.
-
-Once a supported deployment route is available, the required app configuration remains: deploy as `krtbukitkepayang@gmail.com`; authorize the Gmail scope; store `BBK_GMAIL_APPS_SCRIPT_SECRET` in Script Properties; set GitHub Environment variable `BBK_STAGING_GMAIL_APPS_SCRIPT_URL` and matching secret `BBK_STAGING_GMAIL_APPS_SCRIPT_SECRET`. Never send secret values in chat. Only then run the staging-only preflight, confirm the real Gmail smoke message, apply the complaint migration, deploy the staging Worker, and run complaint E2E—in that order.
+- Public submissions use a same-origin API and are written server-side to `editorial_complaints`. The database assigns a human-readable `BBK-YYYY-########` reference. The record remains stored independently of any notification service.
+- A random high-entropy access code is returned once to the complainant; only its SHA-256 hash is stored. Public status lookup requires both the reference and code and returns only the subject, status, timestamps and communications explicitly marked public. It never returns complainant identity, contact details, original message, internal notes or staff metadata.
+- Public/anonymous and authenticated client roles have no direct table privileges. Server APIs use the service-role credential only after an editor session is verified; journalist requests are rejected. Both Chief Editor and Assistant Chief Editor can use the inbox and manage status/replies.
+- Replies, internal notes and status changes are committed atomically by a service-only Postgres function and retained in a communication history. Internal notes are never included in public status responses. The editor inbox polls for open complaints and displays a count indicator without relying on email.
+- Migration application is not authorized until target validation, live read-only preflight, local SQL/RBAC tests and workflow checks pass. The workflow then runs the new browser/API/Supabase acceptance after staging deployment and cleans only its synthetic record.
 
 ## Manual workflow operations
 

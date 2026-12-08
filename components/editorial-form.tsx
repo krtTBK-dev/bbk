@@ -16,8 +16,9 @@ export function EditorialForm({ type }: { type: FormKind }) {
   const [form, setForm] = useState({ name: '', contact: '', subject: type === 'correction' ? presetArticle : '', message: '', articleSlug: presetArticle });
   const [emailHref, setEmailHref] = useState('');
   const [submissionKey, setSubmissionKey] = useState('');
+  const [complaintAccessCode, setComplaintAccessCode] = useState('');
   const [complaintSubmitting, setComplaintSubmitting] = useState(false);
-  const [complaintResult, setComplaintResult] = useState<'sent' | 'queued' | 'failed' | null>(null);
+  const [complaintResult, setComplaintResult] = useState<{ referenceNumber: string; accessCode: string } | null>(null);
   const [complaintError, setComplaintError] = useState('');
   const [website, setWebsite] = useState('');
   const config: Record<FormKind, { title: string; name: string; subject: string; placeholder: string }> = {
@@ -39,19 +40,23 @@ export function EditorialForm({ type }: { type: FormKind }) {
       setComplaintSubmitting(true);
       setComplaintError('');
       const key = submissionKey || crypto.randomUUID();
+      const random = crypto.getRandomValues(new Uint8Array(32)).reduce((value, byte) => value + String.fromCharCode(byte), '');
+      const code = complaintAccessCode || btoa(random).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
       setSubmissionKey(key);
+      setComplaintAccessCode(code);
       try {
         const response = await fetch('/api/editorial/complaints', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            submissionKey: key, name: form.name, contact: form.contact, subject: form.subject,
+            submissionKey: key, accessCode: code, name: form.name, contact: form.contact, subject: form.subject,
             message: form.message, website,
           }),
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || result.accepted !== true) throw new Error(result.error || 'Aduan tidak dapat dihantar. Cuba lagi.');
-        setComplaintResult(result.notificationStatus === 'sent' ? 'sent' : result.notificationStatus === 'failed' ? 'failed' : 'queued');
+        if (typeof result.referenceNumber !== 'string') throw new Error('Aduan diterima tetapi nombor rujukan tidak dapat dipaparkan. Hubungi editor dengan kod penghantaran asal.');
+        setComplaintResult({ referenceNumber: result.referenceNumber, accessCode: result.accessCode || code });
       } catch (error) {
         setComplaintError(error instanceof Error ? error.message : 'Aduan tidak dapat dihantar. Cuba lagi.');
       } finally {
@@ -77,11 +82,9 @@ export function EditorialForm({ type }: { type: FormKind }) {
     <div className="form-success">
       <CheckCircle2 size={38} />
       <h2>Aduan disimpan</h2>
-      <p>{complaintResult === 'sent'
-        ? 'Aduan anda telah disimpan dalam pangkalan data dan notifikasi e-mel dihantar kepada editor BBK.'
-        : complaintResult === 'queued'
-          ? 'Aduan anda telah disimpan. Notifikasi e-mel sedang menunggu penghantaran semula secara automatik.'
-          : 'Aduan anda tetap disimpan dalam pangkalan data walaupun notifikasi e-mel gagal. Editor boleh menyemak rekod dan mengambil tindakan.'}</p>
+      <p>Aduan anda telah disimpan untuk tindakan editor. Simpan kedua-dua maklumat ini secara sulit—kod akses tidak boleh dipulihkan jika hilang.</p>
+      <dl className="complaint-reference"><dt>Nombor rujukan</dt><dd>{complaintResult.referenceNumber}</dd><dt>Kod akses peribadi</dt><dd><code>{complaintResult.accessCode}</code></dd></dl>
+      <button type="button" className="button button-secondary" onClick={() => navigator.clipboard?.writeText(`${complaintResult.referenceNumber}\n${complaintResult.accessCode}`)}>Salin butiran semakan</button>
     </div>
   );
 
@@ -96,7 +99,7 @@ export function EditorialForm({ type }: { type: FormKind }) {
 
   return (
     <form className="editorial-form" onSubmit={submit}>
-      <div className="local-form-warning"><AlertCircle size={20} /><div><strong>{complaint ? 'Aduan dihantar secara selamat' : 'Penghantaran melalui e-mel'}</strong><p>{complaint ? 'Aduan disimpan dalam Supabase dahulu. Notifikasi dihantar melalui Gmail rasmi kepada editor; jika e-mel gagal, aduan kekal disimpan dan penghantaran akan dicuba semula.' : 'Laman ini tidak menyimpan atau menghantar kandungan borang. Butang akan membuka aplikasi e-mel anda untuk dihantar sendiri kepada editor.'}</p></div></div>
+      <div className="local-form-warning"><AlertCircle size={20} /><div><strong>{complaint ? 'Aduan disimpan dengan sulit' : 'Penghantaran melalui e-mel'}</strong><p>{complaint ? 'Aduan disimpan dalam Supabase. Editor akan menyemak melalui panel newsroom; simpan nombor rujukan dan kod akses untuk melihat status serta jawapan.' : 'Laman ini tidak menyimpan atau menghantar kandungan borang. Butang akan membuka aplikasi e-mel anda untuk dihantar sendiri kepada editor.'}</p></div></div>
       {complaint && <label className="editorial-honeypot" aria-hidden="true">Jangan isi ruangan ini<input tabIndex={-1} autoComplete="off" value={website} onChange={(event) => setWebsite(event.target.value)} /></label>}
       <h2>{text.title}</h2>
       {complaintError && <p role="alert" className="form-error">{complaintError}</p>}
@@ -106,7 +109,7 @@ export function EditorialForm({ type }: { type: FormKind }) {
       <label>Butiran<textarea value={form.message} onChange={(event) => update('message', event.target.value)} placeholder={text.placeholder} required rows={7} maxLength={3000} /></label>
       <div className="form-consent"><LockKeyhole size={16} /><p>{complaint ? 'Elakkan kata laluan, nombor pengenalan dan butiran peribadi pihak lain. Hantar hanya maklumat yang diperlukan untuk editor menyemak aduan.' : 'Elakkan kata laluan, nombor pengenalan dan maklumat kewangan. Jika perlu melampirkan dokumen, tambahkannya sendiri dalam aplikasi e-mel selepas ia dibuka.'}</p></div>
       <button type="submit" className="button button-primary" disabled={complaintSubmitting}><Send size={16} /> {complaint ? complaintSubmitting ? 'Menyimpan aduan…' : 'Hantar aduan kepada editor' : 'Buka aplikasi e-mel'}</button>
-      <p className="text-link">E-mel penerima: {EDITOR_EMAIL}</p>
+      {!complaint && <p className="text-link">E-mel penerima: {EDITOR_EMAIL}</p>}
     </form>
   );
 }
