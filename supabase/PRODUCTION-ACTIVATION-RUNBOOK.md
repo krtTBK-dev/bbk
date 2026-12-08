@@ -8,12 +8,13 @@ Owner meluluskan release production terus untuk portal komuniti. **Tiada staging
 
 ### Kontrak production MVP
 
-- Release production menggunakan Ketua Editor sahaja dan baseline `0004_editorial_baseline_hardened.sql`. Production mesti menetapkan `BBK_EDITORIAL_RBAC_V2=false`; code mengesahkan akses Chief melalui role-only query kerana baseline tidak mempunyai kolum `status`.
+- Fasa pengurusan editorial seterusnya menggunakan Ketua Editor sahaja dan baseline `0004_editorial_baseline_hardened.sql`. Apabila diaktifkan, production mesti menetapkan `BBK_EDITORIAL_RBAC_V2=false`; code mengesahkan akses Chief melalui role-only query kerana baseline tidak mempunyai kolum `status`. Public-only release semasa belum mengaktifkan backend editor.
 - Team, journalist, onboarding, bootstrap, status-management dan outbox fasa kedua dipulangkan 404 pada production. Ia hanya boleh diaktifkan bersama schema yang sepadan.
-- Workflow `bbk-production-deploy.yml` menyediakan deploy manual Worker `bbk`, mematok projek Supabase/hostname, menggunakan public anon/publishable key sahaja, dan smoke-test baca sahaja. Workflow itu sendiri tidak menjalankan SQL atau mencipta akaun.
-- Bucket media public-read mengikut pilihan owner. Setiap objek boleh dibaca umum; upload hanya bahan yang telah diluluskan untuk penerbitan. Polisi write/delete perlu mengehadkan kepada Chief Editor.
+- Workflow `bbk-production-deploy.yml` menjalankan **public portal sahaja** daripada snapshot yang disemak dalam repo. Ia terhad kepada branch owner semasa, mematok hostname Worker `bbk`, dan sengaja tidak memasukkan sebarang URL/key Supabase kerana production DB masih kosong.
+- Dalam release public-only ini, `/admin` memaparkan konfigurasi belum tersedia dan route fasa kedua kekal 404. Ia tidak mendakwa backend editorial/Chief Editor sudah aktif.
+- Bucket media public-read mengikut pilihan owner. Setiap objek boleh dibaca umum; upload hanya bahan yang telah diluluskan untuk penerbitan. Polisi write/delete perlu mengehadkan kepada Chief Editor sebelum upload digunakan.
 
-**Langkah praktikal release:** pasang baseline pada project kosong, sediakan akaun Ketua Editor yang disahkan serta role tunggal, tetapkan polisi Storage, kemudian deploy Worker dan smoke-test. Semua bahagian selepas ini ialah rujukan teknikal, bukan kelulusan/proses tambahan. Jangan jalankan baseline jika semakan menunjukkan schema/bucket editorial sudah wujud.
+**Langkah praktikal:** deploy public snapshot dahulu untuk portal komuniti. Apabila mahu mengaktifkan pengurusan artikel oleh Ketua Editor, pasang baseline pada project kosong, sediakan akaun Ketua Editor disahkan serta role tunggal, tetapkan polisi Storage, kemudian sediakan Worker dengan Supabase public URL/key dan smoke-test backend. Bahagian selebihnya ialah rujukan teknikal, bukan kelulusan/proses tambahan.
 
 ## Artefak dan hash yang mesti disemak semula pada hari perubahan
 

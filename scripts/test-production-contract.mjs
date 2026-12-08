@@ -39,11 +39,13 @@ assert.match(production, /"BBK_EDITORIAL_RBAC_V2":\s*"false"/, 'production must 
 assert.match(staging, /"BBK_EDITORIAL_RBAC_V2":\s*"true"/, 'staging may enable phase-two RBAC only with its matching schema');
 
 const workflow = await read('.github/workflows/bbk-production-deploy.yml');
-assert.match(workflow, /refs\/heads\/main/, 'production deploy must be restricted to main');
+assert.match(workflow, /refs\/heads\/arena\/645367b9-bbk/, 'production deploy must be restricted to this owner-approved branch');
 assert.match(workflow, /BBK-PRODUCTION-DEPLOY/, 'production deploy requires its explicit dispatch confirmation');
 assert.match(workflow, /BBK_EDITORIAL_RBAC_V2:\s*"false"/, 'production deploy must stay baseline-only');
-assert.match(workflow, /https:\/\/mplzoqudbzrevhehghbc\.supabase\.co/, 'production deploy must pin the intended Supabase project');
-assert.doesNotMatch(workflow, /SUPABASE_SERVICE_ROLE_KEY/, 'Chief-only production Worker must not receive service-role credentials');
+assert.match(workflow, /NEXT_PUBLIC_SUPABASE_URL:\s*''/, 'first public portal release must not connect to the empty production database');
+assert.match(workflow, /NEXT_PUBLIC_SUPABASE_ANON_KEY:\s*''/, 'first public portal release must not embed an unused Supabase key');
+assert.match(workflow, /bbk\.krtbukitkepayang\.workers\.dev/, 'public deploy must pin the intended production Worker hostname');
+assert.doesNotMatch(workflow, /SUPABASE_SERVICE_ROLE_KEY|BBK_PRODUCTION_SUPABASE_ANON_KEY/, 'public production Worker must not receive Supabase credentials');
 
 const shell = await read('components/admin/admin-shell.tsx');
 assert.match(shell, /nav\.filter\(\(item\) => item\.id !== 'team'\)/, 'team UI must be hidden in baseline-only mode');

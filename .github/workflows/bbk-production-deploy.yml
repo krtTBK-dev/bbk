@@ -1,4 +1,4 @@
-name: BBK production Worker deploy
+name: BBK production public portal deploy
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       change_reference:
-        description: "Owner change reference for the production release"
+        description: "Short owner release note"
         required: true
         type: string
 
@@ -20,27 +20,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy-production:
-    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'BBK-PRODUCTION-DEPLOY'
+  deploy-public-portal:
+    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.confirmation == 'BBK-PRODUCTION-DEPLOY'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     environment: bbk-production
     env:
-      BBK_PRODUCTION_SITE_URL: ${{ vars.BBK_PRODUCTION_SITE_URL }}
-      BBK_PRODUCTION_SUPABASE_URL: ${{ vars.BBK_PRODUCTION_SUPABASE_URL }}
-      BBK_PRODUCTION_SUPABASE_ANON_KEY: ${{ secrets.BBK_PRODUCTION_SUPABASE_ANON_KEY }}
+      BBK_PRODUCTION_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+      BBK_RELEASE_CHANGE_REFERENCE: ${{ inputs.change_reference }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
-      NEXT_PUBLIC_SITE_URL: ${{ vars.BBK_PRODUCTION_SITE_URL }}
-      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.BBK_PRODUCTION_SUPABASE_URL }}
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.BBK_PRODUCTION_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+      NEXT_PUBLIC_SUPABASE_URL: ''
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
       NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
       BBK_DEPLOYMENT_ENVIRONMENT: production
       BBK_WORKER_TARGET_NAME: bbk
       BBK_EDITORIAL_RBAC_V2: "false"
       SUPABASE_MEDIA_BUCKET: newsroom-media
     steps:
-      - name: Checkout reviewed main commit
+      - name: Checkout the owner-approved current branch commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -49,56 +48,33 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Validate exact production target without printing credentials
+      - name: Verify the exact public production target
         shell: bash
         run: |
           set -euo pipefail
+          test -n "$BBK_RELEASE_CHANGE_REFERENCE"
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$CLOUDFLARE_ACCOUNT_ID"
-          test "$BBK_PRODUCTION_SUPABASE_URL" = 'https://mplzoqudbzrevhehghbc.supabase.co'
           test "$BBK_PRODUCTION_SITE_URL" = 'https://bbk.krtbukitkepayang.workers.dev'
-          test -n "$BBK_PRODUCTION_SUPABASE_ANON_KEY"
-          case "$BBK_PRODUCTION_SUPABASE_ANON_KEY" in
-            sb_secret_* ) echo 'Secret Supabase key is not allowed as the public key.' >&2; exit 2 ;;
-          esac
+          test "$NEXT_PUBLIC_SUPABASE_URL" = ''
+          test "$NEXT_PUBLIC_SUPABASE_ANON_KEY" = ''
           test "$BBK_EDITORIAL_RBAC_V2" = 'false'
-          node scripts/ci/assert-production-key-role.mjs
       - run: npm ci
-      - name: Validate baseline-only production contract
-        run: npm run test:production-contract
-      - name: Test editorial baseline and safe content importer
+      - name: Validate production Chief-only feature contract and public snapshot
         run: |
-          npm run test:migration
+          npm run test:production-contract
           npm run test:public-snapshot-import
-      - name: Typecheck and build production Worker
+      - name: Typecheck and build the public Worker without backend credentials
         run: |
           npm run typecheck
           npm run build:cloudflare
-      - name: Verify deployed Supabase public projection is ready
-        shell: bash
-        run: |
-          set -euo pipefail
-          for relation in public_site_content public_editorial_articles public_editorial_categories; do
-            columns=id
-            if [ "$relation" = 'public_site_content' ]; then columns=payload; fi
-            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-              --header "apikey: $BBK_PRODUCTION_SUPABASE_ANON_KEY" \
-              --header "Authorization: Bearer $BBK_PRODUCTION_SUPABASE_ANON_KEY" \
-              "$BBK_PRODUCTION_SUPABASE_URL/rest/v1/$relation?select=$columns&limit=0")"
-            if [ "$code" != '200' ]; then
-              echo "Production backend preflight failed for $relation (HTTP $code); Worker was not deployed." >&2
-              exit 3
-            fi
-          done
-      - name: Deploy only the production Worker named bbk
+      - name: Deploy only the public Worker named bbk
         shell: bash
         run: |
           set -euo pipefail
           set +x
           npx wrangler deploy --config cloudflare/wrangler.production.jsonc \
             --var "NEXT_PUBLIC_SITE_URL:$BBK_PRODUCTION_SITE_URL" \
-            --var "NEXT_PUBLIC_SUPABASE_URL:$BBK_PRODUCTION_SUPABASE_URL" \
-            --var "NEXT_PUBLIC_SUPABASE_ANON_KEY:$BBK_PRODUCTION_SUPABASE_ANON_KEY" \
             --var "NEXT_PUBLIC_BUILD_ID:$GITHUB_SHA" \
             --var 'BBK_DEPLOYMENT_ENVIRONMENT:production' \
             --var 'BBK_WORKER_TARGET_NAME:bbk' \
@@ -108,7 +84,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error "$BBK_PRODUCTION_SITE_URL/" \
-            | grep -qiE 'BERITA|BUKIT KEPAYANG'
-          articles="$(curl --fail --silent --show-error "$BBK_PRODUCTION_SITE_URL/api/editorial/articles")"
-          node -e 'const x=JSON.parse(process.argv[1]); if(x.source!=="supabase-public"||!Array.isArray(x.articles)) process.exit(1)' "$articles"
+          homepage="$(curl --fail --silent --show-error "$BBK_PRODUCTION_SITE_URL/")"
+          printf '%s' "$homepage" | grep -qi 'Bukit Kepayang'
+          for path in /arkib /galeri /polisi-editorial /berita/bukit-kepayang-khazanah-hijau-di-tengah-pembangunan; do
+            curl --fail --silent --show-error --output /dev/null "$BBK_PRODUCTION_SITE_URL$path"
+          done

@@ -8,7 +8,7 @@
 
 **Commit asas kerja:** `a8b11475c84ce977acf409f7d46e6876f9a42f0b`
 
-**Keputusan owner:** **GO untuk release production secara terus.** Status teknikal semasa: code/SQL compatibility mode dan manual deployment workflow sedang disiapkan pada branch aktif; production belum menerima migration, perubahan Auth/Storage atau deploy.
+**Keputusan owner:** **GO untuk release production secara terus.** Release semasa ialah public portal daripada snapshot repo tanpa backend Supabase; production belum menerima migration, perubahan Auth/Storage atau deploy. Akses admin Chief Editor menyusul selepas baseline dan akaun disediakan.
 
 > **Keputusan owner:** bucket `newsroom-media` menggunakan public-read. Setiap objek yang dimuat naik boleh dicapai umum, jadi hanya bahan yang diluluskan untuk diterbitkan patut dimuat naik. Polisi tulis/padam hendaklah menghadkan akses kepada Ketua Editor.
 >
