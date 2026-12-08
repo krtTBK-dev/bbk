@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { assertStagingExecutionGate, STAGING_PROJECT_REF, STAGING_WORKER_NAME } from '../../lib/editorial/staging-execution-gate.mjs';
+import { evaluateRestrictedStorageListing, findVerifiedStorageReference, storageListingContainsReference } from '../../lib/editorial/staging-storage-list-assertion.mjs';
 
 const APPROVAL = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
 const PRODUCTION_IDENTITY = 'krtbukitkepayang@gmail.com';
@@ -187,10 +188,11 @@ pass('three distinct staging test identities authenticate and carry exactly thei
 setPhase('staging Storage policy checks and temporary-object cleanup');
 // Every path is random, and cleanup uses only the pinned staging service-role key.
 const runId = randomUUID().replaceAll('-', '');
-const chiefPath = `editorial/preflight-${runId}-chief.png`;
-const journalistPath = `editorial/preflight-${runId}-journalist.png`;
-const wrongMimePath = `editorial/preflight-${runId}-wrong-mime.txt`;
-const tooLargePath = `editorial/preflight-${runId}-too-large.png`;
+const testPrefix = `editorial/preflight-${runId}`;
+const chiefPath = `${testPrefix}/chief.png`;
+const journalistPath = `${testPrefix}/journalist.png`;
+const wrongMimePath = `${testPrefix}/wrong-mime.txt`;
+const tooLargePath = `${testPrefix}/too-large.png`;
 const createdPaths = new Set();
 const storageRequest = (route, { token, method = 'GET', body, headers = {}, timeout = 30_000 } = {}) => safeFetch(
   `${supabaseUrl}/storage/v1/${route}`,
@@ -198,18 +200,22 @@ const storageRequest = (route, { token, method = 'GET', body, headers = {}, time
   'Staging Storage policy check',
 );
 async function upload(path, token, bytes, mime, timeout = 30_000) {
-  const result = await storageRequest(`object/newsroom-media/${path}`, {
+  // Register before the request so even an interrupted upload is covered by finally cleanup.
+  createdPaths.add(path);
+  return storageRequest(`object/newsroom-media/${path}`, {
     token, method: 'POST', body: bytes, timeout,
     headers: { 'Content-Type': mime, 'x-upsert': 'false' },
   });
-  if (result.response.ok) createdPaths.add(path);
-  return result;
 }
 async function cleanupStorage() {
   let cleanupOk = true;
   for (const path of createdPaths) {
-    const result = await storageRequest(`object/newsroom-media/${path}`, { token: serviceRoleKey, method: 'DELETE' });
-    if (!result.response.ok) cleanupOk = false;
+    try {
+      const result = await storageRequest(`object/newsroom-media/${path}`, { token: serviceRoleKey, method: 'DELETE' });
+      if (!result.response.ok && result.response.status !== 404) cleanupOk = false;
+    } catch {
+      cleanupOk = false;
+    }
   }
   return cleanupOk;
 }
@@ -218,29 +224,43 @@ try {
   const chiefToken = sessions.get('chief_editor');
   const assistantToken = sessions.get('assistant_chief_editor');
   const journalistToken = sessions.get('journalist');
+  const chiefUpload = await upload(chiefPath, chiefToken, PNG, 'image/png');
+  if (!chiefUpload.response.ok) fail('Chief Editor cannot upload the allowed staging PNG.');
+
   const chiefList = await storageRequest('object/list/newsroom-media', {
-    token: chiefToken, method: 'POST', body: JSON.stringify({ prefix: 'editorial', limit: 1, offset: 0 }),
+    token: chiefToken, method: 'POST', body: JSON.stringify({ prefix: testPrefix, limit: 100, offset: 0 }),
     headers: { 'Content-Type': 'application/json' },
   });
   if (!chiefList.response.ok) fail('Chief Editor cannot list the staging media bucket.');
-  const assistantList = await storageRequest('object/list/newsroom-media', {
-    token: assistantToken, method: 'POST', body: JSON.stringify({ prefix: 'editorial', limit: 1, offset: 0 }),
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (!assistantList.response.ok) fail('Assistant Chief Editor cannot list the staging media bucket.');
-  const anonList = await storageRequest('object/list/newsroom-media', {
-    method: 'POST', body: JSON.stringify({ prefix: 'editorial', limit: 1, offset: 0 }),
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (anonList.response.ok) fail('Anonymous Storage object listing is unexpectedly allowed.');
-  const journalistList = await storageRequest('object/list/newsroom-media', {
-    token: journalistToken, method: 'POST', body: JSON.stringify({ prefix: 'editorial', limit: 1, offset: 0 }),
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (journalistList.response.ok) fail('Journalist Storage object listing is unexpectedly allowed.');
+  const referenceObject = findVerifiedStorageReference(chiefList.body, chiefPath);
+  if (!referenceObject) fail('Chief Editor listing did not return the verified temporary reference object; object names withheld.');
 
-  const chiefUpload = await upload(chiefPath, chiefToken, PNG, 'image/png');
-  if (!chiefUpload.response.ok) fail('Chief Editor cannot upload the allowed staging PNG.');
+  const assistantList = await storageRequest('object/list/newsroom-media', {
+    token: assistantToken, method: 'POST', body: JSON.stringify({ prefix: testPrefix, limit: 100, offset: 0 }),
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!assistantList.response.ok || !storageListingContainsReference(assistantList.body, referenceObject)) {
+    fail('Assistant Chief Editor listing did not return the verified temporary reference object; object names withheld.');
+  }
+
+  const anonList = await storageRequest('object/list/newsroom-media', {
+    method: 'POST', body: JSON.stringify({ prefix: testPrefix, limit: 100, offset: 0 }),
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const anonListingResult = evaluateRestrictedStorageListing({ status: anonList.response.status, body: anonList.body }, referenceObject);
+  if (anonListingResult.outcome === 'fail') fail(`Anonymous Storage listing exposed protected object entries; names and metadata were withheld (${anonListingResult.reason}).`);
+  if (anonListingResult.outcome === 'inconclusive') fail(`INCONCLUSIVE: anonymous Storage listing could not be verified (${anonListingResult.reason}); no object names or metadata were logged.`);
+  pass('Anonymous Storage listing denied; verified temporary reference object absent from the response; names withheld');
+
+  const journalistList = await storageRequest('object/list/newsroom-media', {
+    token: journalistToken, method: 'POST', body: JSON.stringify({ prefix: testPrefix, limit: 100, offset: 0 }),
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const journalistListingResult = evaluateRestrictedStorageListing({ status: journalistList.response.status, body: journalistList.body }, referenceObject);
+  if (journalistListingResult.outcome === 'fail') fail(`Journalist Storage listing exposed protected object entries; names and metadata were withheld (${journalistListingResult.reason}).`);
+  if (journalistListingResult.outcome === 'inconclusive') fail(`INCONCLUSIVE: Journalist Storage listing could not be verified (${journalistListingResult.reason}); no object names or metadata were logged.`);
+  pass('Journalist Storage listing denied; verified temporary reference object absent from the response; names withheld');
+
   const publicRead = await storageRequest(`object/public/newsroom-media/${chiefPath}`, { method: 'GET' });
   if (!publicRead.response.ok) fail('Public read of the approved staging media object failed.');
   const assistantUpsert = await storageRequest(`object/newsroom-media/${chiefPath}`, {
@@ -256,13 +276,13 @@ try {
   if (tooLarge.response.ok) fail('Staging Storage accepted an object larger than the 10 MiB bucket limit.');
   const assistantDelete = await storageRequest(`object/newsroom-media/${chiefPath}`, { token: assistantToken, method: 'DELETE' });
   if (!assistantDelete.response.ok) fail('Assistant Chief Editor cannot delete the editor-owned staging media object.');
-  createdPaths.delete(chiefPath);
-  pass('Storage policies: Chief/Assistant list and mutate; Journalist/anon denied; public read works; MIME and size limits reject; temp objects cleaned');
+  pass('Storage checks passed: Chief/Assistant list and mutate; Journalist/anon listing denied; public read works; MIME and size limits reject; cleanup pending');
 } catch (error) {
   storageFailure = error;
 } finally {
   const cleanupOk = await cleanupStorage();
   if (!cleanupOk) fail('Staging Storage preflight cleanup failed; do not deploy or rerun until the random preflight objects are removed.');
+  pass('All random staging Storage test paths were deleted or confirmed absent by the staging service role.');
 }
 if (storageFailure) throw storageFailure;
 

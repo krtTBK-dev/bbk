@@ -18,6 +18,7 @@
     "test:editorial:runtime-identity": "node --experimental-strip-types scripts/test-editorial-runtime-identity.mjs",
     "test:editorial:staging-guard": "node scripts/test-editorial-staging-target-guard.mjs",
     "test:editorial:staging-execution-gate": "node scripts/test-editorial-staging-execution-gate.mjs",
+    "test:editorial:staging-storage-list-assertion": "node scripts/test-editorial-staging-storage-list-assertion.mjs",
     "test:editorial-timeout": "node --experimental-strip-types scripts/test-editorial-fetch-timeout.mjs",
     "import:public-snapshot": "node --experimental-strip-types scripts/import-public-snapshot.mjs",
     "test:public-snapshot-import": "node --experimental-strip-types scripts/test-public-snapshot-import.mjs",
