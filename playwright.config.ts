@@ -46,9 +46,10 @@ export default defineConfig({
   expect: { timeout: 8_000 },
   use: {
     baseURL,
+    actionTimeout: 10_000,
     browserName: 'chromium',
     headless: true,
-    trace: 'off',
+    trace: 'retain-on-failure',
     screenshot: 'off',
     video: 'off',
   },

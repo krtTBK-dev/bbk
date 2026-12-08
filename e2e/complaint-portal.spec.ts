@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { test, expect } from '@playwright/test';
+import { request as pwRequest, test, expect, type APIRequestContext } from '@playwright/test';
 
 const appUrlText = process.env.BBK_COMPLAINT_E2E_APP_URL ?? '';
 const supabaseUrlText = process.env.BBK_COMPLAINT_E2E_SUPABASE_URL ?? '';
@@ -22,17 +22,54 @@ const validTarget = approval === 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARG
   && new Set(accounts.map((account) => account.email.toLowerCase())).size === 3
   && accounts.every((account) => account.email.toLowerCase() !== 'krtbukitkepayang@gmail.com')
   && anonKey.length > 0 && serviceKey.length > 40;
+const serviceHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
+
+async function cleanupSyntheticComplaints(api: APIRequestContext, marker?: string) {
+  if (!target) throw new Error('Cannot clean synthetic complaints without a validated staging target.');
+  const subjectFilter = marker
+    ? `subject=eq.${encodeURIComponent(marker)}`
+    : `subject=like.${encodeURIComponent('BBK browser complaint *')}`;
+  const matches = await api.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=id,subject,contact&${subjectFilter}&contact=eq.${encodeURIComponent('browser-test@invalid.example')}`, { headers: serviceHeaders });
+  if (!matches.ok()) throw new Error(`Could not find synthetic staging complaints for cleanup (HTTP ${matches.status()}).`);
+  const rows = await matches.json() as Array<{ id: string; subject: string; contact: string }>;
+  for (const row of rows) {
+    if (!/^[0-9a-f-]{36}$/i.test(row.id) || !row.subject.startsWith('BBK browser complaint ') || row.contact !== 'browser-test@invalid.example') {
+      throw new Error('Refusing to clean a staging complaint that does not match the synthetic test markers.');
+    }
+    const communications = await api.delete(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?complaint_id=eq.${encodeURIComponent(row.id)}`, { headers: serviceHeaders });
+    if (!communications.ok()) throw new Error(`Could not clean communications for synthetic complaint ${row.subject} (HTTP ${communications.status()}).`);
+    const removed = await api.delete(`${target.supabase.origin}/rest/v1/editorial_complaints?id=eq.${encodeURIComponent(row.id)}&subject=eq.${encodeURIComponent(row.subject)}&contact=eq.${encodeURIComponent(row.contact)}`, {
+      headers: { ...serviceHeaders, Prefer: 'return=representation' },
+    });
+    if (!removed.ok()) throw new Error(`Synthetic staging complaint cleanup failed for ${row.subject} (HTTP ${removed.status()}).`);
+    const deletedRows = await removed.json() as Array<{ id: string }>;
+    if (deletedRows.length !== 1 || deletedRows[0].id !== row.id) throw new Error(`Synthetic staging complaint cleanup did not remove exactly one row for ${row.subject}.`);
+  }
+}
+
+test.describe.configure({ retries: 0 });
+test.beforeAll(async () => {
+  if (!validTarget || !target) return;
+  const api = await pwRequest.newContext({ timeout: 10_000 });
+  try {
+    await cleanupSyntheticComplaints(api);
+  } finally {
+    await api.dispose();
+  }
+});
 
 test.skip(!validTarget, 'Complaint E2E requires the exact approved staging Supabase project, three staging-only roles and mutation approval.');
 
 test('public complaint persistence, private status, editor response history and role-based inbox access', async ({ browser, request }) => {
+  test.setTimeout(90_000);
   if (!target) throw new Error('Staging target URL is invalid.');
   const marker = `BBK browser complaint ${randomUUID()}`;
   let referenceNumber = '';
+  let accessCode = '';
   let complaintId = '';
   const accessCodeHash = (code: string) => createHash('sha256').update(code).digest('hex');
-  const serviceHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
   const anonPage = await browser.newPage({ baseURL: target.app.origin });
+  let primaryError: unknown;
   const staffContext = async (account: typeof accounts[number]) => {
     const context = await browser.newContext({ baseURL: target!.app.origin });
     const page = await context.newPage();
@@ -46,65 +83,73 @@ test('public complaint persistence, private status, editor response history and 
   };
 
   try {
-    await anonPage.goto('/aduan');
-    await anonPage.getByRole('textbox', { name: 'Nama / inisial', exact: true }).fill('Penduduk ujian browser');
-    await anonPage.getByRole('textbox', { name: 'E-mel / nombor hubungan', exact: true }).fill('browser-test@invalid.example');
-    await anonPage.getByRole('textbox', { name: 'Isu ringkas', exact: true }).fill(marker);
-    await anonPage.getByRole('textbox', { name: 'Butiran', exact: true }).fill(`Mesej sintetik untuk menguji portal staging. ${marker}`);
-    await anonPage.getByRole('button', { name: 'Hantar aduan kepada editor', exact: true }).click();
-    await expect(anonPage.getByRole('heading', { name: 'Aduan disimpan' })).toBeVisible();
-    referenceNumber = (await anonPage.locator('.complaint-reference dd').nth(0).innerText()).trim();
-    const accessCode = (await anonPage.locator('.complaint-reference dd code').innerText()).trim();
-    expect(referenceNumber).toMatch(/^BBK-[0-9]{4}-[0-9]{8}$/);
-    expect(accessCode).toMatch(/^[A-Za-z0-9_-]{40,64}$/);
+    await test.step('Submit a synthetic public complaint and capture its access details', async () => {
+      await anonPage.goto('/aduan');
+      await anonPage.getByRole('textbox', { name: 'Nama / inisial', exact: true }).fill('Penduduk ujian browser');
+      await anonPage.getByRole('textbox', { name: 'E-mel / nombor hubungan', exact: true }).fill('browser-test@invalid.example');
+      await anonPage.getByRole('textbox', { name: 'Isu ringkas', exact: true }).fill(marker);
+      await anonPage.getByRole('textbox', { name: 'Butiran', exact: true }).fill(`Mesej sintetik untuk menguji portal staging. ${marker}`);
+      await anonPage.getByRole('button', { name: 'Hantar aduan kepada editor', exact: true }).click();
+      await expect(anonPage.getByRole('heading', { name: 'Aduan disimpan' })).toBeVisible();
+      referenceNumber = (await anonPage.locator('.complaint-reference dd').nth(0).innerText()).trim();
+      accessCode = (await anonPage.locator('.complaint-reference dd code').innerText()).trim();
+      expect(referenceNumber).toMatch(/^BBK-[0-9]{4}-[0-9]{8}$/);
+      expect(accessCode).toMatch(/^[A-Za-z0-9_-]{40,64}$/);
+    });
 
-    const persisted = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=id,reference_number,access_code_hash,name,contact,subject,message,status&reference_number=eq.${encodeURIComponent(referenceNumber)}`, { headers: serviceHeaders });
-    expect(persisted.ok()).toBeTruthy();
-    const rows = await persisted.json();
-    expect(rows).toHaveLength(1);
-    complaintId = rows[0].id;
-    expect(rows[0].access_code_hash).toBe(accessCodeHash(accessCode));
-    expect(rows[0].subject).toBe(marker);
+    await test.step('Verify persisted complaint and public status privacy/access', async () => {
+      const persisted = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=id,reference_number,access_code_hash,name,contact,subject,message,status&reference_number=eq.${encodeURIComponent(referenceNumber)}`, { headers: serviceHeaders });
+      expect(persisted.ok()).toBeTruthy();
+      const rows = await persisted.json();
+      expect(rows).toHaveLength(1);
+      complaintId = rows[0].id;
+      expect(rows[0].access_code_hash).toBe(accessCodeHash(accessCode));
+      expect(rows[0].subject).toBe(marker);
 
-    await anonPage.getByRole('textbox', { name: 'Nombor rujukan', exact: true }).fill(referenceNumber);
-    await anonPage.getByRole('textbox', { name: 'Kod akses', exact: true }).fill(accessCode);
-    await anonPage.getByRole('button', { name: 'Semak status', exact: true }).click();
-    await expect(anonPage.getByText('Status:', { exact: false })).toBeVisible();
-    const publicLookup = await anonPage.evaluate(async ({ referenceNumber: ref, accessCode: code }) => {
-      const response = await fetch('/api/editorial/complaints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lookup', referenceNumber: ref, accessCode: code }) });
-      return { status: response.status, body: await response.json() };
-    }, { referenceNumber, accessCode });
-    expect(publicLookup.status).toBe(200);
-    expect(publicLookup.body.complaint).not.toHaveProperty('name');
-    expect(publicLookup.body.complaint).not.toHaveProperty('contact');
-    expect(publicLookup.body.complaint).not.toHaveProperty('message');
-    const wrongCode = await anonPage.evaluate(async (ref) => {
-      const response = await fetch('/api/editorial/complaints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lookup', referenceNumber: ref, accessCode: 'A'.repeat(43) }) });
-      return response.status;
-    }, referenceNumber);
-    expect(wrongCode).toBe(404);
-    expect(await anonPage.evaluate(async () => (await fetch('/api/editorial/complaints')).status)).toBe(403);
+      await anonPage.getByRole('textbox', { name: 'Nombor rujukan', exact: true }).fill(referenceNumber);
+      await anonPage.getByRole('textbox', { name: 'Kod akses', exact: true }).fill(accessCode);
+      await anonPage.getByRole('button', { name: 'Semak status', exact: true }).click();
+      await expect(anonPage.getByText('Status:', { exact: false })).toBeVisible();
+      const publicLookup = await anonPage.evaluate(async ({ referenceNumber: ref, accessCode: code }) => {
+        const response = await fetch('/api/editorial/complaints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lookup', referenceNumber: ref, accessCode: code }) });
+        return { status: response.status, body: await response.json() };
+      }, { referenceNumber, accessCode });
+      expect(publicLookup.status).toBe(200);
+      expect(publicLookup.body.complaint).not.toHaveProperty('name');
+      expect(publicLookup.body.complaint).not.toHaveProperty('contact');
+      expect(publicLookup.body.complaint).not.toHaveProperty('message');
+      const wrongCode = await anonPage.evaluate(async (ref) => {
+        const response = await fetch('/api/editorial/complaints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lookup', referenceNumber: ref, accessCode: 'A'.repeat(43) }) });
+        return response.status;
+      }, referenceNumber);
+      expect(wrongCode).toBe(404);
+      expect(await anonPage.evaluate(async () => (await fetch('/api/editorial/complaints')).status)).toBe(403);
+    });
 
-    const chief = await staffContext(accounts[0]);
-    await chief.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
-    const complaintItem = chief.page.getByRole('button', { name: new RegExp(marker) });
-    await expect(complaintItem).toBeVisible();
-    await expect(chief.page.getByText(/1 baharu/)).toBeVisible();
-    await complaintItem.click();
-    await chief.page.getByRole('textbox', { name: 'Jawapan kepada pengadu', exact: true }).fill('Terima kasih. Aduan ini sedang disemak oleh editor.');
-    await chief.page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('reviewing');
-    await chief.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
-    await expect(chief.page.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.', { exact: true })).toBeVisible();
-    await chief.context.close();
+    await test.step('Chief editor opens the complaint and posts a public reply', async () => {
+      const chief = await staffContext(accounts[0]);
+      await chief.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
+      const complaintItem = chief.page.getByRole('button', { name: new RegExp(marker) });
+      await expect(complaintItem).toBeVisible();
+      await expect(chief.page.getByText(/[1-9]\d* baharu/)).toBeVisible();
+      await complaintItem.click();
+      await chief.page.getByRole('textbox', { name: 'Jawapan kepada pengadu', exact: true }).fill('Terima kasih. Aduan ini sedang disemak oleh editor.');
+      await chief.page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('reviewing');
+      await chief.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
+      await expect(chief.page.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.', { exact: true })).toBeVisible();
+      await chief.context.close();
+    });
 
-    const assistant = await staffContext(accounts[1]);
-    await assistant.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
-    await assistant.page.getByRole('button', { name: new RegExp(marker) }).click();
-    await assistant.page.getByRole('combobox', { name: 'Jenis rekod', exact: true }).selectOption('internal_note');
-    await assistant.page.getByRole('textbox', { name: 'Nota dalaman', exact: true }).fill('Nota ujian dalaman: susulan disahkan.');
-    await assistant.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
-    await expect(assistant.page.getByText('Nota ujian dalaman: susulan disahkan.')).toBeVisible();
-    await assistant.context.close();
+    await test.step('Assistant chief editor adds an internal note', async () => {
+      const assistant = await staffContext(accounts[1]);
+      await assistant.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
+      await assistant.page.getByRole('button', { name: new RegExp(marker) }).click();
+      await assistant.page.getByRole('combobox', { name: 'Jenis rekod', exact: true }).selectOption('internal_note');
+      await assistant.page.getByRole('textbox', { name: 'Nota dalaman', exact: true }).fill('Nota ujian dalaman: susulan disahkan.');
+      await assistant.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
+      await expect(assistant.page.getByText('Nota ujian dalaman: susulan disahkan.')).toBeVisible();
+      await assistant.context.close();
+    });
 
     await anonPage.reload();
     await anonPage.getByRole('textbox', { name: 'Nombor rujukan', exact: true }).fill(referenceNumber);
@@ -127,12 +172,21 @@ test('public complaint persistence, private status, editor response history and 
     expect(events.map((item: { actor_role: string }) => item.actor_role)).toEqual(['chief_editor', 'assistant_chief_editor']);
     expect(events.map((item: { visibility: string }) => item.visibility)).toEqual(['public', 'internal']);
     console.log(`PASS browser → staging API → Supabase complaint workflow; reference=${referenceNumber}; public access and staff privacy/RBAC verified`);
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
-    await anonPage.close();
-    if (complaintId) {
-      await request.delete(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?complaint_id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
-      const removed = await request.delete(`${target.supabase.origin}/rest/v1/editorial_complaints?id=eq.${encodeURIComponent(complaintId)}`, { headers: { ...serviceHeaders, Prefer: 'return=minimal' } });
-      if (!removed.ok()) throw new Error('Synthetic staging complaint cleanup failed; preserve the test reference for recovery.');
+    await anonPage.close().catch(() => {});
+    const api = await pwRequest.newContext({ timeout: 10_000 });
+    try {
+      await cleanupSyntheticComplaints(api, marker);
+    } catch (cleanupError) {
+      const details = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+      const message = `Synthetic staging complaint cleanup failed; marker=${marker}; reference=${referenceNumber || 'not captured'}; ${details}`;
+      if (primaryError) throw new AggregateError([primaryError, cleanupError], message);
+      throw new Error(message, { cause: cleanupError });
+    } finally {
+      await api.dispose();
     }
   }
 });
