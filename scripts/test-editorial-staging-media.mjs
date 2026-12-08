@@ -91,7 +91,8 @@ async function upload(token, path) {
   if (!response.ok) fail('An authorized editor could not upload its unique staging test object.');
 }
 async function downloadMatches(token, path, expectedBytes, description) {
-  const response = await api(objectEndpoint(path, 'authenticated'), { token });
+  const readUrl = `${objectEndpoint(path, 'authenticated')}?cacheNonce=${randomUUID()}`;
+  const response = await api(readUrl, { token, extraHeaders: { 'cache-control': 'no-cache' } });
   mark(`download_http_${response.status}`);
   if (!response.ok) fail(`${description} could not read the staging test object.`);
   const actualBytes = Buffer.from(await response.arrayBuffer());
@@ -118,7 +119,9 @@ function deletionConfirmed(body, path) {
   return Array.isArray(body) && body.some((entry) => entry.name === path || entry.name === filename);
 }
 async function assertDeleted(path, token) {
-  const response = await api(objectEndpoint(path, 'authenticated'), { token });
+  const response = await api(`${objectEndpoint(path, 'authenticated')}?cacheNonce=${randomUUID()}`, {
+    token, extraHeaders: { 'cache-control': 'no-cache' },
+  });
   if (response.ok || ![400, 404].includes(response.status)) fail('The staging test object deletion could not be confirmed.');
 }
 
@@ -224,7 +227,9 @@ try {
       for (const path of cleanupCandidates) {
         try {
           await deleteObjects(chief, [path]);
-          const check = await api(objectEndpoint(path, 'authenticated'), { token: chief });
+          const check = await api(`${objectEndpoint(path, 'authenticated')}?cacheNonce=${randomUUID()}`, {
+            token: chief, extraHeaders: { 'cache-control': 'no-cache' },
+          });
           if (check.ok || ![400, 404].includes(check.status)) {
             cleanupComplete = false;
           } else {
