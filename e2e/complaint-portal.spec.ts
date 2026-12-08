@@ -50,7 +50,7 @@ test('public complaint persistence, private status, editor response history and 
     await anonPage.getByLabel('Nama / inisial').fill('Penduduk ujian browser');
     await anonPage.getByLabel('E-mel / nombor hubungan').fill('browser-test@invalid.example');
     await anonPage.getByLabel('Isu ringkas').fill(marker);
-    await anonPage.getByLabel('Butiran').fill(`Mesej sintetik untuk menguji portal staging. ${marker}`);
+    await anonPage.locator('.editorial-form textarea').fill(`Mesej sintetik untuk menguji portal staging. ${marker}`);
     await anonPage.getByRole('button', { name: 'Hantar aduan kepada editor' }).click();
     await expect(anonPage.getByRole('heading', { name: 'Aduan disimpan' })).toBeVisible();
     referenceNumber = (await anonPage.locator('.complaint-reference dd').nth(0).innerText()).trim();
