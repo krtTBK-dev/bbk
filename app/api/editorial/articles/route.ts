@@ -19,7 +19,19 @@ export async function GET() {
       : supabase.from('public_editorial_articles').select(publicColumns).order('published_at', { ascending: false });
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: 'Tidak dapat memuat kandungan editorial.' }, { status: 503 });
-    const articles = (data ?? []).map((row: any) => ({ ...row.payload, id: row.id, slug: row.slug, status: row.status ?? 'published', publishedAt: row.published_at }));
+    const articles = (data ?? []).map((row: any) => {
+      const article: Record<string, unknown> = {
+        ...row.payload,
+        id: row.id,
+        slug: row.slug,
+        status: row.status ?? 'published',
+      };
+      // Postgres NULL means an optional publication date has not been set.
+      // Keep the JSON/TypeScript contract consistent by omitting the property.
+      if (row.published_at) article.publishedAt = row.published_at;
+      else delete article.publishedAt;
+      return article;
+    });
     return NextResponse.json({ articles, source: editor ? 'supabase-editorial' : 'supabase-public' }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'Supabase belum dikonfigurasi.' }, { status: 503 });
@@ -39,11 +51,25 @@ export async function PUT(request: Request) {
 
   const { article, review } = input ?? {};
   if (JSON.stringify(input).length > 1_000_000) return NextResponse.json({ error: 'Artikel dan semakan melebihi had saiz 1 MB.', code: 'INVALID_INPUT' }, { status: 413 });
-  const validationError = validateArticleWrite(article, review);
+
+  // A missing optional publication timestamp may arrive from JSON/Postgres as
+  // null. Normalize those three nullable date fields to omission before
+  // validation and persistence; required article dates remain strict.
+  const normalizedArticle = article && typeof article === 'object'
+    ? { ...article } as Article
+    : article;
+  if (normalizedArticle && typeof normalizedArticle === 'object') {
+    for (const field of ['publishedAt', 'scheduledAt', 'correctedAt'] as const) {
+      if ((normalizedArticle as unknown as Record<string, unknown>)[field] === null) {
+        delete (normalizedArticle as unknown as Record<string, unknown>)[field];
+      }
+    }
+  }
+  const validationError = validateArticleWrite(normalizedArticle, review);
   if (validationError) return NextResponse.json({ error: validationError, code: 'INVALID_INPUT' }, { status: 400 });
 
   const outcome = await runEditorialRpc(() => editor.supabase.rpc('save_editorial_change', {
-    p_article: article,
+    p_article: normalizedArticle,
     p_review: review,
   }));
   if (!outcome.ok || !outcome.data) {
