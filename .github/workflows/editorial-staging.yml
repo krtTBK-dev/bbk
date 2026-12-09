@@ -281,6 +281,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Provision confirmed staging-only editorial acceptance identities
         env:
+          BBK_STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          BBK_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
           BBK_STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
           BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           BBK_STAGING_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
