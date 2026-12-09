@@ -165,7 +165,7 @@ export function HomePage() {
   }, {});
   const popular = Object.entries(viewCounts).sort((a, b) => b[1] - a[1]).map(([id]) => publishedArticles.find((article) => article.id === id)).filter(Boolean).slice(0, 5);
 
-  if (!hydrated) return <div className="page-loading"><span /><p>Menyediakan muka akhbar…</p></div>;
+  if (!hydrated || !layout.ready) return <div className="page-loading"><span /><p>Menyediakan muka akhbar…</p></div>;
   if (!lead) return <main className="container empty-publication"><span className="eyebrow">MUKA AKHBAR</span><h1>Edisi pertama sedang disediakan.</h1><p>Belum ada artikel yang diterbitkan. Editor boleh mengurus laporan melalui newsroom.</p><Link className="button button-primary" href="/admin">Buka newsroom</Link></main>;
 
   /* ---- Susun atur yang diterbitkan (Homepage Visual Manager) ---- */

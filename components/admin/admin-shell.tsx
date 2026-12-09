@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
-import { AlertTriangle, BellRing, CircleUserRound, ClipboardCheck, Files, LayoutDashboard, Library, LogOut, Menu, MessageSquareText, UserRoundCog, UsersRound, X } from 'lucide-react';
+import { AlertTriangle, BellRing, CircleUserRound, ClipboardCheck, Files, LayoutDashboard, LayoutTemplate, Library, LogOut, Menu, MessageSquareText, UserRoundCog, UsersRound, X } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
 import { cx } from '@/lib/utils';
 import { signOutAction } from '@/app/auth/actions';
@@ -14,8 +14,9 @@ import { MediaLibrary } from './media-library';
 import { EditorialProfileManager } from './editorial-profile';
 import { EditorialTeamManager } from './editorial-team';
 import { ComplaintInbox } from './complaint-inbox';
+import { HomepageVisualManager } from './homepage-visual-manager';
 
-export type AdminModule = 'overview' | 'review' | 'complaints' | 'publications' | 'media' | 'site-content' | 'team' | 'profile';
+export type AdminModule = 'overview' | 'review' | 'complaints' | 'publications' | 'media' | 'site-content' | 'homepage' | 'team' | 'profile';
 type EditorialProfile = { displayName: string; email: string; role: 'chief_editor' | 'assistant_chief_editor' };
 
 const nav: Array<{ id: AdminModule; label: string; icon: React.ElementType }> = [
@@ -25,6 +26,7 @@ const nav: Array<{ id: AdminModule; label: string; icon: React.ElementType }> = 
   { id: 'publications', label: 'Artikel', icon: Files },
   { id: 'media', label: 'Media', icon: Library },
   { id: 'site-content', label: 'Portal', icon: BellRing },
+  { id: 'homepage', label: 'Muka hadapan', icon: LayoutTemplate },
   { id: 'team', label: 'Pasukan editorial', icon: UsersRound },
   { id: 'profile', label: 'Profil & akses', icon: UserRoundCog },
 ];
@@ -36,6 +38,7 @@ const titles: Record<AdminModule, { title: string; subtitle: string }> = {
   publications: { title: 'Artikel', subtitle: 'Draf, penerbitan dan sejarah editorial.' },
   media: { title: 'Media', subtitle: 'Pustaka dan muat naik media.' },
   'site-content': { title: 'Kandungan portal', subtitle: 'Tetapan penerbitan dan pengumuman awam.' },
+  homepage: { title: 'Pengurus muka hadapan', subtitle: 'Susun, pilih dan terbitkan paparan halaman utama.' },
   team: { title: 'Pasukan editorial', subtitle: 'Jemput, lulus dan urus akaun editorial.' },
   profile: { title: 'Profil & akses', subtitle: 'Profil dan status editor yang disahkan.' },
 };
@@ -83,6 +86,7 @@ export function AdminShell({ initialProfile, advancedRbacEnabled = false }: { in
           {module === 'publications' && <PublicationManager />}
           {module === 'media' && <MediaLibrary />}
           {module === 'site-content' && <SiteContentManager />}
+          {module === 'homepage' && <HomepageVisualManager />}
           {module === 'team' && advancedRbacEnabled && <EditorialTeamManager role={profile.role} />}
           {module === 'profile' && <EditorialProfileManager initialProfile={profile} onProfileChange={updateProfile} />}
         </div>
