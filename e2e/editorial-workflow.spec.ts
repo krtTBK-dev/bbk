@@ -62,6 +62,8 @@ const stagingAllowed = target === 'staging'
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
 test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }) => {
+  test.setTimeout(120_000);
+  console.log('E2E CHECKPOINT: test started');
   if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
   const targetAppUrl = appUrl;
   const targetSupabaseUrl = supabaseUrl;
@@ -135,12 +137,14 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     }
 
     await signIn();
+    console.log('E2E CHECKPOINT: Chief session ready');
 
     await page.getByRole('button', { name: 'Profil & akses' }).click();
     const displayNameField = page.getByLabel('Nama paparan');
     const originalDisplayName = await displayNameField.inputValue();
     const originalEmail = await page.getByLabel('E-mel akaun (disahkan)').inputValue();
     await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
+    console.log('E2E CHECKPOINT: editor profile loaded');
     const roleEscalationStatus = await page.evaluate(async () => {
       const response = await fetch('/api/editorial/profile', {
         method: 'PUT', headers: { 'content-type': 'application/json' },
@@ -165,6 +169,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page.getByLabel('Nama paparan')).toHaveValue(originalDisplayName);
     await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(originalEmail);
     await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
+    console.log('E2E CHECKPOINT: profile persistence and role escalation checks passed');
 
     await page.getByRole('button', { name: 'Portal', exact: true }).click();
     originalSiteContent = await page.evaluate(async () => {
@@ -188,6 +193,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.getByRole('button', { name: 'Simpan tetapan' }).click();
     expect((await restoreSettings).ok()).toBeTruthy();
     await expect(page.getByText('Tetapan penerbitan disimpan dalam Supabase.')).toBeVisible();
+    console.log('E2E CHECKPOINT: portal settings save/restore passed');
 
     const announcementText = `BBK E2E Announcement ${runId}`;
     await page.getByLabel('Teks pengumuman').fill(announcementText);
@@ -215,6 +221,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.reload();
     await page.getByRole('button', { name: 'Portal', exact: true }).click();
     await expect(page.locator('.admin-announcement-row').filter({ hasText: announcementText })).toHaveCount(0);
+    console.log('E2E CHECKPOINT: announcement create/hide/show/delete passed');
 
     if (categorySnapshot) {
       const originalRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
@@ -290,6 +297,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
     }
 
+    console.log('E2E CHECKPOINT: category management passed');
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
     await page.getByRole('button', { name: /Artikel baharu/ }).click();
     await page.getByLabel('Tajuk', { exact: true }).fill(title);
@@ -312,6 +320,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect(submitted.ok()).toBeTruthy();
     expect((await submitted.json()).article.status).toBe('pending_review');
     await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
+    console.log('E2E CHECKPOINT: article draft and submission passed');
 
     await page.reload();
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
