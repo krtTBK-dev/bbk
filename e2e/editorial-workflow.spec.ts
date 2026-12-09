@@ -114,6 +114,8 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await signIn();
 
     await page.getByRole('button', { name: 'Profil & akses' }).click();
+    const saveProfileButton = page.getByRole('button', { name: 'Simpan profil' });
+    await expect(saveProfileButton).toBeEnabled();
     const displayNameField = page.getByLabel('Nama paparan');
     const originalDisplayName = await displayNameField.inputValue();
     const originalEmail = await page.getByLabel('E-mel akaun (disahkan)').inputValue();
@@ -130,11 +132,16 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(email);
     const testDisplayName = `Ketua Editor ${randomUUID().slice(0, 5)}`;
     await displayNameField.fill(testDisplayName);
+    await expect(displayNameField).toHaveValue(testDisplayName);
     const profileSave = page.waitForResponse((response) => response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Simpan profil' }).click();
-    expect((await profileSave).ok()).toBeTruthy();
+    await saveProfileButton.click();
+    const profileResponse = await profileSave;
+    expect(profileResponse.ok()).toBeTruthy();
+    const profileResult = await profileResponse.json();
+    expect(profileResult.code).toBe('SAVED');
+    expect(profileResult.profile.displayName).toBe(testDisplayName);
+    await expect(displayNameField).toHaveValue(testDisplayName);
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
-    await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
     await displayNameField.fill(originalDisplayName);
     await page.getByRole('button', { name: 'Simpan profil' }).click();
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();

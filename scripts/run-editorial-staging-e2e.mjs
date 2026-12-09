@@ -183,11 +183,22 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
 
   // Restore the Auth profile metadata independently of the browser test's finally block.
   try {
-    const restoredProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, {
-      method: 'PUT', headers: editorJsonHeaders, body: JSON.stringify({ data: userMetadata }),
-    });
-    if (!restoredProfile.response.ok || !isDeepStrictEqual(restoredProfile.body?.user_metadata, userMetadata)) {
-      fail('could not restore and verify Chief Editor profile metadata', restoredProfile.response.status);
+    const currentProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, { headers: editorHeaders });
+    const currentUserMetadata = currentProfile.body?.user_metadata;
+    if (!currentProfile.response.ok || !currentUserMetadata || typeof currentUserMetadata !== 'object' || Array.isArray(currentUserMetadata)) {
+      fail('could not read current Chief Editor metadata', currentProfile.response.status);
+    } else {
+      const restoreMetadata = { ...userMetadata };
+      for (const key of Object.keys(currentUserMetadata)) {
+        if (!Object.hasOwn(userMetadata, key)) restoreMetadata[key] = null;
+      }
+
+      const restoredProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, {
+        method: 'PUT', headers: editorJsonHeaders, body: JSON.stringify({ data: restoreMetadata }),
+      });
+      if (!restoredProfile.response.ok || !isDeepStrictEqual(restoredProfile.body?.user_metadata, userMetadata)) {
+        fail('could not restore and verify Chief Editor profile metadata', restoredProfile.response.status);
+      }
     }
   } catch { fail('could not restore and verify Chief Editor profile metadata'); }
 
