@@ -3,10 +3,14 @@ import { readFile } from 'node:fs/promises';
 import { articleSlugFilterForRun, runArticleSlugFilterMatches } from './editorial-staging-recovery-utils.mjs';
 
 const runner = await readFile(new URL('./run-editorial-staging-e2e.mjs', import.meta.url), 'utf8');
+const provisioner = await readFile(new URL('./provision-editorial-staging-acceptance.mjs', import.meta.url), 'utf8');
 const workflowSpec = await readFile(new URL('../e2e/editorial-workflow.spec.ts', import.meta.url), 'utf8');
 const newsroom = await readFile(new URL('../context/newsroom.tsx', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql', import.meta.url), 'utf8');
 const workflow = await readFile(new URL('../.github/workflows/editorial-staging.yml', import.meta.url), 'utf8');
+const playwrightConfig = await readFile(new URL('../playwright.config.ts', import.meta.url), 'utf8');
+const complaintSpec = await readFile(new URL('../e2e/complaint-portal.spec.ts', import.meta.url), 'utf8');
+const sessionSafety = await readFile(new URL('./staging-auth-session-safety.mjs', import.meta.url), 'utf8');
 
 assert.match(runner, /function serviceRoleHeaders\(key\)\s*\{\s*const headers = \{ apikey: key \};\s*if \(!key\.startsWith\('sb_secret_'\)\) headers\.Authorization = `Bearer \$\{key\}`;/);
 assert.match(runner, /requestJson\(`\$\{supabaseUrl\.origin\}\/rest\/v1\/`,\s*\{\s*headers: serviceRoleHeaders\(recoveryServiceKey\)/);
@@ -18,6 +22,18 @@ assert.match(runner, /recoverRun\(\{[^}]*editorEmail, editorPassword, expectedEd
 assert.match(runner, /auth\/v1\/token\?grant_type=password[\s\S]*?editorEmail, password: editorPassword/);
 assert.match(runner, /metadataUser\?\.id !== expectedEditorUserId/);
 assert.match(runner, /auth\/v1\/logout\?scope=local/);
+assert.match(runner, /revokeStagingTestAccountSessions\([\s\S]*accounts: sessionRevocationAccounts/);
+assert.match(provisioner, /revokeStagingTestAccountSessions\([\s\S]*accounts: people/);
+assert.match(workflow, /BBK_E2E_ASSISTANT_PASSWORD: \$\{\{ secrets\.BBK_STAGING_ASSISTANT_TEST_PASSWORD \}\}/);
+assert.match(complaintSpec, /const adminApi = await pwRequest\.newContext/);
+assert.match(complaintSpec, /revokeStagingTestAccountSessions\([\s\S]*accounts,[\s\S]*\)/);
+assert.doesNotMatch(complaintSpec, /\brequest\.(?:get|post)\([^\n]*serviceHeaders/);
+assert.match(sessionSafety, /auth\/v1\/logout\?scope=global/);
+assert.match(sessionSafety, /grant_type=refresh_token/);
+assert.match(sessionSafety, /exact staging project guard failed/);
+assert.match(playwrightConfig, /trace:\s*'off'/);
+assert.doesNotMatch(workflow, /name: Upload Playwright diagnostics/);
+assert.doesNotMatch(workflow, /playwright-results-\$\{\{ github\.run_id \}\}/);
 assert.match(runner, /isDeepStrictEqual\(restoredProfile\.body\?\.user_metadata, userMetadata\)/);
 assert.equal([...workflowSpec.matchAll(/getByRole\('textbox', \{ name: 'Kandungan', exact: true \}\)/g)].length, 2);
 assert.doesNotMatch(workflowSpec, /getByLabel\('Kandungan'\)/);

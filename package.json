@@ -18,6 +18,7 @@
     "test:editorial:runtime-identity": "node --experimental-strip-types scripts/test-editorial-runtime-identity.mjs",
     "test:editorial:staging-guard": "node scripts/test-editorial-staging-target-guard.mjs",
     "test:editorial:staging-recovery": "node scripts/test-editorial-staging-recovery.mjs",
+    "test:staging:auth-session-safety": "node scripts/test-staging-auth-session-safety.mjs",
     "test:editorial:staging-execution-gate": "node scripts/test-editorial-staging-execution-gate.mjs",
     "test:editorial:staging-storage-list-assertion": "node scripts/test-editorial-staging-storage-list-assertion.mjs",
     "test:editorial:staging-storage-cleanup": "node scripts/test-editorial-staging-storage-cleanup.mjs",

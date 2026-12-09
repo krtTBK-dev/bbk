@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { revokeStagingTestAccountSessions } from './staging-auth-session-safety.mjs';
 
 const ref = 'xoilwpfffnhzemvftwxs';
 const url = `https://${ref}.supabase.co`;
@@ -153,7 +154,8 @@ async function ensurePerson(person, chiefClient = null) {
 }
 
 async function main() {
-  console.log('Provisioning is locked to the dedicated BBK staging Supabase project.');
+  try {
+    console.log('Provisioning is locked to the dedicated BBK staging Supabase project.');
   const chief = await ensurePerson(people[0]);
   if (chief.role?.role !== 'chief_editor' || chief.role.status !== 'active') throw new Error('Staging Chief Editor is not active.');
   console.log('PASS: staging Chief Editor identity and RBAC.');
@@ -181,7 +183,21 @@ async function main() {
       throw new Error(`Final verification failed for ${person.role}.`);
     }
   }
-  console.log('PASS: all three staging identities are confirmed with their expected active roles.');
+    console.log('PASS: all three staging identities are confirmed with their expected active roles.');
+  } finally {
+    try {
+      const revokedRoles = await revokeStagingTestAccountSessions({
+        supabaseUrl: url,
+        projectRef: ref,
+        anonKey,
+        accounts: people,
+      });
+      console.log(`PASS: globally revoked and refresh-token-verified staging test sessions for ${revokedRoles.join(', ')}.`);
+    } catch {
+      console.error('SESSION CLEANUP FAILURE: staging test-account global sign-out or old-refresh-token verification failed.');
+      throw new Error('Staging test-account session teardown did not complete.');
+    }
+  }
 }
 main().catch((error) => {
   console.error(`Staging identity provisioning failed: ${error instanceof Error ? error.message : 'unexpected error'}`);

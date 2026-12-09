@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertEditorialAppRuntimeIdentity, assertSafeEditorialStagingTarget } from '../lib/editorial/staging-target-guard.mjs';
 import { articleSlugFilterForRun, runArticleSlugFilterMatches } from './editorial-staging-recovery-utils.mjs';
+import { revokeStagingTestAccountSessions } from './staging-auth-session-safety.mjs';
 
 const productionRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -287,6 +288,15 @@ async function main() {
   assertServiceRoleKeyClaims(recoveryServiceKey, expectedRef);
   const email = required('BBK_E2E_EDITOR_EMAIL');
   const password = required('BBK_E2E_EDITOR_PASSWORD');
+  const journalistEmail = required('BBK_E2E_JOURNALIST_EMAIL');
+  const journalistPassword = required('BBK_E2E_JOURNALIST_PASSWORD');
+  const assistantEmail = required('BBK_E2E_ASSISTANT_EMAIL');
+  const assistantPassword = required('BBK_E2E_ASSISTANT_PASSWORD');
+  const sessionRevocationAccounts = [
+    { role: 'chief_editor', email, password },
+    { role: 'assistant_chief_editor', email: assistantEmail, password: assistantPassword },
+    { role: 'journalist', email: journalistEmail, password: journalistPassword },
+  ];
   const projectRef = assertSafeEditorialStagingTarget({
     appUrl, supabaseUrl, expectedProjectRef: expectedRef, stagingAppHost,
     productionAppHosts, productionProjectRef: productionRef, productionWorkerHost,
@@ -404,8 +414,8 @@ async function main() {
         BBK_E2E_SUPABASE_ANON_KEY: anonKey,
         BBK_E2E_EDITOR_EMAIL: email,
         BBK_E2E_EDITOR_PASSWORD: password,
-        BBK_E2E_JOURNALIST_EMAIL: required('BBK_E2E_JOURNALIST_EMAIL'),
-        BBK_E2E_JOURNALIST_PASSWORD: required('BBK_E2E_JOURNALIST_PASSWORD'),
+        BBK_E2E_JOURNALIST_EMAIL: journalistEmail,
+        BBK_E2E_JOURNALIST_PASSWORD: journalistPassword,
         BBK_E2E_RUN_ID: runId,
         BBK_E2E_CATEGORY_SNAPSHOT: JSON.stringify(categorySnapshot),
       };
@@ -431,6 +441,18 @@ async function main() {
         }
       }
       if (cleanupFailed) console.error(`Recovery snapshot retained at ${recoveryFile}; run the recovery-only mode after restoring access to this staging project.`);
+    }
+    try {
+      const revokedRoles = await revokeStagingTestAccountSessions({
+        supabaseUrl: supabaseUrl.origin,
+        projectRef: expectedRef,
+        anonKey,
+        accounts: sessionRevocationAccounts,
+      });
+      console.log(`PASS: globally revoked and refresh-token-verified staging test sessions for ${revokedRoles.join(', ')}.`);
+    } catch {
+      console.error('RECOVERY FAILURE: staging test-account global sign-out or old-refresh-token verification failed.');
+      cleanupFailed = true;
     }
   }
 

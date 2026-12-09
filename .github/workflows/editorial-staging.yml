@@ -312,6 +312,7 @@ jobs:
           npm run test:editorial:runtime-identity
           npm run test:editorial:staging-guard
           npm run test:editorial:staging-recovery
+          npm run test:staging:auth-session-safety
           npm run test:editorial:staging-execution-gate
           npm run test:editorial:outbox-cron
           npm run test:editorial:complaints
@@ -442,6 +443,8 @@ jobs:
           BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           BBK_E2E_EDITOR_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
           BBK_E2E_EDITOR_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
+          BBK_E2E_ASSISTANT_EMAIL: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_EMAIL }}
+          BBK_E2E_ASSISTANT_PASSWORD: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_PASSWORD }}
           BBK_E2E_JOURNALIST_EMAIL: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_EMAIL }}
           BBK_E2E_JOURNALIST_PASSWORD: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_PASSWORD }}
         run: npm run test:e2e:staging-editor
@@ -462,13 +465,6 @@ jobs:
           BBK_ACCEPTANCE_JOURNALIST_PASSWORD: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_PASSWORD }}
         run: npm run test:editorial:supabase-acceptance
 
-      - name: Upload Playwright diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-results-${{ github.run_id }}
-          path: |
-            test-results/
-            playwright-report/
-          if-no-files-found: warn
-          retention-days: 7
+      # Playwright traces and test-results are intentionally not uploaded: traces can contain
+      # cookies, authorization headers, request bodies, and test credentials. Text output remains
+      # in the Actions step log; upload only explicitly reviewed, sanitized diagnostics in future.

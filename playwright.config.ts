@@ -49,7 +49,7 @@ export default defineConfig({
     actionTimeout: 10_000,
     browserName: 'chromium',
     headless: true,
-    trace: 'retain-on-failure',
+    trace: 'off',
     screenshot: 'off',
     video: 'off',
   },

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { request as pwRequest, test, expect, type APIRequestContext } from '@playwright/test';
+import { revokeStagingTestAccountSessions } from '../scripts/staging-auth-session-safety.mjs';
 
 const appUrlText = process.env.BBK_COMPLAINT_E2E_APP_URL ?? '';
 const supabaseUrlText = process.env.BBK_COMPLAINT_E2E_SUPABASE_URL ?? '';
@@ -71,7 +72,7 @@ test.beforeAll(async () => {
 
 test.skip(!validTarget, 'Complaint E2E requires the exact approved staging Supabase project, three staging-only roles and mutation approval.');
 
-test('public complaint persistence, private status, editor response history and role-based inbox access', async ({ browser, request }) => {
+test('public complaint persistence, private status, editor response history and role-based inbox access', async ({ browser }) => {
   test.setTimeout(90_000);
   if (!target) throw new Error('Staging target URL is invalid.');
   const marker = `BBK browser complaint ${randomUUID()}`;
@@ -88,7 +89,8 @@ test('public complaint persistence, private status, editor response history and 
     console.log(`[anon ${action}] ${response.status()} ${response.request().method()} ${pathname} cache-control=${response.headers()['cache-control'] ?? 'missing'}`);
   });
   anonPage.on('pageerror', (error) => console.log(`[anon pageerror] ${error.message}`));
-  let primaryError: unknown;
+  // A standalone APIRequestContext is deliberately outside the traced browser context.
+  const adminApi = await pwRequest.newContext({ timeout: 10_000 });
   const staffContext = async (account: typeof accounts[number]) => {
     const context = await browser.newContext({ baseURL: target!.app.origin });
     const page = await context.newPage();
@@ -117,7 +119,7 @@ test('public complaint persistence, private status, editor response history and 
     });
 
     await test.step('Verify persisted complaint and public status privacy/access', async () => {
-      const persisted = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=id,reference_number,access_code_hash,name,contact,subject,message,status&reference_number=eq.${encodeURIComponent(referenceNumber)}`, { headers: serviceHeaders });
+      const persisted = await adminApi.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=id,reference_number,access_code_hash,name,contact,subject,message,status&reference_number=eq.${encodeURIComponent(referenceNumber)}`, { headers: serviceHeaders });
       expect(persisted.ok()).toBeTruthy();
       const rows = await persisted.json();
       expect(rows).toHaveLength(1);
@@ -176,7 +178,7 @@ test('public complaint persistence, private status, editor response history and 
       const saveResponse = await saveResponsePromise;
       if (!saveResponse.ok()) {
         const routeBody = await saveResponse.json().catch(() => ({})) as { error?: string };
-        const rpcProbe = await request.post(`${target.supabase.origin}/rest/v1/rpc/manage_editorial_complaint`, {
+        const rpcProbe = await adminApi.post(`${target.supabase.origin}/rest/v1/rpc/manage_editorial_complaint`, {
           headers: serviceHeaders,
           data: {
             p_complaint_id: complaintId,
@@ -188,18 +190,18 @@ test('public complaint persistence, private status, editor response history and 
           },
         });
         const rpcProbeBody = await rpcProbe.json().catch(() => ({})) as { code?: string; message?: string };
-        const stateResponse = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=status&id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
-        const savedReplyResponse = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.public_reply`, { headers: serviceHeaders });
+        const stateResponse = await adminApi.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=status&id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
+        const savedReplyResponse = await adminApi.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.public_reply`, { headers: serviceHeaders });
         const state = stateResponse.ok() ? await stateResponse.json() as Array<{ status: string }> : [];
         const replies = savedReplyResponse.ok() ? await savedReplyResponse.json() as Array<{ event_type: string; visibility: string }> : [];
         console.log(`[manage diagnostic] ${describeServiceKeyWithoutExposingIt(serviceKey)} routeHTTP=${saveResponse.status()} routeError=${routeBody.error ?? 'none'} rpcProbeHTTP=${rpcProbe.status()} rpcCode=${rpcProbeBody.code ?? 'none'} rpcMessage=${rpcProbeBody.message ?? 'none'} stateHTTP=${stateResponse.status()} persistedStatus=${state[0]?.status ?? 'unavailable'} replyHTTP=${savedReplyResponse.status()} publicReplyCount=${replies.length}`);
       }
       expect(saveResponse.ok(), `Editor save returned HTTP ${saveResponse.status()}.`).toBeTruthy();
       await expect(chief.page.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.', { exact: true })).toBeVisible();
-      const savedComplaint = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=status&id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
+      const savedComplaint = await adminApi.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=status&id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
       expect(savedComplaint.ok()).toBeTruthy();
       expect(await savedComplaint.json()).toEqual([{ status: 'reviewing' }]);
-      const savedReply = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,body&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.public_reply`, { headers: serviceHeaders });
+      const savedReply = await adminApi.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,body&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.public_reply`, { headers: serviceHeaders });
       expect(savedReply.ok()).toBeTruthy();
       expect(await savedReply.json()).toContainEqual({ event_type: 'public_reply', visibility: 'public', body: 'Terima kasih. Aduan ini sedang disemak oleh editor.' });
       await chief.context.close();
@@ -232,7 +234,7 @@ test('public complaint persistence, private status, editor response history and 
       await expect(
         assistant.page.locator('.complaint-history article.internal').filter({ hasText: noteText }),
       ).toBeVisible();
-      const savedNote = await request.get(
+      const savedNote = await adminApi.get(
         `${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,body,actor_role&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.internal_note&actor_role=eq.assistant_chief_editor`,
         { headers: serviceHeaders },
       );
@@ -271,28 +273,39 @@ test('public complaint persistence, private status, editor response history and 
     await expect(journalist.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true })).toHaveCount(0);
     await journalist.context.close();
 
-    const history = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,actor_role,status_from,status_to&complaint_id=eq.${encodeURIComponent(complaintId)}&order=created_at.asc`, { headers: serviceHeaders });
+    const history = await adminApi.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,actor_role,status_from,status_to&complaint_id=eq.${encodeURIComponent(complaintId)}&order=created_at.asc`, { headers: serviceHeaders });
     expect(history.ok()).toBeTruthy();
     const events = await history.json();
     expect(events.map((item: { event_type: string }) => item.event_type)).toEqual(['public_reply', 'internal_note']);
     expect(events.map((item: { actor_role: string }) => item.actor_role)).toEqual(['chief_editor', 'assistant_chief_editor']);
     expect(events.map((item: { visibility: string }) => item.visibility)).toEqual(['public', 'internal']);
     console.log(`PASS browser → staging API → Supabase complaint workflow; reference=${referenceNumber}; public access and staff privacy/RBAC verified`);
-  } catch (error) {
-    primaryError = error;
-    throw error;
   } finally {
     await anonPage.close().catch(() => {});
-    const api = await pwRequest.newContext({ timeout: 10_000 });
+    const teardownFailures: string[] = [];
+    const cleanupApi = await pwRequest.newContext({ timeout: 10_000 });
     try {
-      await cleanupSyntheticComplaints(api, marker);
-    } catch (cleanupError) {
-      const details = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
-      const message = `Synthetic staging complaint cleanup failed; marker=${marker}; reference=${referenceNumber || 'not captured'}; ${details}`;
-      if (primaryError) throw new AggregateError([primaryError, cleanupError], message);
-      throw new Error(message, { cause: cleanupError });
+      await cleanupSyntheticComplaints(cleanupApi, marker);
+    } catch {
+      teardownFailures.push('synthetic complaint cleanup');
     } finally {
-      await api.dispose();
+      await cleanupApi.dispose().catch(() => {});
+    }
+    try {
+      const revokedRoles = await revokeStagingTestAccountSessions({
+        supabaseUrl: target!.supabase.origin,
+        projectRef,
+        anonKey,
+        accounts,
+      });
+      console.log(`PASS: globally revoked and refresh-token-verified staging test sessions for ${revokedRoles.join(', ')}.`);
+    } catch {
+      teardownFailures.push('staging test-session revocation');
+    }
+    await adminApi.dispose().catch(() => {});
+    if (teardownFailures.length > 0) {
+      console.error(`Staging complaint teardown could not verify ${teardownFailures.join(' and ')}.`);
+      throw new Error('Staging complaint cleanup/session revocation did not complete.');
     }
   }
 });
