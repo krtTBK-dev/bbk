@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from './fixtures';
+import type { Article } from '@/lib/types';
 
 const productionProjectRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -335,10 +336,29 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       await expect(page).toHaveURL(/\/login/);
     }
 
-    await signIn();
+    await page.getByLabel('E-mel rasmi').fill(email);
+    await page.getByLabel('Kata laluan').fill(password);
+    const chiefEditorArticlesResponse = page.waitForResponse(async (response) => {
+      if (!response.url().includes('/api/editorial/articles') || response.request().method() !== 'GET') return false;
+      const payload = await response.json().catch(() => null) as { source?: string } | null;
+      return payload?.source === 'supabase-editorial';
+    });
+    await page.getByRole('button', { name: 'Log Masuk' }).click();
+    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
+    await expect(page.getByText('Log masuk sebagai')).toBeVisible();
+    const chiefEditorArticles = await chiefEditorArticlesResponse;
+    expect(chiefEditorArticles.ok()).toBeTruthy();
+    const chiefEditorPayload = await chiefEditorArticles.json() as { source: string; articles: Article[] };
+    expect(chiefEditorPayload.source).toBe('supabase-editorial');
+    expect(chiefEditorPayload.articles.some((article) => article.id === articleId && article.status === 'pending_review')).toBeTruthy();
+
     await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
-    await page.getByRole('button', { name: new RegExp(title) }).click();
+    const pendingReviewArticle = page.getByRole('button', { name: new RegExp(title) });
+    await expect(pendingReviewArticle).toBeVisible();
+    await pendingReviewArticle.click();
+    await expect(page.locator('.review-editor-panel .status-badge')).toHaveText('Menunggu semakan');
+    await expect(page.getByLabel('Tajuk utama')).toHaveValue(title);
     await page.getByLabel('Nota semakan / arahan pembetulan').fill('Sila tambah pengesahan sumber sebelum penerbitan.');
     const requestRevision = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: /Minta pembetulan/ }).click();
@@ -365,7 +385,6 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       if (resubmittedResult.article?.slug) articleSlug = resubmittedResult.article.slug;
       await page.getByRole('button', { name: 'Log keluar' }).click();
       await expect(page).toHaveURL(/\/login/);
-      await signIn();
     } else {
       await page.getByRole('button', { name: 'Artikel', exact: true }).click();
       const returned = page.locator('.publication-row').filter({ hasText: title });

@@ -4,6 +4,7 @@ import { articleSlugFilterForRun, runArticleSlugFilterMatches } from './editoria
 
 const runner = await readFile(new URL('./run-editorial-staging-e2e.mjs', import.meta.url), 'utf8');
 const workflowSpec = await readFile(new URL('../e2e/editorial-workflow.spec.ts', import.meta.url), 'utf8');
+const newsroom = await readFile(new URL('../context/newsroom.tsx', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql', import.meta.url), 'utf8');
 const workflow = await readFile(new URL('../.github/workflows/editorial-staging.yml', import.meta.url), 'utf8');
 
@@ -38,6 +39,19 @@ for (const slug of [
 ]) assert.equal(runArticleSlugFilterMatches(articleFilter, slug), true, `recovery filter should include ${slug}`);
 assert.equal(runArticleSlugFilterMatches(articleFilter, 'bbk-e2e-bbk-e2e-fedcba987654'), false);
 assert.throws(() => articleSlugFilterForRun('unsafe-run-id'), /validated staging E2E run ID/);
+assert.match(newsroom, /import \{ usePathname \} from 'next\/navigation'/);
+assert.match(newsroom, /const pathname = usePathname\(\)/);
+assert.match(newsroom, /\}, \[pathname, retryCount\]\)/);
+assert.match(newsroom, /if \(pathname\.startsWith\('\/admin'\)\)/);
+for (const endpoint of ['articles', 'site-content', 'categories', 'media', 'reviews']) {
+  assert.ok(newsroom.includes(`/api/editorial/${endpoint}`), `NewsroomProvider sync should fetch ${endpoint}`);
+}
+assert.match(workflowSpec, /const chiefEditorArticlesResponse = page\.waitForResponse/);
+assert.match(workflowSpec, /chiefEditorPayload\.source\)\.toBe\('supabase-editorial'\)/);
+assert.match(workflowSpec, /article\.id === articleId && article\.status === 'pending_review'/);
+assert.match(workflowSpec, /const pendingReviewArticle = page\.getByRole\('button', \{ name: new RegExp\(title\) \}\)/);
+assert.match(workflowSpec, /pendingReviewArticle\.click\(\)/);
+assert.ok(workflowSpec.includes("page.locator('.review-editor-panel .status-badge')).toHaveText('Menunggu semakan')"));
 
 assert.match(migration, /SECURITY DEFINER\s+SET search_path = pg_catalog/);
 assert.doesNotMatch(migration, /request\.jwt\.claim\.role/);

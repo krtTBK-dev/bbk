@@ -1,5 +1,6 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { categories as defaultCategories, initialNewsroomState } from '@/lib/data';
 import { publicFallbackAnnouncements, publicFallbackArticles } from '@/lib/public-fallback';
@@ -137,6 +138,7 @@ function now() {
 }
 
 export function NewsroomProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   // A checked-in public snapshot is a compatibility mode only while Supabase
   // is deliberately unconfigured. Once configured, do not render it during
   // loading or when the backend is unavailable; persisted Supabase data is the
@@ -214,7 +216,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         setPublicContentSource('supabase');
         setBackendAvailability('ready');
         setStorageError('');
-        if (window.location.pathname.startsWith('/admin')) {
+        if (pathname.startsWith('/admin')) {
           try {
             const { mediaResponse, reviewResponse, mediaPayload, reviewPayload } = await withEditorialFetchTimeout(
               async (signal) => {
@@ -266,7 +268,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         if (!cancelled) {
           // Keep the last successful in-memory state on any failed sync.
           setBackendAvailability('unavailable');
-          if (window.location.pathname.startsWith('/admin')) setStorageConfigured(false);
+          if (pathname.startsWith('/admin')) setStorageConfigured(false);
           setStorageError(error instanceof Error ? error.message : 'Supabase tidak dapat dicapai.');
         }
       } finally {
@@ -281,7 +283,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       window.clearInterval(timer);
       activeController?.abort();
     };
-  }, [retryCount]);
+  }, [pathname, retryCount]);
 
   const setActiveRole = useCallback((role: 'editor' | 'reporter') => {
     setActiveRoleState(role);
