@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from './fixtures';
 import type { Article } from '@/lib/types';
-import type { Request } from '@playwright/test';
+import type { Request, Response } from '@playwright/test';
 
 const productionProjectRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -92,63 +92,123 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   let articleExists = false;
   let originalSiteContent: { settings: Record<string, unknown>; announcements: unknown[] } | null = null;
   let siteContentChanged = false;
+  let lastSignInDiagnostic: Record<string, unknown> = {};
 
   async function signIn({ captureArticles = false }: { captureArticles?: boolean } = {}): Promise<Request[]> {
-    await page.goto(`${targetAppUrl.origin}/login`);
-    await page.getByLabel('E-mel rasmi').fill(email);
-    await page.getByLabel('Kata laluan').fill(password);
-
     const isSignInAction = (request: Request) => {
       const requestUrl = new URL(request.url());
       return requestUrl.pathname === '/login' && request.method() === 'POST'
         && Boolean(request.headers()['next-action']);
     };
+    const safeBrowserUrl = () => {
+      const browserUrl = new URL(page.url());
+      for (const key of browserUrl.searchParams.keys()) {
+        if (/token|password|secret|code/i.test(key)) browserUrl.searchParams.set(key, '[redacted]');
+      }
+      return `${browserUrl.origin}${browserUrl.pathname}${browserUrl.search}`;
+    };
     const serverActionRequestPromise = page.waitForRequest(isSignInAction, { timeout: 15_000 }).catch(() => null);
     const serverActionResponsePromise = page.waitForResponse((response) => isSignInAction(response.request()), { timeout: 15_000 }).catch(() => null);
-    const editorArticleRequests: Request[] = [];
-    const captureEditorArticleRequest = (request: Request) => {
+    const articleRequestRecords: Array<{
+      request: Request;
+      sequence: number;
+      browserUrlAtRequest: string;
+      responseStatus: number | null;
+      failure: string | null;
+    }> = [];
+    const articleRecordsByRequest = new Map<Request, (typeof articleRequestRecords)[number]>();
+    const failedSignInRequests: string[] = [];
+    let eventSequence = 0;
+    let signInActionRequestSequence: number | null = null;
+    let signInActionResponseSequence: number | null = null;
+    let observedSignInActionResponse: Response | null = null;
+
+    const captureRequest = (request: Request) => {
+      const sequence = ++eventSequence;
+      if (isSignInAction(request)) signInActionRequestSequence = sequence;
       const requestUrl = new URL(request.url());
-      if (captureArticles && requestUrl.pathname === '/api/editorial/articles' && request.method() === 'GET'
-          && new URL(page.url()).pathname.startsWith('/admin')) {
-        editorArticleRequests.push(request);
+      if (requestUrl.origin === targetAppUrl.origin && requestUrl.pathname === '/api/editorial/articles' && request.method() === 'GET') {
+        const record = {
+          request,
+          sequence,
+          browserUrlAtRequest: safeBrowserUrl(),
+          responseStatus: null,
+          failure: null,
+        };
+        articleRequestRecords.push(record);
+        articleRecordsByRequest.set(request, record);
       }
     };
-    const failedSignInRequests: string[] = [];
-    const captureFailedSignInRequest = (request: Request) => {
-      if (isSignInAction(request)) failedSignInRequests.push(request.failure()?.errorText ?? 'request failed without a browser error code');
+    const captureResponse = (response: Response) => {
+      const sequence = ++eventSequence;
+      if (isSignInAction(response.request())) {
+        signInActionResponseSequence = sequence;
+        observedSignInActionResponse = response;
+      }
+      const articleRecord = articleRecordsByRequest.get(response.request());
+      if (articleRecord) articleRecord.responseStatus = response.status();
     };
-    page.on('request', captureEditorArticleRequest);
-    page.on('requestfailed', captureFailedSignInRequest);
+    const captureFailedRequest = (request: Request) => {
+      if (isSignInAction(request)) failedSignInRequests.push(request.failure()?.errorText ?? 'request failed without a browser error code');
+      const articleRecord = articleRecordsByRequest.get(request);
+      if (articleRecord) articleRecord.failure = request.failure()?.errorText ?? 'request failed without a browser error code';
+    };
+
+    // Listen before navigation so API GETs on the login page are not missed. Do not infer
+    // request phase from page.url(): that URL may still be /login during an admin transition.
+    page.on('request', captureRequest);
+    page.on('response', captureResponse);
+    page.on('requestfailed', captureFailedRequest);
+    await page.goto(`${targetAppUrl.origin}/login`);
+    await page.getByLabel('E-mel rasmi').fill(email);
+    await page.getByLabel('Kata laluan').fill(password);
     const sessionCookieNamesBefore = (await page.context().cookies(targetAppUrl.origin))
       .filter((cookie) => cookie.name.startsWith('sb-'))
       .map((cookie) => cookie.name);
 
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    const [serverActionRequest, serverActionResponse] = await Promise.all([
+    const [serverActionRequest, waitedSignInActionResponse] = await Promise.all([
       serverActionRequestPromise,
       serverActionResponsePromise,
     ]);
     await page.waitForURL(/\/admin(?:\?.*)?$/, { timeout: 10_000 }).catch(() => undefined);
-    const landedOnAdmin = /\/admin(?:\?.*)?$/.test(new URL(page.url()).pathname);
+    const landedOnAdmin = /\/admin(?:\?.*)?$/i.test(new URL(page.url()).pathname);
     const editorHeadingVisible = landedOnAdmin
       ? await page.getByText('Log masuk sebagai').isVisible().catch(() => false)
       : false;
     if (captureArticles && landedOnAdmin) {
-      await expect.poll(() => editorArticleRequests.length, { timeout: 10_000 }).toBeGreaterThan(0).catch(() => undefined);
+      await expect.poll(
+        () => articleRequestRecords.filter((record) => signInActionResponseSequence !== null && record.sequence > signInActionResponseSequence).length,
+        { timeout: 10_000 },
+      ).toBeGreaterThan(0).catch(() => undefined);
     }
-    page.off('request', captureEditorArticleRequest);
-    page.off('requestfailed', captureFailedSignInRequest);
+    page.off('request', captureRequest);
+    page.off('response', captureResponse);
+    page.off('requestfailed', captureFailedRequest);
 
-    const responseHeaders = serverActionResponse ? await serverActionResponse.headers() : {};
+    const signInActionResponse = waitedSignInActionResponse ?? observedSignInActionResponse;
+    const responseHeaders = signInActionResponse ? await signInActionResponse.headers() : {};
     const redirectHeader = responseHeaders['x-action-redirect'] ?? responseHeaders.location ?? null;
     const redirectRoute = redirectHeader ? redirectHeader.split(';')[0].split('?')[0] : null;
     const finalUrl = new URL(page.url());
     const sessionCookieNames = (await page.context().cookies(targetAppUrl.origin))
       .filter((cookie) => cookie.name.startsWith('sb-'))
       .map((cookie) => cookie.name);
+    const editorialArticleGets = articleRequestRecords.map((record) => ({
+      phase: signInActionResponseSequence === null
+        ? 'server_action_response_not_observed'
+        : record.sequence < signInActionResponseSequence ? 'before_server_action_response' : 'after_server_action_response',
+      browserUrlAtRequest: record.browserUrlAtRequest,
+      requestSequence: record.sequence,
+      responseStatus: record.responseStatus,
+      failure: record.failure,
+    }));
+    const postLoginArticleGetCount = editorialArticleGets.filter((record) => record.phase === 'after_server_action_response').length;
     const diagnostic = {
-      actionRequestSeen: Boolean(serverActionRequest),
-      actionResponseStatus: serverActionResponse?.status() ?? null,
+      actionRequestSeen: Boolean(serverActionRequest || signInActionRequestSequence !== null),
+      actionRequestSequence: signInActionRequestSequence,
+      actionResponseStatus: signInActionResponse?.status() ?? null,
+      actionResponseSequence: signInActionResponseSequence,
       actionResponseContentType: responseHeaders['content-type'] ?? null,
       actionRedirectRoute: redirectRoute,
       actionSetCookieHeaderPresent: Boolean(responseHeaders['set-cookie']),
@@ -161,13 +221,17 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       loginMessage: await page.locator('.auth-error').innerText().catch(() => null),
       failedRequestErrors: failedSignInRequests,
       adminIdentityHeadingVisible: editorHeadingVisible,
-      postLoginArticleGetCount: editorArticleRequests.length,
+      editorialArticleGets,
+      postLoginArticleGetCount,
     };
+    lastSignInDiagnostic = diagnostic;
     console.log(`E2E sign-in diagnostics (no credentials or cookie values): ${JSON.stringify(diagnostic)}`);
     if (!landedOnAdmin || !editorHeadingVisible) {
       throw new Error(`Chief Editor sign-in did not reach /admin. Safe diagnostics: ${JSON.stringify(diagnostic)}`);
     }
-    return editorArticleRequests;
+    return articleRequestRecords
+      .filter((record) => signInActionResponseSequence !== null && record.sequence > signInActionResponseSequence)
+      .map((record) => record.request);
   }
 
   try {
@@ -406,7 +470,10 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     }
 
     const editorArticleRequestsAfterLogin = await signIn({ captureArticles: true });
-    expect(editorArticleRequestsAfterLogin.length, 'No post-login GET /api/editorial/articles request was captured on /admin.').toBeGreaterThan(0);
+    expect(
+      editorArticleRequestsAfterLogin.length,
+      `No GET /api/editorial/articles was captured after the Server Action response. Sign-in/request diagnostics: ${JSON.stringify(lastSignInDiagnostic)}`,
+    ).toBeGreaterThan(0);
     const chiefEditorArticles = await editorArticleRequestsAfterLogin[0].response();
     expect(chiefEditorArticles, 'No post-login GET /api/editorial/articles response was captured.').not.toBeNull();
     expect(chiefEditorArticles!.ok()).toBeTruthy();

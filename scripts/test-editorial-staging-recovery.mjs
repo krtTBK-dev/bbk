@@ -45,14 +45,18 @@ for (const endpoint of ['articles', 'site-content', 'categories', 'media', 'revi
 }
 assert.match(workflowSpec, /page\.waitForRequest\(isSignInAction/);
 assert.match(workflowSpec, /page\.waitForResponse\(\(response\) => isSignInAction\(response\.request\(\)\)/);
-assert.match(workflowSpec, /const editorArticleRequests: Request\[\] = \[\]/);
+assert.match(workflowSpec, /const articleRequestRecords: Array/);
+assert.match(workflowSpec, /\.filter\(\(record\) => signInActionResponseSequence !== null && record\.sequence > signInActionResponseSequence\)/);
 assert.match(workflowSpec, /requestUrl\.pathname === '\/api\/editorial\/articles'/);
-assert.match(workflowSpec, /new URL\(page\.url\(\)\)\.pathname\.startsWith\('\/admin'\)/);
-for (const diagnostic of ['actionResponseStatus', 'actionResponseContentType', 'actionRedirectRoute', 'sessionCookieNamesBefore', 'sessionCookieNamesAdded', 'finalLoginError', 'loginMessage', 'failedRequestErrors']) {
+assert.match(workflowSpec, /page\.on\('request', captureRequest\);[\s\S]*await page\.goto\(/);
+assert.match(workflowSpec, /browserUrlAtRequest: safeBrowserUrl\(\)/);
+assert.doesNotMatch(workflowSpec, /new URL\(page\.url\(\)\)\.pathname\.startsWith\('\/admin'\)/);
+for (const diagnostic of ['actionResponseStatus', 'actionResponseSequence', 'actionResponseContentType', 'actionRedirectRoute', 'sessionCookieNamesBefore', 'sessionCookieNamesAdded', 'finalLoginError', 'loginMessage', 'failedRequestErrors', 'editorialArticleGets', 'before_server_action_response', 'after_server_action_response']) {
   assert.ok(workflowSpec.includes(diagnostic), `safe login diagnostics should include ${diagnostic}`);
 }
 const safeLoginDiagnostic = workflowSpec.slice(workflowSpec.indexOf('    const diagnostic = {'), workflowSpec.indexOf('    console.log(`E2E sign-in diagnostics'));
 assert.doesNotMatch(safeLoginDiagnostic, /password|access_token|cookie\.value/i);
+assert.match(workflowSpec, /No GET \/api\/editorial\/articles was captured[\s\S]*Sign-in\/request diagnostics: \$\{JSON\.stringify\(lastSignInDiagnostic\)\}/);
 assert.match(workflowSpec, /chiefEditorPayload\.source[\s\S]*?toBe\('supabase-editorial'\)/);
 assert.match(workflowSpec, /article\.id === articleId && article\.status === 'pending_review'/);
 assert.match(workflowSpec, /received \$\{JSON\.stringify\(returnedArticleIds\)\}/);
