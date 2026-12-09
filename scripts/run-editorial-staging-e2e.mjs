@@ -16,6 +16,14 @@ function required(name) {
   return value;
 }
 
+function recoveryServiceHeaders(serviceKey) {
+  const headers = { apikey: serviceKey };
+  // Supabase opaque secret keys are API keys, not JWTs: send them only in apikey.
+  // Keep Bearer for legacy service_role JWT keys used by older staging environments.
+  if (!serviceKey.startsWith('sb_secret_')) headers.Authorization = `Bearer ${serviceKey}`;
+  return headers;
+}
+
 function parseHttpsUrl(name, value) {
   let parsed;
   try { parsed = new URL(value); }
@@ -60,7 +68,7 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
-  const serviceHeaders = { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` };
+  const serviceHeaders = recoveryServiceHeaders(recoveryServiceKey);
   const fail = (message, status) => {
     failed = true;
     console.error(`RECOVERY FAILURE: ${message}${status ? ` (HTTP ${status})` : ''}.`);
@@ -265,7 +273,7 @@ async function main() {
       throw new Error('The authenticated E2E identity is not a Chief Editor in the selected non-production project.');
     }
     const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_media?select=id&limit=0`, {
-      headers: { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` },
+      headers: recoveryServiceHeaders(recoveryServiceKey),
     });
     if (!recoveryProbe.response.ok) throw new Error('The staging-only recovery key is not valid for the selected non-production project.');
 
