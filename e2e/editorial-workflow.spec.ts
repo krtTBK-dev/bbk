@@ -285,7 +285,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       await page.getByRole('button', { name: 'Artikel baharu' }).click();
       await page.getByLabel('Tajuk').fill(title);
       await page.getByLabel('Ringkasan').fill('Kandungan penerimaan sementara; bukan berita rasmi.');
-      await page.getByLabel('Kandungan').fill('Rekod ujian acceptance staging yang akan dipadam selepas ujian.');
+      await page.getByRole('textbox', { name: 'Kandungan', exact: true }).fill('Rekod ujian acceptance staging yang akan dipadam selepas ujian.');
       await page.getByLabel('Kategori').waitFor();
       const journalistDraft = page.waitForResponse((response) => response.url().includes('/api/editorial/journalist/articles') && response.request().method() === 'PUT');
       await page.getByRole('button', { name: 'Simpan draf' }).click();
@@ -351,7 +351,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       await expect(revisionRow).toContainText('revision');
       await revisionRow.getByRole('button', { name: 'Sunting' }).click();
       await page.getByLabel('Tajuk').fill(editedTitle);
-      await page.getByLabel('Kandungan').fill('Artikel dikemas kini dengan maklumat sumber dan fakta yang disahkan.');
+      await page.getByRole('textbox', { name: 'Kandungan', exact: true }).fill('Artikel dikemas kini dengan maklumat sumber dan fakta yang disahkan.');
       const resubmission = page.waitForResponse((response) => response.url().includes('/api/editorial/journalist/articles') && response.request().method() === 'PUT');
       await page.getByRole('button', { name: 'Hantar untuk semakan' }).click();
       const resubmitted = await resubmission;

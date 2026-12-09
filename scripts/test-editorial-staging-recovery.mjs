@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const runner = await readFile(new URL('./run-editorial-staging-e2e.mjs', import.meta.url), 'utf8');
+const workflowSpec = await readFile(new URL('../e2e/editorial-workflow.spec.ts', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql', import.meta.url), 'utf8');
 const workflow = await readFile(new URL('../.github/workflows/editorial-staging.yml', import.meta.url), 'utf8');
 
@@ -11,6 +12,13 @@ assert.doesNotMatch(runner, /editorial_media\?select=id&limit=0/);
 assert.match(runner, /const serviceHeaders = serviceRoleHeaders\(recoveryServiceKey\)/);
 assert.match(runner, /cleanup_editorial_staging_test_media[\s\S]*?headers: \{ \.\.\.serviceHeaders, 'content-type': 'application\/json' \}/);
 assert.doesNotMatch(runner, /Authorization: `Bearer \$\{recoveryServiceKey\}`/);
+assert.match(runner, /recoverRun\(\{[^}]*editorEmail, editorPassword, expectedEditorUserId/s);
+assert.match(runner, /auth\/v1\/token\?grant_type=password[\s\S]*?editorEmail, password: editorPassword/);
+assert.match(runner, /metadataUser\?\.id !== expectedEditorUserId/);
+assert.match(runner, /auth\/v1\/logout\?scope=local/);
+assert.match(runner, /isDeepStrictEqual\(restoredProfile\.body\?\.user_metadata, userMetadata\)/);
+assert.equal([...workflowSpec.matchAll(/getByRole\('textbox', \{ name: 'Kandungan', exact: true \}\)/g)].length, 2);
+assert.doesNotMatch(workflowSpec, /getByLabel\('Kandungan'\)/);
 
 assert.match(migration, /SECURITY DEFINER\s+SET search_path = pg_catalog/);
 assert.doesNotMatch(migration, /request\.jwt\.claim\.role/);

@@ -74,7 +74,7 @@ function runPlaywright(env) {
   });
 }
 
-async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, runId, categorySnapshot, siteContent, userMetadata }) {
+async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, editorEmail, editorPassword, expectedEditorUserId, runId, categorySnapshot, siteContent, userMetadata }) {
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
@@ -181,26 +181,68 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     } catch { fail(`could not remove and verify all test media metadata for run ${runId}`); }
   }
 
-  // Restore the Auth profile metadata independently of the browser test's finally block.
+  // The browser test logs the Chief Editor out globally before signing in as Journalist.
+  // Re-authenticate only for the Auth metadata restore; keep the original token for DB recovery.
+  let metadataAccessToken;
+  let metadataAuthHeaders;
   try {
-    const currentProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, { headers: editorHeaders });
-    const currentUserMetadata = currentProfile.body?.user_metadata;
-    if (!currentProfile.response.ok || !currentUserMetadata || typeof currentUserMetadata !== 'object' || Array.isArray(currentUserMetadata)) {
-      fail('could not read current Chief Editor metadata', currentProfile.response.status);
+    const metadataLogin = await requestJson(`${supabaseUrl.origin}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: { apikey: anonKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: editorEmail, password: editorPassword }),
+    });
+    metadataAccessToken = metadataLogin.body?.access_token;
+    if (metadataAccessToken) metadataAuthHeaders = { apikey: anonKey, Authorization: `Bearer ${metadataAccessToken}` };
+    const metadataUser = metadataLogin.body?.user;
+    if (!metadataLogin.response.ok || !metadataAccessToken
+        || metadataUser?.email?.toLowerCase() !== editorEmail.toLowerCase()
+        || metadataUser?.id !== expectedEditorUserId) {
+      const errorCode = typeof metadataLogin.body?.code === 'string'
+        ? metadataLogin.body.code
+        : typeof metadataLogin.body?.error_code === 'string' ? metadataLogin.body.error_code : 'identity_mismatch';
+      fail(`Chief Editor metadata recovery login failed (code ${errorCode})`, metadataLogin.response.status);
     } else {
-      const restoreMetadata = { ...userMetadata };
-      for (const key of Object.keys(currentUserMetadata)) {
-        if (!Object.hasOwn(userMetadata, key)) restoreMetadata[key] = null;
-      }
+      const metadataJsonHeaders = { ...metadataAuthHeaders, 'content-type': 'application/json' };
+      const currentProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, { headers: metadataAuthHeaders });
+      const currentUserMetadata = currentProfile.body?.user_metadata;
+      if (!currentProfile.response.ok || !currentUserMetadata || typeof currentUserMetadata !== 'object' || Array.isArray(currentUserMetadata)) {
+        const errorCode = typeof currentProfile.body?.code === 'string'
+          ? currentProfile.body.code
+          : typeof currentProfile.body?.error_code === 'string' ? currentProfile.body.error_code : 'unavailable';
+        fail(`could not read current Chief Editor metadata (code ${errorCode})`, currentProfile.response.status);
+      } else {
+        const restoreMetadata = { ...userMetadata };
+        for (const key of Object.keys(currentUserMetadata)) {
+          if (!Object.hasOwn(userMetadata, key)) restoreMetadata[key] = null;
+        }
 
-      const restoredProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, {
-        method: 'PUT', headers: editorJsonHeaders, body: JSON.stringify({ data: restoreMetadata }),
-      });
-      if (!restoredProfile.response.ok || !isDeepStrictEqual(restoredProfile.body?.user_metadata, userMetadata)) {
-        fail('could not restore and verify Chief Editor profile metadata', restoredProfile.response.status);
+        const restoredProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, {
+          method: 'PUT', headers: metadataJsonHeaders, body: JSON.stringify({ data: restoreMetadata }),
+        });
+        if (!restoredProfile.response.ok || !isDeepStrictEqual(restoredProfile.body?.user_metadata, userMetadata)) {
+          const errorCode = typeof restoredProfile.body?.code === 'string'
+            ? restoredProfile.body.code
+            : typeof restoredProfile.body?.error_code === 'string' ? restoredProfile.body.error_code : 'metadata_mismatch';
+          fail(`could not restore and verify Chief Editor profile metadata (code ${errorCode})`, restoredProfile.response.status);
+        }
       }
     }
-  } catch { fail('could not restore and verify Chief Editor profile metadata'); }
+  } catch { fail('could not restore and verify Chief Editor profile metadata (code unavailable)'); }
+  finally {
+    if (metadataAccessToken) {
+      try {
+        const logout = await requestJson(`${supabaseUrl.origin}/auth/v1/logout?scope=local`, {
+          method: 'POST', headers: metadataAuthHeaders,
+        });
+        if (!logout.response.ok) {
+          const errorCode = typeof logout.body?.code === 'string'
+            ? logout.body.code
+            : typeof logout.body?.error_code === 'string' ? logout.body.error_code : 'unavailable';
+          fail(`could not close temporary Chief Editor metadata session (code ${errorCode})`, logout.response.status);
+        }
+      } catch { fail('could not close temporary Chief Editor metadata session (code unavailable)'); }
+    }
+  }
 
   // Restore the complete site-content singleton and read it back; RPC success alone is insufficient.
   try {
@@ -273,6 +315,7 @@ async function main() {
   }
 
   let accessToken;
+  let expectedEditorUserId;
   let originalSiteContent;
   let originalUserMetadata;
   let categorySnapshot;
@@ -286,12 +329,13 @@ async function main() {
       headers: { apikey: anonKey, 'content-type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
-    if (!authResult.response.ok || !authResult.body?.access_token
+    if (!authResult.response.ok || !authResult.body?.access_token || !authResult.body.user?.id
         || authResult.body.user?.email?.toLowerCase() !== email.toLowerCase()
         || !authResult.body.user?.email_confirmed_at) {
       throw new Error('The selected non-production project did not confirm the Chief Editor identity.');
     }
     accessToken = authResult.body.access_token;
+    expectedEditorUserId = authResult.body.user.id;
     originalUserMetadata = recoveryOnly ? pendingRecovery.userMetadata : authResult.body.user.user_metadata ?? {};
     const headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
 
@@ -365,7 +409,11 @@ async function main() {
     testExitCode = 1;
   } finally {
     if (originalSiteContent && originalUserMetadata && accessToken) {
-      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata });
+      cleanupFailed = !await recoverRun({
+        supabaseUrl, anonKey, recoveryServiceKey, accessToken,
+        editorEmail: email, editorPassword: password, expectedEditorUserId,
+        runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata,
+      });
       if (!cleanupFailed) {
         try { unlinkSync(recoveryFile); }
         catch {
