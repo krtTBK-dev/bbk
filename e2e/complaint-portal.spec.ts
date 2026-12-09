@@ -24,6 +24,17 @@ const validTarget = approval === 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARG
   && anonKey.length > 0 && serviceKey.length > 40;
 const serviceHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
 
+function describeServiceKeyWithoutExposingIt(key: string) {
+  const segments = key.split('.');
+  if (segments.length !== 3) return `format=${key.startsWith('sb_secret_') ? 'sb_secret' : 'non-jwt'} jwtRole=not-applicable`;
+  try {
+    const payload = JSON.parse(Buffer.from(segments[1], 'base64url').toString('utf8')) as { role?: unknown };
+    return `format=jwt jwtRole=${typeof payload.role === 'string' ? payload.role : 'missing'}`;
+  } catch {
+    return 'format=jwt jwtRole=unreadable';
+  }
+}
+
 async function cleanupSyntheticComplaints(api: APIRequestContext, marker?: string) {
   if (!target) throw new Error('Cannot clean synthetic complaints without a validated staging target.');
   const subjectFilter = marker
@@ -181,7 +192,7 @@ test('public complaint persistence, private status, editor response history and 
         const savedReplyResponse = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.public_reply`, { headers: serviceHeaders });
         const state = stateResponse.ok() ? await stateResponse.json() as Array<{ status: string }> : [];
         const replies = savedReplyResponse.ok() ? await savedReplyResponse.json() as Array<{ event_type: string; visibility: string }> : [];
-        console.log(`[manage diagnostic] routeHTTP=${saveResponse.status()} routeError=${routeBody.error ?? 'none'} rpcProbeHTTP=${rpcProbe.status()} rpcCode=${rpcProbeBody.code ?? 'none'} rpcMessage=${rpcProbeBody.message ?? 'none'} stateHTTP=${stateResponse.status()} persistedStatus=${state[0]?.status ?? 'unavailable'} replyHTTP=${savedReplyResponse.status()} publicReplyCount=${replies.length}`);
+        console.log(`[manage diagnostic] ${describeServiceKeyWithoutExposingIt(serviceKey)} routeHTTP=${saveResponse.status()} routeError=${routeBody.error ?? 'none'} rpcProbeHTTP=${rpcProbe.status()} rpcCode=${rpcProbeBody.code ?? 'none'} rpcMessage=${rpcProbeBody.message ?? 'none'} stateHTTP=${stateResponse.status()} persistedStatus=${state[0]?.status ?? 'unavailable'} replyHTTP=${savedReplyResponse.status()} publicReplyCount=${replies.length}`);
       }
       expect(saveResponse.ok(), `Editor save returned HTTP ${saveResponse.status()}.`).toBeTruthy();
       await expect(chief.page.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.', { exact: true })).toBeVisible();
