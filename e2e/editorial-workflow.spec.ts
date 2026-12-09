@@ -9,6 +9,8 @@ const supabaseUrlText = process.env.BBK_E2E_SUPABASE_URL ?? '';
 const anonKey = process.env.BBK_E2E_SUPABASE_ANON_KEY ?? '';
 const email = process.env.BBK_E2E_EDITOR_EMAIL ?? '';
 const password = process.env.BBK_E2E_EDITOR_PASSWORD ?? '';
+const editorAccessToken = process.env.BBK_E2E_EDITOR_ACCESS_TOKEN ?? '';
+const sessionBootstrapSecret = process.env.BBK_E2E_SESSION_BOOTSTRAP_SECRET ?? '';
 const target = process.env.BBK_E2E_TARGET ?? '';
 const localConfirmation = process.env.BBK_E2E_LOCAL_CONFIRMATION ?? '';
 const stagingApproval = process.env.BBK_E2E_STAGING_MUTATION_APPROVAL ?? '';
@@ -54,7 +56,8 @@ const stagingAllowed = target === 'staging'
   && supabaseUrl.hostname.split('.')[0] === projectRef
   && anonKey.length > 0
   && email.trim().toLowerCase() !== officialEmail
-  && password.length >= 8;
+  && editorAccessToken.length > 20
+  && sessionBootstrapSecret.length >= 32;
 
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
@@ -85,26 +88,51 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   let siteContentChanged = false;
 
   async function signIn() {
-    await page.goto(`${targetAppUrl.origin}/login`);
-    await page.getByLabel('E-mel rasmi').fill(email);
-    await page.getByLabel('Kata laluan').fill(password);
-    await page.getByRole('button', { name: 'Log Masuk' }).click();
+    if (target === 'staging') {
+      const response = await siteContext.request.post(`${targetAppUrl.origin}/api/internal/editorial-e2e-session`, {
+        headers: {
+          authorization: `Bearer ${sessionBootstrapSecret}`,
+          origin: targetAppUrl.origin,
+          'content-type': 'application/json',
+        },
+        data: {},
+      });
+      expect(response.ok()).toBeTruthy();
+      await page.goto(`${targetAppUrl.origin}/admin`);
+    } else {
+      await page.goto(`${targetAppUrl.origin}/login`);
+      await page.getByLabel('E-mel rasmi').fill(email);
+      await page.getByLabel('Kata laluan').fill(password);
+      await page.getByRole('button', { name: 'Log Masuk' }).click();
+    }
     await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
     await expect(page.getByText('Log masuk sebagai')).toBeVisible();
   }
 
   try {
-    const authResponse = await fetch(`${targetSupabaseUrl}/auth/v1/token?grant_type=password`, {
-      method: 'POST',
-      headers: { apikey: anonKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    if (!authResponse.ok) throw new Error('E2E identity could not authenticate against the selected non-production Supabase project.');
-    const auth = await authResponse.json() as { access_token: string; user?: { email?: string; email_confirmed_at?: string | null } };
-    if (auth.user?.email?.toLowerCase() !== email.trim().toLowerCase() || !auth.user.email_confirmed_at) {
-      throw new Error('E2E account is not the confirmed official Chief Editor.');
+    if (target === 'staging') {
+      const authResponse = await fetch(`${targetSupabaseUrl}/auth/v1/user`, {
+        headers: { apikey: anonKey, Authorization: `Bearer ${editorAccessToken}` },
+      });
+      if (!authResponse.ok) throw new Error('Temporary Chief E2E access token could not authenticate against staging.');
+      const user = await authResponse.json() as { id?: string; email?: string; email_confirmed_at?: string | null };
+      if (user.email?.toLowerCase() !== email.trim().toLowerCase() || !user.email_confirmed_at) {
+        throw new Error('Temporary E2E session is not the confirmed active staging Chief.');
+      }
+      accessToken = editorAccessToken;
+    } else {
+      const authResponse = await fetch(`${targetSupabaseUrl}/auth/v1/token?grant_type=password`, {
+        method: 'POST',
+        headers: { apikey: anonKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!authResponse.ok) throw new Error('E2E identity could not authenticate against the selected non-production Supabase project.');
+      const auth = await authResponse.json() as { access_token: string; user?: { email?: string; email_confirmed_at?: string | null } };
+      if (auth.user?.email?.toLowerCase() !== email.trim().toLowerCase() || !auth.user.email_confirmed_at) {
+        throw new Error('E2E account is not the confirmed Chief Editor.');
+      }
+      accessToken = auth.access_token;
     }
-    accessToken = auth.access_token;
 
     await signIn();
 

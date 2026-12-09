@@ -81,7 +81,7 @@ export async function signOutAction() {
   if (supabaseConfigured()) {
     try {
       const supabase = await createSupabaseServerClient();
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' });
     } catch {
       // Always leave the protected page, even if the auth service is unavailable.
     }

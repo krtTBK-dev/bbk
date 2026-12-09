@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { revokeStagingTestAccountSessions } from './staging-auth-session-safety.mjs';
+import { createActiveChiefSession } from './staging-active-chief-session.mjs';
 
 const ref = 'xoilwpfffnhzemvftwxs';
 const url = `https://${ref}.supabase.co`;
@@ -35,11 +36,10 @@ const anonKey = env('BBK_STAGING_SUPABASE_ANON_KEY');
 const outboxSecret = env('BBK_STAGING_EDITORIAL_OUTBOX_SECRET');
 const bootstrapSecret = env('BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET');
 const people = [
-  { email: email('BBK_STAGING_CHIEF_TEST_EMAIL'), password: env('BBK_STAGING_CHIEF_TEST_PASSWORD'), role: 'chief_editor', name: 'BBK Staging Chief Editor' },
   { email: email('BBK_STAGING_ASSISTANT_TEST_EMAIL'), password: env('BBK_STAGING_ASSISTANT_TEST_PASSWORD'), role: 'assistant_chief_editor', name: 'BBK Staging Assistant Editor' },
   { email: email('BBK_STAGING_JOURNALIST_TEST_EMAIL'), password: env('BBK_STAGING_JOURNALIST_TEST_PASSWORD'), role: 'journalist', name: 'BBK Staging Journalist' },
 ];
-if (new Set(people.map((p) => p.email)).size !== 3) throw new Error('Staging test identities must have three distinct email addresses.');
+if (new Set(people.map((p) => p.email)).size !== 2) throw new Error('Staging test identities must have distinct email addresses.');
 if (people.some((p) => p.password.length < 8)) throw new Error('A staging test password does not meet the minimum length.');
 
 const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
@@ -181,50 +181,60 @@ async function ensurePerson(person, chiefClient = null) {
 }
 
 async function main() {
+  let chiefSession;
+  let cleanupError = false;
   try {
     console.log('Provisioning is locked to the dedicated BBK staging Supabase project.');
-  const chief = await ensurePerson(people[0]);
-  if (chief.role?.role !== 'chief_editor' || chief.role.status !== 'active') throw new Error('Staging Chief Editor is not active.');
-  console.log('PASS: staging Chief Editor identity and RBAC.');
+    chiefSession = await createActiveChiefSession({
+      supabaseUrl: url, anonKey, serviceRoleKey: serviceKey, expectedProjectRef: ref,
+    });
+    console.log('PASS: the single active staging Chief Editor authenticated through a one-time CI session.');
 
-  const assistant = await ensurePerson(people[1], chief.client);
-  if (assistant.role?.role !== 'assistant_chief_editor' || assistant.role.status !== 'active') throw new Error('Staging Assistant Editor is not active.');
-  console.log('PASS: staging Assistant Editor identity and RBAC.');
-
-  const journalist = await ensurePerson(people[2], chief.client);
-  if (journalist.role?.role !== 'journalist') throw new Error('Staging Journalist role is missing.');
-  if (journalist.role.status === 'pending_approval') {
-    const { error } = await chief.client.rpc('bbk_approve_journalist', { p_user_id: journalist.user.id });
-    check(error, 'Approve staging Journalist');
-  }
-  const finalJournalistRole = await roleFor(journalist.user.id);
-  if (finalJournalistRole?.role !== 'journalist' || finalJournalistRole.status !== 'active') {
-    throw new Error('Staging Journalist did not reach active status.');
-  }
-  console.log('PASS: staging Journalist identity, approval and RBAC.');
-
-  for (const person of people) {
-    const user = await userByEmail(person.email);
-    const role = user ? await roleFor(user.id) : null;
-    if (!user?.email_confirmed_at || role?.role !== person.role || role.status !== 'active') {
-      throw new Error(`Final verification failed for ${person.role}.`);
+    const assistant = await ensurePerson(people[0], chiefSession.client);
+    if (assistant.role?.role !== 'assistant_chief_editor' || assistant.role.status !== 'active') {
+      throw new Error('Staging Assistant Editor is not active.');
     }
-  }
-    console.log('PASS: all three staging identities are confirmed with their expected active roles.');
+    console.log('PASS: staging Assistant Editor identity and RBAC.');
+
+    const journalist = await ensurePerson(people[1], chiefSession.client);
+    if (journalist.role?.role !== 'journalist') throw new Error('Staging Journalist role is missing.');
+    if (journalist.role.status === 'pending_approval') {
+      const { error } = await chiefSession.client.rpc('bbk_approve_journalist', { p_user_id: journalist.user.id });
+      check(error, 'Approve staging Journalist');
+    }
+    const finalJournalistRole = await roleFor(journalist.user.id);
+    if (finalJournalistRole?.role !== 'journalist' || finalJournalistRole.status !== 'active') {
+      throw new Error('Staging Journalist did not reach active status.');
+    }
+    console.log('PASS: staging Journalist identity, approval and RBAC.');
+
+    for (const person of people) {
+      const user = await userByEmail(person.email);
+      const role = user ? await roleFor(user.id) : null;
+      if (!user?.email_confirmed_at || role?.role !== person.role || role.status !== 'active') {
+        throw new Error(`Final verification failed for ${person.role}.`);
+      }
+    }
+    console.log('PASS: one active Chief plus confirmed Assistant and Journalist staging identities.');
   } finally {
+    if (chiefSession?.client) {
+      const { error } = await chiefSession.client.auth.signOut({ scope: 'local' });
+      if (error) {
+        console.error('SESSION CLEANUP FAILURE: temporary Chief CI session could not be revoked locally.');
+        cleanupError = true;
+      }
+    }
     try {
       const revokedRoles = await revokeStagingTestAccountSessions({
-        supabaseUrl: url,
-        projectRef: ref,
-        anonKey,
-        accounts: people,
+        supabaseUrl: url, projectRef: ref, anonKey, accounts: people,
       });
-      console.log(`PASS: globally revoked and refresh-token-verified staging test sessions for ${revokedRoles.join(', ')}.`);
+      console.log(`PASS: staging test-account sessions revoked for ${revokedRoles.join(', ')}.`);
     } catch {
-      console.error('SESSION CLEANUP FAILURE: staging test-account global sign-out or old-refresh-token verification failed.');
-      throw new Error('Staging test-account session teardown did not complete.');
+      console.error('SESSION CLEANUP FAILURE: staging Assistant/Journalist test sessions could not be revoked.');
+      cleanupError = true;
     }
   }
+  if (cleanupError) throw new Error('One or more staging acceptance sessions could not be revoked locally.');
 }
 main().catch((error) => {
   console.error(`Staging identity provisioning failed: ${error instanceof Error ? error.message : 'unexpected error'}`);
