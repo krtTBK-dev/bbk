@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { articleSlugFilterForRun, runArticleSlugFilterMatches } from './editorial-staging-recovery-utils.mjs';
 
 const runner = await readFile(new URL('./run-editorial-staging-e2e.mjs', import.meta.url), 'utf8');
 const workflowSpec = await readFile(new URL('../e2e/editorial-workflow.spec.ts', import.meta.url), 'utf8');
@@ -19,6 +20,24 @@ assert.match(runner, /auth\/v1\/logout\?scope=local/);
 assert.match(runner, /isDeepStrictEqual\(restoredProfile\.body\?\.user_metadata, userMetadata\)/);
 assert.equal([...workflowSpec.matchAll(/getByRole\('textbox', \{ name: 'Kandungan', exact: true \}\)/g)].length, 2);
 assert.doesNotMatch(workflowSpec, /getByLabel\('Kandungan'\)/);
+assert.equal([...workflowSpec.matchAll(/getByRole\('button', \{ name: 'Semakan editorial', exact: true \}\)/g)].length, 3);
+assert.doesNotMatch(workflowSpec, /getByRole\('button', \{ name: 'Semakan editorial' \}\)/);
+assert.match(workflowSpec, /const attemptId = `\$\{runId\}-attempt-\$\{testInfo\.retry\}`/);
+assert.match(workflowSpec, /const title = `BBK E2E \$\{attemptId\}`/);
+assert.match(runner, /articleSlugFilter = articleSlugFilterForRun\(runId\)/);
+assert.match(runner, /articleUrl\.searchParams\.set\('deleted_at', 'is\.null'\)/);
+assert.match(runner, /articleUrl\.searchParams\.set\('slug', articleSlugFilter\)/);
+assert.match(runner, /result\.body\.every\(\(article\) => typeof article\.slug === 'string' && runArticleSlugFilterMatches\(articleSlugFilter, article\.slug\)\)/);
+const runId = 'bbk-e2e-0123456789ab';
+const articleFilter = articleSlugFilterForRun(runId);
+assert.equal(articleFilter, 'like.bbk-e2e-bbk-e2e-0123456789ab*');
+for (const slug of [
+  'bbk-e2e-bbk-e2e-0123456789ab',
+  'bbk-e2e-bbk-e2e-0123456789ab-attempt-0',
+  'bbk-e2e-bbk-e2e-0123456789ab-attempt-1',
+]) assert.equal(runArticleSlugFilterMatches(articleFilter, slug), true, `recovery filter should include ${slug}`);
+assert.equal(runArticleSlugFilterMatches(articleFilter, 'bbk-e2e-bbk-e2e-fedcba987654'), false);
+assert.throws(() => articleSlugFilterForRun('unsafe-run-id'), /validated staging E2E run ID/);
 
 assert.match(migration, /SECURITY DEFINER\s+SET search_path = pg_catalog/);
 assert.doesNotMatch(migration, /request\.jwt\.claim\.role/);

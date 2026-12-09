@@ -4,6 +4,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertEditorialAppRuntimeIdentity, assertSafeEditorialStagingTarget } from '../lib/editorial/staging-target-guard.mjs';
+import { articleSlugFilterForRun, runArticleSlugFilterMatches } from './editorial-staging-recovery-utils.mjs';
 
 const productionRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -88,13 +89,21 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
   const articleUrl = new URL('/rest/v1/editorial_articles', supabaseUrl.origin);
   articleUrl.searchParams.set('select', 'id,slug');
   articleUrl.searchParams.set('deleted_at', 'is.null');
-  articleUrl.searchParams.set('slug', `like.bbk-e2e-${runId}-*`);
-  let articles;
+  let articleSlugFilter;
   try {
-    const result = await requestJson(articleUrl, { headers: editorHeaders });
-    if (!result.response.ok || !Array.isArray(result.body)) fail('could not enumerate this run\'s article records', result.response.status);
-    else articles = result.body;
-  } catch { fail('could not enumerate this run\'s article records'); }
+    articleSlugFilter = articleSlugFilterForRun(runId);
+    articleUrl.searchParams.set('slug', articleSlugFilter);
+  } catch { fail('could not validate this run\'s article cleanup slug filter'); }
+  let articles;
+  if (articleSlugFilter) {
+    try {
+      const result = await requestJson(articleUrl, { headers: editorHeaders });
+      if (!result.response.ok || !Array.isArray(result.body)) fail('could not enumerate this run\'s article records', result.response.status);
+      else if (!result.body.every((article) => typeof article.slug === 'string' && runArticleSlugFilterMatches(articleSlugFilter, article.slug))) {
+        fail('article cleanup query returned a record outside this run\'s slug prefix');
+      } else articles = result.body;
+    } catch { fail('could not enumerate this run\'s article records'); }
+  }
   for (const article of articles ?? []) {
     try {
       const result = await requestJson(`${supabaseUrl.origin}/rest/v1/rpc/delete_editorial_article`, {

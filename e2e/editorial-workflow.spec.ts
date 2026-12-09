@@ -63,7 +63,7 @@ const stagingAllowed = target === 'staging'
 
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
-test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }) => {
+test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }, testInfo) => {
   test.setTimeout(120_000);
   if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
   const targetAppUrl = appUrl;
@@ -71,7 +71,8 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   const siteContext = await browser.newContext({ baseURL: targetAppUrl.origin });
   const page = await siteContext.newPage();
   const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
-  const title = `BBK E2E ${runId}`;
+  const attemptId = `${runId}-attempt-${testInfo.retry}`;
+  const title = `BBK E2E ${attemptId}`;
   const editedTitle = `${title} dikemas kini`;
   let articleId = '';
   let articleSlug = '';
@@ -335,7 +336,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     }
 
     await signIn();
-    await page.getByRole('button', { name: 'Semakan editorial' }).click();
+    await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(title) }).click();
     await page.getByLabel('Nota semakan / arahan pembetulan').fill('Sila tambah pengesahan sumber sebelum penerbitan.');
@@ -374,7 +375,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
     }
 
-    await page.getByRole('button', { name: 'Semakan editorial' }).click();
+    await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(editedTitle) }).click();
     await page.getByLabel('Tajuk utama').fill(editedTitle);
@@ -485,7 +486,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const returnToDraftRow = page.locator('.publication-row').filter({ hasText: editedTitle });
     await returnToDraftRow.getByRole('button', { name: 'Draf' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Simpan sebagai draf' }).click();
-    await page.getByRole('button', { name: 'Semakan editorial' }).click();
+    await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(editedTitle) }).click();
     const secondApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
