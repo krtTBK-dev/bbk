@@ -358,6 +358,25 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
 
     const anonymous = await browser.newContext({ baseURL: targetAppUrl.origin });
     const anonymousPage = await anonymous.newPage();
+    const publicArticlesResponse = await anonymousPage.request.get('/api/editorial/articles');
+    const publicArticlesPayload = await publicArticlesResponse.json().catch(() => ({})) as {
+      source?: string;
+      articles?: Array<{ id: string; slug: string; title: string; status: string; publishedAt?: string }>;
+    };
+    const publicProbe = publicArticlesPayload.articles?.find((item) => item.slug === articleSlug);
+    console.log('E2E PUBLIC PROJECTION:', JSON.stringify({
+      httpStatus: publicArticlesResponse.status(),
+      source: publicArticlesPayload.source ?? null,
+      articleCount: publicArticlesPayload.articles?.length ?? null,
+      found: Boolean(publicProbe),
+      status: publicProbe?.status ?? null,
+      publishedAt: publicProbe?.publishedAt ?? null,
+      titleMatches: publicProbe?.title === editedTitle,
+    }));
+    expect(publicArticlesResponse.ok()).toBeTruthy();
+    expect(publicProbe?.status).toBe('published');
+    expect(publicProbe?.publishedAt).toBeTruthy();
+    expect(new Date(publicProbe!.publishedAt!).getTime()).toBeLessThanOrEqual(Date.now());
     await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
     await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible();
     await anonymous.close();
