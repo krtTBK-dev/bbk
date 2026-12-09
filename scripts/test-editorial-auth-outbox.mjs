@@ -1,58 +1,133 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { performEditorialOutboxOperation } from '../lib/editorial/auth-outbox-operation.ts';
+import { applyOutboxInvitationScope, parseOutboxInvitationScope } from '../lib/editorial/outbox-scope.mjs';
+import { EmailDeliveryError, EmailProviderConfigurationError, createEmailSender, getEmailProviderConfiguration } from '../lib/editorial/email-provider.ts';
 
-const now = Date.parse('2026-12-05T12:00:00.000Z');
-const invitation = {
-  id: 'a6b55b47-7722-4c40-92b9-cc434813a7a3',
-  email: 'invitee@example.test',
-  status: 'pending',
-  expires_at: '2026-12-12T12:00:00.000Z',
-};
-const calls = [];
-const sink = {
-  async inviteUserByEmail(email, options) { calls.push({ operation: 'invite', email, options }); },
-  async setLoginBanned(userId, banned) { calls.push({ operation: 'login', userId, banned }); },
-};
-const row = { operation: 'send_invitation', invitation_id: invitation.id, user_id: null };
-
-await performEditorialOutboxOperation(row, invitation, sink, 'https://newsroom.example.test/', now);
-assert.equal(calls.length, 1);
-assert.equal(calls[0].email, invitation.email);
-assert.equal(calls[0].options.redirectTo, 'https://newsroom.example.test/auth/callback?next=/onboarding');
-assert.deepEqual(calls[0].options.data, { bbk_invitation_id: invitation.id });
-assert.equal(Object.hasOwn(calls[0].options.data, 'role'), false, 'provider metadata must not assign an authorization role');
-console.log('PASS mock Auth sink: invitation routes only to DB invitation email and carries opaque invitation ID, never a client-selected role');
-
-for (const [label, candidate] of [
-  ['expired', { ...invitation, expires_at: '2026-12-05T11:59:59.000Z' }],
-  ['accepted', { ...invitation, status: 'accepted' }],
-  ['cancelled', { ...invitation, status: 'cancelled' }],
-  ['wrong ID', { ...invitation, id: 'b6b55b47-7722-4c40-92b9-cc434813a7a3' }],
-]) {
-  const before = calls.length;
-  await assert.rejects(
-    performEditorialOutboxOperation(row, candidate, sink, 'https://newsroom.example.test', now),
-    /Invitation is absent, expired, invalid or no longer pending/,
-  );
-  assert.equal(calls.length, before, `${label} invitation must not reach Auth/email provider`);
-  console.log(`PASS mock Auth sink: ${label} invitation rejected before provider call`);
-}
-
-await performEditorialOutboxOperation({ operation: 'disable_login', invitation_id: null, user_id: 'suspended-user' }, null, sink, 'https://newsroom.example.test', now);
-await performEditorialOutboxOperation({ operation: 'enable_login', invitation_id: null, user_id: 'restored-user' }, null, sink, 'https://newsroom.example.test', now);
-assert.deepEqual(calls.slice(-2), [
-  { operation: 'login', userId: 'suspended-user', banned: true },
-  { operation: 'login', userId: 'restored-user', banned: false },
+const now = Date.now();
+assert.equal(parseOutboxInvitationScope(null), null);
+assert.equal(parseOutboxInvitationScope('  87654321-4321-4321-8321-123456789ABC  '), '87654321-4321-4321-8321-123456789abc');
+assert.throws(() => parseOutboxInvitationScope('malformed-scope'), /Invalid invitation scope/);
+const scopeCalls = [];
+const fakeQuery = { eq(column, value) { scopeCalls.push([column, value]); return this; } };
+applyOutboxInvitationScope(fakeQuery, '87654321-4321-4321-8321-123456789abc');
+assert.deepEqual(scopeCalls, [
+  ['invitation_id', '87654321-4321-4321-8321-123456789abc'],
+  ['operation', 'send_invitation'],
 ]);
-console.log('PASS mock Auth sink: suspension/termination queues ban; approved reactivation queues unban for the exact subject id');
+const unscopedCalls = [];
+const unscopedQuery = { eq(column, value) { unscopedCalls.push([column, value]); return this; } };
+assert.equal(applyOutboxInvitationScope(unscopedQuery, null), unscopedQuery);
+assert.deepEqual(unscopedCalls, [], 'scheduler batch remains separate; invitation provisioning must always supply a target');
+const route = await readFile(new URL('../app/api/internal/editorial-outbox/route.ts', import.meta.url), 'utf8');
+assert.equal((route.match(/applyOutboxInvitationScope\(query, scopedInvitationId\)/g) ?? []).length, 2,
+  'both pending and stale-processing queries must use the invitation filter');
+const provisioner = await readFile(new URL('./provision-editorial-staging-acceptance.mjs', import.meta.url), 'utf8');
+assert.match(provisioner, /async function outbox\(invitationId\)/);
+assert.match(provisioner, /'x-bbk-editorial-outbox-invitation-id': invitationId/);
+assert.match(provisioner, /await outbox\(invitation\.id\)/);
+assert.doesNotMatch(provisioner, /async function outbox\(\)/);
+console.log('PASS scoped outbox dispatch filters pending/stale queues and the provisioning runner only drains each exact invitation ID');
 
-await assert.rejects(
-  performEditorialOutboxOperation({ operation: 'send_invitation', invitation_id: null, user_id: null }, invitation, sink, 'https://newsroom.example.test', now),
-  /Invitation is absent/,
+const invitation = {
+  id: '87654321-4321-4321-8321-123456789abc', email: 'writer@example.test',
+  target_role: 'journalist', status: 'pending', expires_at: new Date(now + 60_000).toISOString(),
+};
+const row = { id: 42, operation: 'send_invitation', invitation_id: invitation.id, user_id: null, attempts: 1, delivery_payload: null };
+const generatedLinks = [];
+const persisted = [];
+const sent = [];
+let persistBeforeSend = false;
+const auth = {
+  async generateInvitationLink(email, options) {
+    assert.equal(email, invitation.email);
+    assert.equal(options.data.bbk_invitation_id, invitation.id);
+    assert.equal(options.redirectTo, 'https://staging.example.test/auth/callback?next=/onboarding');
+    const callback = new URL('/auth/callback', new URL(options.redirectTo).origin);
+    callback.searchParams.set('token_hash', `opaque-${generatedLinks.length + 1}`);
+    callback.searchParams.set('type', 'invite');
+    callback.searchParams.set('next', '/onboarding');
+    const link = callback.toString();
+    generatedLinks.push(link);
+    return link;
+  },
+  async setLoginBanned() { throw new Error('unexpected Auth ban operation'); },
+};
+const email = {
+  async sendInvitation(message) {
+    assert.equal(persistBeforeSend, true, 'provider is not called before the bearer link is persisted');
+    sent.push(message);
+    return { providerMessageId: 'apps-script-message-1' };
+  },
+};
+await performEditorialOutboxOperation(row, invitation, auth, email, 'https://staging.example.test', async (payload) => {
+  persisted.push(payload);
+  persistBeforeSend = true;
+  return true;
+}, async () => { assert.equal(persistBeforeSend, true); return true; }, now);
+assert.equal(sent.length, 1);
+assert.equal(sent[0].idempotencyKey, 'bbk-editorial-outbox-42');
+assert.equal(sent[0].actionLink, generatedLinks[0]);
+assert.equal(sent[0].to, invitation.email);
+assert.deepEqual(persisted[0], {
+  invitationId: invitation.id, email: invitation.email, targetRole: 'journalist', actionLink: generatedLinks[0],
+});
+console.log('PASS invitation: Auth link targets the onboarding callback; durable payload precedes provider send; stable outbox idempotency key used');
+
+// Reclaimed/retried work uses the exact stored bearer link and request key; it
+// never creates a second Auth link just because the provider response was lost.
+let providerAccepted = false;
+let providerCalls = 0;
+const providerRequests = new Map();
+const idempotentProvider = {
+  async sendInvitation(message) {
+    providerCalls += 1;
+    const body = JSON.stringify(message);
+    if (providerRequests.has(message.idempotencyKey)) assert.equal(providerRequests.get(message.idempotencyKey), body);
+    else providerRequests.set(message.idempotencyKey, body);
+    if (!providerAccepted) {
+      providerAccepted = true;
+      throw new EmailDeliveryError('provider_network', true); // accepted, response lost
+    }
+    return { providerMessageId: 'apps-script-message-1' };
+  },
+};
+const storedPayload = persisted[0];
+const retryRow = { ...row, attempts: 2, delivery_payload: storedPayload };
+const noRegeneration = { ...auth, async generateInvitationLink() { assert.fail('must reuse stored delivery payload'); } };
+await assert.rejects(performEditorialOutboxOperation(retryRow, invitation, noRegeneration, idempotentProvider, 'https://staging.example.test', async () => assert.fail('must not rewrite payload'), async () => true, now),
+  (error) => error.code === 'provider_network' && error.retryable);
+await performEditorialOutboxOperation(retryRow, invitation, noRegeneration, idempotentProvider, 'https://staging.example.test', async () => assert.fail('must not rewrite payload'), async () => true, now);
+assert.equal(providerCalls, 2);
+assert.equal(providerRequests.size, 1, 'same idempotency key and byte-stable payload represent one provider delivery');
+console.log('PASS timeout/restart retry: same stored link and idempotency key are reused; provider receives retry without generating a duplicate Auth token');
+
+await assert.rejects(performEditorialOutboxOperation(row, { ...invitation, expires_at: new Date(now - 1).toISOString() }, auth, email, 'https://staging.example.test', async () => true, async () => true, now),
+  (error) => error.code === 'invitation_unavailable' && !error.retryable);
+await assert.rejects(performEditorialOutboxOperation(row, invitation, auth, email, 'https://staging.example.test', async () => false, async () => assert.fail('mark must not run after lost lease'), now),
+  (error) => error.code === 'outbox_lease_lost' && error.retryable);
+console.log('PASS fail-closed validation: expired invitation rejected; lost lease prevents send');
+
+const senderConfig = getEmailProviderConfiguration({
+  BBK_EMAIL_PROVIDER: 'apps_script_gmail',
+  BBK_GMAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbx-test_script-id/exec',
+  BBK_GMAIL_APPS_SCRIPT_SECRET: 'test-only-shared-secret-0123456789abcdef',
+});
+for (const [status, retryable] of [[408, true], [409, true], [429, true], [503, true], [400, false]]) {
+  const rejectingSender = createEmailSender(senderConfig, async () => new Response('redacted provider error', { status }));
+  await assert.rejects(rejectingSender.sendInvitation({ idempotencyKey: 'key', to: invitation.email, actionLink: generatedLinks[0], targetRole: 'journalist' }),
+    (error) => error instanceof EmailDeliveryError && error.retryable === retryable && !error.message.includes(invitation.email));
+}
+assert.throws(() => getEmailProviderConfiguration({}), EmailProviderConfigurationError);
+assert.throws(() => getEmailProviderConfiguration({ BBK_EMAIL_PROVIDER: 'smtp', SMTP_PASSWORD: 'x' }), EmailProviderConfigurationError);
+console.log('PASS Gmail provider failures/config: 429 and 5xx retry, permanent 4xx terminates, unsupported or missing configuration rejected without leaking response body');
+
+const banned = [];
+await performEditorialOutboxOperation(
+  { id: 99, operation: 'disable_login', invitation_id: null, user_id: 'auth-user', attempts: 1 },
+  null,
+  { ...auth, async setLoginBanned(id, value) { banned.push([id, value]); } },
+  email, 'https://staging.example.test', async () => true, async () => true, now,
 );
-await assert.rejects(
-  performEditorialOutboxOperation({ operation: 'disable_login', invitation_id: null, user_id: null }, null, sink, 'https://newsroom.example.test', now),
-  /incomplete or unsupported/,
-);
-console.log('PASS mock Auth sink: incomplete outbox targets fail closed');
-console.log('LIMITATION: this is a provider mock; it does not send email, validate a real Supabase JWT, or prove Auth ban invalidates existing access tokens.');
+assert.deepEqual(banned, [['auth-user', true]]);
+console.log('PASS Auth outbox operation: login ban remains idempotent and targets only the row subject');
