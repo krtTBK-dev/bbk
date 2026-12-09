@@ -13,6 +13,7 @@ const migrations = await Promise.all([
   readFile(new URL('../supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/20261208060000_bbk_public_complaint_portal.sql', import.meta.url), 'utf8'),
+  readFile(new URL('../supabase/staging/20261208070000_bbk_manage_editorial_complaint_acl.sql', import.meta.url), 'utf8'),
 ]);
 const db = new PGlite();
 const run = randomBytes(6).toString('hex');
@@ -176,9 +177,15 @@ try {
   await expectState(() => session('authenticated', users.chief0, emails.chief0, () => db.query(
     `SELECT public.manage_editorial_complaint($1::uuid,'reviewing','public_reply','Akan disemak',$2::uuid,'chief_editor')`, [complaintId, users.chief0],
   )), '42501', 'editor JWT cannot invoke the service-only complaint manager directly');
-  const managed = await session('service_role', null, null, () => db.query(
-    `SELECT public.manage_editorial_complaint($1::uuid,'reviewing','public_reply','Akan disemak',$2::uuid,'chief_editor') AS ok`, [complaintId, users.chief0],
-  ));
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.manage_editorial_complaint(uuid,text,text,text,uuid,text)','EXECUTE') AS allowed")).rows[0].allowed, false, 'anon cannot execute complaint manager');
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.manage_editorial_complaint(uuid,text,text,text,uuid,text)','EXECUTE') AS allowed")).rows[0].allowed, false, 'authenticated cannot execute complaint manager');
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.manage_editorial_complaint(uuid,text,text,text,uuid,text)','EXECUTE') AS allowed")).rows[0].allowed, true, 'service_role can execute complaint manager');
+  const managed = await session('service_role', null, null, async () => {
+    await db.query("SELECT pg_catalog.set_config('request.jwt.claim.role','not-applicable',false)");
+    return db.query(
+      `SELECT public.manage_editorial_complaint($1::uuid,'reviewing','public_reply','Akan disemak',$2::uuid,'chief_editor') AS ok`, [complaintId, users.chief0],
+    );
+  });
   assert.equal(managed.rows[0].ok, true);
   assert.equal((await db.query('SELECT status FROM public.editorial_complaints WHERE id=$1', [complaintId])).rows[0].status, 'reviewing');
   assert.equal((await db.query('SELECT visibility FROM public.editorial_complaint_communications WHERE complaint_id=$1', [complaintId])).rows[0].visibility, 'public');

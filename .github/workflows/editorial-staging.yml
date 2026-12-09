@@ -371,6 +371,7 @@ jobs:
           cp supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql "$workdir/supabase/migrations/20261208010000_fix_initial_chief_service_role_bootstrap.sql"
           cp supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql "$workdir/supabase/migrations/20261208051151_bbk_newsroom_media_editor_policies.sql"
           cp supabase/staging/20261208060000_bbk_public_complaint_portal.sql "$workdir/supabase/migrations/20261208060000_bbk_public_complaint_portal.sql"
+          cp supabase/staging/20261208070000_bbk_manage_editorial_complaint_acl.sql "$workdir/supabase/migrations/20261208070000_bbk_manage_editorial_complaint_acl.sql"
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
       - name: Deploy only bbk-editorial-staging
         env:

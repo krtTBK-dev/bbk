@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 const endpoint = await readFile(new URL('../app/api/editorial/complaints/route.ts', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../supabase/staging/20261208060000_bbk_public_complaint_portal.sql', import.meta.url), 'utf8');
+const rpcFixMigration = await readFile(new URL('../supabase/staging/20261208070000_bbk_manage_editorial_complaint_acl.sql', import.meta.url), 'utf8');
 const form = await readFile(new URL('../components/editorial-form.tsx', import.meta.url), 'utf8');
 const tracker = await readFile(new URL('../components/complaint-tracker.tsx', import.meta.url), 'utf8');
 const inbox = await readFile(new URL('../components/admin/complaint-inbox.tsx', import.meta.url), 'utf8');
@@ -25,6 +26,16 @@ assert.match(migration, /REVOKE ALL ON TABLE public\.editorial_complaint_communi
 assert.match(migration, /p_actor_role NOT IN \('chief_editor', 'assistant_chief_editor'\)/);
 assert.match(migration, /FOR UPDATE/);
 assert.match(migration, /INSERT INTO public\.editorial_complaint_communications/);
+assert.doesNotMatch(rpcFixMigration, /request\.jwt\.claim\.role/);
+assert.match(rpcFixMigration, /ALTER FUNCTION public\.manage_editorial_complaint\(uuid,text,text,text,uuid,text\) OWNER TO postgres/);
+assert.match(rpcFixMigration, /REVOKE ALL ON FUNCTION public\.manage_editorial_complaint\(uuid,text,text,text,uuid,text\) FROM PUBLIC, anon, authenticated/);
+assert.match(rpcFixMigration, /GRANT EXECUTE ON FUNCTION public\.manage_editorial_complaint\(uuid,text,text,text,uuid,text\) TO service_role/);
+assert.match(rpcFixMigration, /p_status NOT IN \('open', 'reviewing', 'resolved'\)/);
+assert.match(rpcFixMigration, /p_event_type NOT IN \('public_reply', 'internal_note', 'status_change'\)/);
+assert.match(rpcFixMigration, /p_actor_role NOT IN \('chief_editor', 'assistant_chief_editor'\)/);
+assert.match(rpcFixMigration, /p_body IS NULL OR length\(btrim\(p_body\)\) NOT BETWEEN 1 AND 4000 OR p_actor_user_id IS NULL/);
+assert.match(rpcFixMigration, /FOR UPDATE/);
+assert.match(rpcFixMigration, /INSERT INTO public\.editorial_complaint_communications/);
 assert.match(form, /Aduan disimpan dengan sulit/);
 assert.match(form, /referenceNumber/);
 assert.match(form, /kod akses tidak boleh dipulihkan/i);
@@ -40,6 +51,7 @@ assert.match(shell, /id: 'complaints'/);
 assert.match(shell, /newComplaints/);
 assert.match(workflow, /needs: staging-preflight/);
 assert.match(workflow, /20261208060000_bbk_public_complaint_portal\.sql/);
+assert.match(workflow, /20261208070000_bbk_manage_editorial_complaint_acl\.sql/);
 assert.doesNotMatch(workflow, /BBK_GMAIL_APPS_SCRIPT|apps_script_gmail|Gmail Apps Script/);
 
 const accessCode = Buffer.from(new Uint8Array(32).fill(7)).toString('base64url');
