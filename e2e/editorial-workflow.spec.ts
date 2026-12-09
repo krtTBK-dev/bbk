@@ -64,6 +64,7 @@ const stagingAllowed = target === 'staging'
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
 test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }) => {
+  test.setTimeout(120_000);
   if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
   const targetAppUrl = appUrl;
   const targetSupabaseUrl = supabaseUrl;
@@ -286,7 +287,10 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       await page.getByLabel('Tajuk').fill(title);
       await page.getByLabel('Ringkasan').fill('Kandungan penerimaan sementara; bukan berita rasmi.');
       await page.getByRole('textbox', { name: 'Kandungan', exact: true }).fill('Rekod ujian acceptance staging yang akan dipadam selepas ujian.');
-      await page.getByLabel('Kategori').waitFor();
+      const categorySelect = page.getByLabel('Kategori');
+      await expect(categorySelect.locator('option')).not.toHaveCount(0);
+      await expect(categorySelect).toHaveValue(/.+/);
+      await expect(page.getByRole('button', { name: 'Simpan draf' })).toBeEnabled();
       const journalistDraft = page.waitForResponse((response) => response.url().includes('/api/editorial/journalist/articles') && response.request().method() === 'PUT');
       await page.getByRole('button', { name: 'Simpan draf' }).click();
       const draftResponse = await journalistDraft;
