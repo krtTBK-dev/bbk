@@ -16,9 +16,15 @@ function required(name) {
   return value;
 }
 
+function serviceRoleHeaders(key) {
+  const headers = { apikey: key };
+  if (!key.startsWith('sb_secret_')) headers.Authorization = `Bearer ${key}`;
+  return headers;
+}
+
 function assertServiceRoleKeyClaims(key, expectedRef) {
   const parts = key.split('.');
-  if (parts.length !== 3) return; // Opaque new-format keys are checked by the service-role-only REST probe below.
+  if (parts.length !== 3) return; // Opaque sb_secret keys are checked against the PostgREST API root below.
   let claims;
   try { claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); }
   catch { throw new Error('The staging recovery credential is malformed.'); }
@@ -72,7 +78,7 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
-  const serviceHeaders = { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` };
+  const serviceHeaders = serviceRoleHeaders(recoveryServiceKey);
   const fail = (message, status) => {
     failed = true;
     console.error(`RECOVERY FAILURE: ${message}${status ? ` (HTTP ${status})` : ''}.`);
@@ -282,10 +288,15 @@ async function main() {
     if (!roleResult.response.ok || !Array.isArray(roleResult.body) || !roleResult.body.some((row) => row.role === 'chief_editor')) {
       throw new Error('The authenticated E2E identity is not a Chief Editor in the selected non-production project.');
     }
-    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_media?select=id&limit=0`, {
-      headers: { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` },
+    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/`, {
+      headers: serviceRoleHeaders(recoveryServiceKey),
     });
-    if (!recoveryProbe.response.ok) throw new Error('The staging-only recovery key is not valid for the selected non-production project.');
+    if (!recoveryProbe.response.ok) {
+      const errorCode = typeof recoveryProbe.body?.code === 'string'
+        ? recoveryProbe.body.code
+        : typeof recoveryProbe.body?.error_code === 'string' ? recoveryProbe.body.error_code : 'unavailable';
+      throw new Error(`Staging recovery API root probe failed (HTTP ${recoveryProbe.response.status}, code ${errorCode}).`);
+    }
 
     if (recoveryOnly) {
       originalSiteContent = pendingRecovery.siteContent;

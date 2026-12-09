@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const runner = await readFile(new URL('./run-editorial-staging-e2e.mjs', import.meta.url), 'utf8');
+const migration = await readFile(new URL('../supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql', import.meta.url), 'utf8');
+const workflow = await readFile(new URL('../.github/workflows/editorial-staging.yml', import.meta.url), 'utf8');
+
+assert.match(runner, /function serviceRoleHeaders\(key\)\s*\{\s*const headers = \{ apikey: key \};\s*if \(!key\.startsWith\('sb_secret_'\)\) headers\.Authorization = `Bearer \$\{key\}`;/);
+assert.match(runner, /requestJson\(`\$\{supabaseUrl\.origin\}\/rest\/v1\/`,\s*\{\s*headers: serviceRoleHeaders\(recoveryServiceKey\)/);
+assert.doesNotMatch(runner, /editorial_media\?select=id&limit=0/);
+assert.match(runner, /const serviceHeaders = serviceRoleHeaders\(recoveryServiceKey\)/);
+assert.match(runner, /cleanup_editorial_staging_test_media[\s\S]*?headers: \{ \.\.\.serviceHeaders, 'content-type': 'application\/json' \}/);
+assert.doesNotMatch(runner, /Authorization: `Bearer \$\{recoveryServiceKey\}`/);
+
+assert.match(migration, /SECURITY DEFINER\s+SET search_path = pg_catalog/);
+assert.doesNotMatch(migration, /request\.jwt\.claim\.role/);
+assert.match(migration, /p_run_id IS NULL OR p_run_id !~ '\^bbk-e2e-\[a-f0-9\]\{12\}\$'/);
+assert.match(migration, /DELETE FROM public\.editorial_media AS m[\s\S]*?WHERE m\.payload->>'name' LIKE \('BBK E2E Media ' \|\| p_run_id \|\| '%'\)/);
+assert.match(migration, /ALTER FUNCTION public\.cleanup_editorial_staging_test_media\(text\) OWNER TO postgres/);
+assert.match(migration, /REVOKE ALL PRIVILEGES ON FUNCTION public\.cleanup_editorial_staging_test_media\(text\)\s+FROM PUBLIC, anon, authenticated, service_role/);
+assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.cleanup_editorial_staging_test_media\(text\) TO service_role/);
+assert.match(workflow, /20261208080000_bbk_staging_recovery_cleanup_acl\.sql/);
+
+console.log('PASS staging recovery contract: valid root API probe, sb_secret/legacy headers, scoped claim-independent cleanup RPC and service_role-only ACL');

@@ -311,6 +311,7 @@ jobs:
           npm run test:editorial:auth-outbox
           npm run test:editorial:runtime-identity
           npm run test:editorial:staging-guard
+          npm run test:editorial:staging-recovery
           npm run test:editorial:staging-execution-gate
           npm run test:editorial:outbox-cron
           npm run test:editorial:complaints
@@ -372,6 +373,7 @@ jobs:
           cp supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql "$workdir/supabase/migrations/20261208051151_bbk_newsroom_media_editor_policies.sql"
           cp supabase/staging/20261208060000_bbk_public_complaint_portal.sql "$workdir/supabase/migrations/20261208060000_bbk_public_complaint_portal.sql"
           cp supabase/staging/20261208070000_bbk_manage_editorial_complaint_acl.sql "$workdir/supabase/migrations/20261208070000_bbk_manage_editorial_complaint_acl.sql"
+          cp supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql "$workdir/supabase/migrations/20261208080000_bbk_staging_recovery_cleanup_acl.sql"
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
       - name: Deploy only bbk-editorial-staging
         env:

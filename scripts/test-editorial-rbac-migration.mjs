@@ -14,6 +14,7 @@ const migrations = await Promise.all([
   readFile(new URL('../supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/20261208060000_bbk_public_complaint_portal.sql', import.meta.url), 'utf8'),
   readFile(new URL('../supabase/staging/20261208070000_bbk_manage_editorial_complaint_acl.sql', import.meta.url), 'utf8'),
+  readFile(new URL('../supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql', import.meta.url), 'utf8'),
 ]);
 const db = new PGlite();
 const run = randomBytes(6).toString('hex');
@@ -138,6 +139,37 @@ try {
     assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated',$1,'EXECUTE') AS allowed", [fn])).rows[0].allowed, true, `${fn} authenticated ACL`);
   }
   console.log('PASS function ACL: bootstrap invitation is service_role-only; user RPCs are authenticated-only and role-gated in-body');
+
+  const cleanupFunction = 'public.cleanup_editorial_staging_test_media(text)';
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon',$1,'EXECUTE') AS allowed", [cleanupFunction])).rows[0].allowed, false, 'anon cannot execute staging media cleanup');
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated',$1,'EXECUTE') AS allowed", [cleanupFunction])).rows[0].allowed, false, 'authenticated cannot execute staging media cleanup');
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role',$1,'EXECUTE') AS allowed", [cleanupFunction])).rows[0].allowed, true, 'service_role can execute staging media cleanup');
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_media','SELECT') AS allowed")).rows[0].allowed, false, 'staging cleanup does not grant service_role direct editorial_media SELECT');
+  const cleanupMetadata = await db.query(`
+    SELECT p.proowner::pg_catalog.regrole::text AS owner, p.prosecdef AS security_definer, p.proconfig
+      FROM pg_catalog.pg_proc p WHERE p.oid=$1::pg_catalog.regprocedure
+  `, [cleanupFunction]);
+  assert.deepEqual(cleanupMetadata.rows[0], { owner: 'postgres', security_definer: true, proconfig: ['search_path=pg_catalog'] });
+  const cleanupRunId = `bbk-e2e-${run}`;
+  const otherCleanupRunId = `bbk-e2e-${randomBytes(6).toString('hex')}`;
+  await db.query('INSERT INTO public.editorial_media(id,payload) VALUES ($1,$2::jsonb),($3,$4::jsonb)', [
+    `cleanup-${run}`, JSON.stringify({ name: `BBK E2E Media ${cleanupRunId}-media` }),
+    `cleanup-other-${run}`, JSON.stringify({ name: `BBK E2E Media ${otherCleanupRunId}-media` }),
+  ]);
+  await expectState(() => session('anon', null, null, () => db.query(
+    'SELECT public.cleanup_editorial_staging_test_media($1::text)', [cleanupRunId],
+  )), '42501', 'anon cannot invoke staging media cleanup');
+  await expectState(() => session('service_role', null, null, () => db.query(
+    "SELECT public.cleanup_editorial_staging_test_media('invalid-run-id')",
+  )), '22023', 'staging media cleanup validates the exact run id shape');
+  const cleanupResult = await session('service_role', null, null, async () => {
+    await db.query("SELECT pg_catalog.set_config('request.jwt.claim.role','not-applicable',false)");
+    return db.query('SELECT public.cleanup_editorial_staging_test_media($1::text) AS result', [cleanupRunId]);
+  });
+  assert.deepEqual(cleanupResult.rows[0].result, { deletedRows: 1 }, 'service_role cleanup works without a JWT role claim and deletes only this run marker');
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_media WHERE id=$1', [`cleanup-${run}`])).rows[0].n, 0);
+  assert.equal((await db.query('SELECT count(*)::int AS n FROM public.editorial_media WHERE id=$1', [`cleanup-other-${run}`])).rows[0].n, 1, 'other run media remains untouched');
+  console.log('PASS staging recovery cleanup: service_role-only ACL, fixed-path SECURITY DEFINER, exact run-id validation, claim-independent scoped deletion');
 
   await expectState(() => session('anon', null, null, () => db.query("SELECT public.bbk_invite_initial_chief('first@example.test')")), '42501', 'anon cannot bootstrap editor');
   const initialInvite = await session('service_role', null, null, () => db.query(
@@ -472,8 +504,9 @@ try {
   const publicDefiners = await db.query(`
     SELECT p.proname FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
      WHERE n.nspname='public' AND p.prosecdef
+       AND p.proname <> 'cleanup_editorial_staging_test_media'
   `);
-  assert.deepEqual(publicDefiners.rows, [], 'no SECURITY DEFINER entrypoint remains in PostgREST-exposed public schema');
+  assert.deepEqual(publicDefiners.rows, [], 'no unexpected SECURITY DEFINER entrypoint remains in PostgREST-exposed public schema; only the explicitly ACL-restricted staging cleanup is allowed');
   const publicWrappers = await db.query(`
     SELECT p.proname, pg_catalog.pg_get_userbyid(p.proowner) AS owner, p.prosecdef, p.proconfig
       FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
