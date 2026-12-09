@@ -1,6 +1,9 @@
 name: Editorial staging
 
 on:
+  push:
+    branches:
+      - 'integration/bbk-editorial-staging-20261210'
   workflow_dispatch:
     inputs:
       operation:
@@ -158,8 +161,19 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   deploy-and-e2e:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
     needs: apply-rbac-schema
+    if: >-
+      always() &&
+      (
+        (github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/bbk-mvp-staging' &&
+         inputs.operation == 'deploy-and-e2e' &&
+         needs.apply-rbac-schema.result == 'success')
+        ||
+        (github.event_name == 'push' &&
+         github.ref == 'refs/heads/integration/bbk-editorial-staging-20261210' &&
+         needs.apply-rbac-schema.result == 'skipped')
+      )
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 45
