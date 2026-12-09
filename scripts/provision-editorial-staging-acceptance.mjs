@@ -106,6 +106,25 @@ async function signIn(person) {
   }
   return { client, user: data.user };
 }
+async function recoverOrphanedChiefFixture(person) {
+  if (person.role !== 'chief_editor' || person.email !== 'bbk_chief_test@gmail.com') {
+    throw new Error('Refusing orphaned-role recovery for any identity outside the dedicated staging Chief test account.');
+  }
+  const response = await fetch(`${app}/api/internal/editorial-chief-fixture-recovery`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${bootstrapSecret}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ email: person.email }),
+    signal: AbortSignal.timeout(20000),
+  }).catch(() => null);
+  if (!response) throw new Error('Staging Chief fixture recovery endpoint is unreachable.');
+  if (!response.ok) throw new Error(`Staging Chief fixture recovery returned HTTP ${response.status}.`);
+  const result = await response.json();
+  if (result?.restored !== true) throw new Error('Staging Chief fixture recovery was not confirmed.');
+}
+
 async function ensurePerson(person, chiefClient = null) {
   let user = await userByEmail(person.email);
   let invitation = await invitationFor(person);
@@ -114,6 +133,14 @@ async function ensurePerson(person, chiefClient = null) {
   if (user && role) {
     if (role.role !== person.role || !['active', 'pending_approval'].includes(role.status)) {
       throw new Error(`Unexpected existing role/status for ${person.role}; refusing to overwrite it.`);
+    }
+    return { ...(await signIn(person)), invitation, role };
+  }
+  if (user && !role && person.role === 'chief_editor' && invitation?.status === 'accepted') {
+    await recoverOrphanedChiefFixture(person);
+    role = await roleFor(user.id);
+    if (role?.role !== 'chief_editor' || role.status !== 'active') {
+      throw new Error('Recovered staging Chief role did not pass database read-back verification.');
     }
     return { ...(await signIn(person)), invitation, role };
   }

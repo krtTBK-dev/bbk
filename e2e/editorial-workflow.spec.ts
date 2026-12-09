@@ -53,8 +53,8 @@ const stagingAllowed = target === 'staging'
   && supabaseUrl?.protocol === 'https:'
   && supabaseUrl.hostname.split('.')[0] === projectRef
   && anonKey.length > 0
-  && email.trim().toLowerCase() === officialEmail
-  && password.length > 0;
+  && email.trim().toLowerCase() !== officialEmail
+  && password.length >= 8;
 
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
