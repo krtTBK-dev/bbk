@@ -74,7 +74,7 @@ test('public complaint persistence, private status, editor response history and 
     if (pathname !== '/api/editorial/complaints' || response.request().method() !== 'POST') return;
     let action = 'unknown';
     try { action = String(response.request().postDataJSON()?.action ?? 'unknown'); } catch { /* Ignore non-JSON request bodies. */ }
-    console.log(`[anon ${action}] ${response.status()} ${pathname} cache-control=${response.headers()['cache-control'] ?? 'missing'}`);
+    console.log(`[anon ${action}] ${response.status()} ${response.request().method()} ${pathname} cache-control=${response.headers()['cache-control'] ?? 'missing'}`);
   });
   anonPage.on('pageerror', (error) => console.log(`[anon pageerror] ${error.message}`));
   let primaryError: unknown;
@@ -143,7 +143,10 @@ test('public complaint persistence, private status, editor response history and 
         if (pathname !== '/api/editorial/complaints' || response.request().method() !== 'POST') return;
         let action = 'unknown';
         try { action = String(response.request().postDataJSON()?.action ?? 'unknown'); } catch { /* Ignore non-JSON request bodies. */ }
-        if (action === 'manage' || response.status() >= 400) console.log(`[chief ${action}] ${response.status()} ${pathname}`);
+        if (action === 'manage' || response.status() >= 400) console.log(`[chief ${action}] ${response.status()} ${response.request().method()} ${pathname}`);
+        if (action === 'manage' && response.status() >= 500) {
+          void response.text().then((body) => console.log(`[chief manage body] ${body.slice(0, 300)}`)).catch(() => console.log('[chief manage body] unavailable'));
+        }
       });
       chief.page.on('pageerror', (error) => console.log(`[chief pageerror] ${error.message}`));
       await chief.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
@@ -178,7 +181,7 @@ test('public complaint persistence, private status, editor response history and 
         const savedReplyResponse = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.public_reply`, { headers: serviceHeaders });
         const state = stateResponse.ok() ? await stateResponse.json() as Array<{ status: string }> : [];
         const replies = savedReplyResponse.ok() ? await savedReplyResponse.json() as Array<{ event_type: string; visibility: string }> : [];
-        console.log(`[manage diagnostic] routeHTTP=${saveResponse.status()} routeError=${routeBody.error ?? 'none'} rpcProbeHTTP=${rpcProbe.status()} rpcCode=${rpcProbeBody.code ?? 'none'} rpcMessage=${rpcProbeBody.message ?? 'none'} persistedStatus=${state[0]?.status ?? 'unavailable'} publicReplyCount=${replies.length}`);
+        console.log(`[manage diagnostic] routeHTTP=${saveResponse.status()} routeError=${routeBody.error ?? 'none'} rpcProbeHTTP=${rpcProbe.status()} rpcCode=${rpcProbeBody.code ?? 'none'} rpcMessage=${rpcProbeBody.message ?? 'none'} stateHTTP=${stateResponse.status()} persistedStatus=${state[0]?.status ?? 'unavailable'} replyHTTP=${savedReplyResponse.status()} publicReplyCount=${replies.length}`);
       }
       expect(saveResponse.ok(), `Editor save returned HTTP ${saveResponse.status()}.`).toBeTruthy();
       await expect(chief.page.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.', { exact: true })).toBeVisible();
