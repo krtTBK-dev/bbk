@@ -8,7 +8,8 @@ import { isSameOriginMutation } from '@/lib/security/request-origin';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const productionProjectRef = 'mplzoqudbzrevhehghbc';
+const stagingProjectRef = 'xoilwpfffnhzemvftwxs';
+const stagingWorkerHost = 'bbk-editorial-staging.krtbukitkepayang.workers.dev';
 const productionChiefEmail = 'krtbukitkepayang@gmail.com';
 const noStore = { 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff' };
 
@@ -24,10 +25,11 @@ function authorized(request: Request) {
 /** Internal staging test helper: creates a fresh one-time session for the active staging Chief only. */
 export async function POST(request: Request) {
   const projectRef = process.env.NEXT_PUBLIC_SUPABASE_URL?.match(/^https:\/\/([a-z0-9]+)\.supabase\.co$/i)?.[1];
+  const requestHost = new URL(request.url).hostname.toLowerCase();
   if (process.env.BBK_DEPLOYMENT_ENVIRONMENT !== 'staging'
-      || process.env.BBK_WORKER_TARGET_NAME !== 'bbk-editorial-staging'
-      || !editorialRbacV2Enabled()
-      || projectRef === productionProjectRef) {
+      || projectRef !== stagingProjectRef
+      || requestHost !== stagingWorkerHost
+      || !editorialRbacV2Enabled()) {
     return NextResponse.json({ error: 'Not found.' }, { status: 404, headers: noStore });
   }
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Cross-origin request rejected.' }, { status: 403, headers: noStore });
