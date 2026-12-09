@@ -1,9 +1,19 @@
 import { createClient } from '@supabase/supabase-js';
+import { revokeStagingTestAccountSessions } from './staging-auth-session-safety.mjs';
 
 const ref = 'xoilwpfffnhzemvftwxs';
 const url = `https://${ref}.supabase.co`;
-const app = 'https://bbk-editorial-staging.krtbukitkepayang.workers.dev';
 const approval = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
+const appUrl = (value) => {
+  let parsed;
+  try { parsed = new URL(value); } catch { throw new Error('Staging app URL is invalid.'); }
+  const approvedHost = env('BBK_STAGING_APP_HOST').toLowerCase();
+  if (parsed.protocol !== 'https:' || parsed.pathname !== '/' || parsed.search || parsed.hash
+      || parsed.hostname.toLowerCase() !== approvedHost || parsed.hostname === 'bbk.krtbukitkepayang.workers.dev') {
+    throw new Error('Staging app URL does not match the approved staging host.');
+  }
+  return parsed.origin;
+};
 const env = (name) => {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing staging configuration: ${name}`);
@@ -19,6 +29,7 @@ const email = (name) => {
 if (env('BBK_STAGING_SUPABASE_URL') !== url || env('BBK_STAGING_MUTATION_APPROVAL') !== approval) {
   throw new Error('Staging target or explicit mutation approval did not match.');
 }
+const app = appUrl(env('BBK_STAGING_APP_URL'));
 const serviceKey = env('BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY');
 const anonKey = env('BBK_STAGING_SUPABASE_ANON_KEY');
 const outboxSecret = env('BBK_STAGING_EDITORIAL_OUTBOX_SECRET');
@@ -58,14 +69,25 @@ async function roleFor(userId) {
   check(error, 'Editorial role lookup');
   return data;
 }
-async function outbox() {
-  const response = await fetch(`${app}/api/internal/editorial-outbox`, {
-    method: 'POST', headers: { authorization: `Bearer ${outboxSecret}`, 'content-type': 'application/json' },
-    body: '{}', signal: AbortSignal.timeout(20000),
-  }).catch(() => null);
-  if (!response) throw new Error('Staging invitation outbox is unreachable.');
-  if (!response.ok) throw new Error(`Staging invitation outbox returned HTTP ${response.status}.`);
-  return response.json();
+async function outbox(invitationId) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(invitationId ?? '')) {
+    throw new Error('Provisioning outbox requires one valid invitation ID.');
+  }
+  const url = `${app}/api/internal/editorial-outbox`;
+  const headers = {
+    authorization: `Bearer ${outboxSecret}`,
+    'x-bbk-editorial-outbox-invitation-id': invitationId,
+  };
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    const response = await fetch(url, { method: 'POST', headers, signal: AbortSignal.timeout(20000) }).catch(() => null);
+    if (!response) throw new Error('Staging invitation outbox is unreachable.');
+    if (!response.ok) throw new Error(`Staging invitation outbox returned HTTP ${response.status}.`);
+    const result = await response.json();
+    if (result.completed > 0 || result.failed > 0) return result;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error('The targeted staging invitation did not complete before timeout.');
 }
 async function bootstrapChief(value) {
   const response = await fetch(`${app}/api/internal/editorial-bootstrap`, {
@@ -109,7 +131,7 @@ async function ensurePerson(person, chiefClient = null) {
   if (!invitation || invitation.status !== 'pending') throw new Error(`No pending invitation found for ${person.role}.`);
 
   if (!user) {
-    await outbox();
+    await outbox(invitation.id);
     user = await userByEmail(person.email);
   }
   if (!user || user.user_metadata?.bbk_invitation_id !== invitation.id) {
@@ -132,7 +154,8 @@ async function ensurePerson(person, chiefClient = null) {
 }
 
 async function main() {
-  console.log('Provisioning is locked to the dedicated BBK staging Supabase project.');
+  try {
+    console.log('Provisioning is locked to the dedicated BBK staging Supabase project.');
   const chief = await ensurePerson(people[0]);
   if (chief.role?.role !== 'chief_editor' || chief.role.status !== 'active') throw new Error('Staging Chief Editor is not active.');
   console.log('PASS: staging Chief Editor identity and RBAC.');
@@ -160,7 +183,21 @@ async function main() {
       throw new Error(`Final verification failed for ${person.role}.`);
     }
   }
-  console.log('PASS: all three staging identities are confirmed with their expected active roles.');
+    console.log('PASS: all three staging identities are confirmed with their expected active roles.');
+  } finally {
+    try {
+      const revokedRoles = await revokeStagingTestAccountSessions({
+        supabaseUrl: url,
+        projectRef: ref,
+        anonKey,
+        accounts: people,
+      });
+      console.log(`PASS: globally revoked and refresh-token-verified staging test sessions for ${revokedRoles.join(', ')}.`);
+    } catch {
+      console.error('SESSION CLEANUP FAILURE: staging test-account global sign-out or old-refresh-token verification failed.');
+      throw new Error('Staging test-account session teardown did not complete.');
+    }
+  }
 }
 main().catch((error) => {
   console.error(`Staging identity provisioning failed: ${error instanceof Error ? error.message : 'unexpected error'}`);

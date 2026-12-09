@@ -10,6 +10,8 @@ on:
       - 'scripts/test-editorial-rbac-concurrency.sh'
       - 'scripts/test-editorial-rbac-assistant-forensics.sh'
       - 'scripts/test-editorial-auth-outbox.mjs'
+      - 'scripts/provision-editorial-staging-acceptance.mjs'
+      - 'scripts/staging-auth-session-safety.mjs'
       - 'scripts/test-editorial-rbac-migration.mjs'
       - 'lib/editorial/auth-outbox-operation.ts'
       - 'scripts/ci/supabase-postgres-test-fixture.sql'
