@@ -320,8 +320,11 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const submitForReview = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Hantar untuk semakan' }).click();
     const submitted = await submitForReview;
+    const submitBodyText = await submitted.text();
+    console.log('E2E SUBMIT RESPONSE:', submitted.status(), submitBodyText.slice(0, 3000));
     expect(submitted.ok()).toBeTruthy();
-    expect((await submitted.json()).article.status).toBe('pending_review');
+    const submittedBody = JSON.parse(submitBodyText) as { article: { status: string } };
+    expect(submittedBody.article.status).toBe('pending_review');
     await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
     console.log('E2E CHECKPOINT: article draft and submission passed');
 
