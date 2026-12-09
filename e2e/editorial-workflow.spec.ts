@@ -335,7 +335,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page).toHaveURL(/\/login/);
 
     await signIn();
-    await page.getByRole('button', { name: 'Semakan editorial' }).click();
+    await page.locator('.admin-nav').getByRole('button', { name: 'Semakan editorial' }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(title) }).click();
     await page.getByLabel('Tajuk utama').fill(editedTitle);
@@ -446,7 +446,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const returnToDraftRow = page.locator('.publication-row').filter({ hasText: editedTitle });
     await returnToDraftRow.getByRole('button', { name: 'Draf' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Simpan sebagai draf' }).click();
-    await page.getByRole('button', { name: 'Semakan editorial' }).click();
+    await page.locator('.admin-nav').getByRole('button', { name: 'Semakan editorial' }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(editedTitle) }).click();
     const secondApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
