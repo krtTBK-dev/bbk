@@ -2,6 +2,11 @@ import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
 export async function proxy(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+  if (process.env.BBK_EDITORIAL_RBAC_V2 !== 'true'
+      && (pathname === '/onboarding' || pathname.startsWith('/journalist'))) {
+    return new NextResponse('Not Found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  }
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) return NextResponse.next({ request });
@@ -22,5 +27,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/admin/:path*', '/api/editorial/:path*', '/auth/callback', '/reset-password'],
+  matcher: ['/admin/:path*', '/api/editorial/:path*', '/api/internal/editorial-bootstrap', '/api/internal/editorial-chief-status', '/api/internal/editorial-outbox', '/auth/callback', '/reset-password', '/onboarding', '/journalist', '/journalist/:path*'],
 };

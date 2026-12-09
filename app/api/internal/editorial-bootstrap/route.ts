@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
@@ -15,6 +16,7 @@ function isAuthorized(request: Request) {
 
 /** One-time, operator-controlled bootstrap. It creates an invite; it never accepts a role or grants access directly. */
 export async function POST(request: Request) {
+  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   if (!process.env.BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json({ error: 'Bootstrap editorial belum dikonfigurasi.' }, { status: 503 });
   }
