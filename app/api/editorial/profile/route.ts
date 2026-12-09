@@ -38,14 +38,21 @@ export async function PUT(request: Request) {
   }
 
   const displayName = input.displayName.trim();
-  const outcome = await runEditorialRpc(() => auth.editor.supabase.auth.updateUser({
+  const update = await runEditorialRpc(() => auth.editor.supabase.auth.updateUser({
     data: { ...auth.editor.user.user_metadata, display_name: displayName },
   }));
-  const savedUser = outcome.ok && outcome.data && typeof outcome.data === 'object' && 'user' in outcome.data
-    ? outcome.data.user as Parameters<typeof profilePayload>[0] | null
-    : null;
-  if (!savedUser) {
+  if (!update.ok || !update.data || typeof update.data !== 'object' || !('user' in update.data) || !update.data.user) {
     return NextResponse.json({ error: 'Pangkalan data profil Supabase gagal menyimpan perubahan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  // Do not trust the optimistic update response alone. Re-read the verified Auth
+  // user from the database and only return SAVED when the persisted metadata matches.
+  const verified = await runEditorialRpc(() => auth.editor.supabase.auth.getUser());
+  const savedUser = verified.ok && verified.data && typeof verified.data === 'object' && 'user' in verified.data
+    ? verified.data.user as Parameters<typeof profilePayload>[0] | null
+    : null;
+  if (!savedUser || savedUser.user_metadata?.display_name !== displayName) {
+    return NextResponse.json({ error: 'Nama paparan tidak dapat disahkan selepas simpanan. Muat semula dan cuba lagi.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
   return NextResponse.json({ profile: profilePayload(savedUser, auth.editor.role), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }
