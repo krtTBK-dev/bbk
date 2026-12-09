@@ -218,10 +218,6 @@ try {
     method: 'POST', token: accessToken, body: { prefix: 'editorial', limit: 1, offset: 0, sortBy: { column: 'name', order: 'asc' } },
   });
   check(storageProbe.response.ok, 'Chief Editor can list the configured newsroom-media bucket.');
-  const anonymousList = await request('/storage/v1/object/list/newsroom-media', {
-    method: 'POST', body: { prefix: 'editorial', limit: 1, offset: 0, sortBy: { column: 'name', order: 'asc' } },
-  });
-  check(!anonymousList.response.ok, 'anonymous users cannot list Storage objects even though public object downloads work.');
   // Tiny valid 1x1 PNG; no executable or user-supplied content is uploaded.
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lHcAAAAASUVORK5CYII=', 'base64');
   const upload = await request(`/storage/v1/object/newsroom-media/${storagePath}`, {
@@ -232,6 +228,16 @@ try {
   mediaObjectCreated = true;
   const publicImage = await fetch(`${base}/storage/v1/object/public/newsroom-media/${storagePath}`);
   check(publicImage.ok, 'uploaded public image can be read anonymously');
+  // Public buckets allow reads by a known URL, but RLS must still prevent
+  // anonymous enumeration. Storage may return HTTP 200 with an empty array
+  // when RLS filters every object, so assert that this uploaded object is absent.
+  const anonymousList = await request('/storage/v1/object/list/newsroom-media', {
+    method: 'POST', body: { prefix: 'editorial', search: storagePath.split('/').at(-1), limit: 10, offset: 0, sortBy: { column: 'name', order: 'asc' } },
+  });
+  const anonymousItems = Array.isArray(anonymousList.data) ? anonymousList.data : [];
+  check(!anonymousList.response.ok
+    || (Array.isArray(anonymousList.data) && !anonymousItems.some((item) => item.name === storagePath.split('/').at(-1))),
+  'anonymous users cannot enumerate the uploaded object even though its public URL is readable.');
   const editorUpsert = await request(`/storage/v1/object/newsroom-media/${storagePath}`, {
     method: 'POST', token: accessToken, body: png,
     headers: { 'content-type': 'image/png', 'x-upsert': 'true' },
