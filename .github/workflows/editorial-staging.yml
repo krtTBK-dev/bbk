@@ -32,12 +32,29 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 5
+    outputs:
+      legacy_enabled: ${{ steps.read_status.outputs.legacy_enabled }}
     steps:
       - uses: actions/checkout@v4
       - name: Read legacy API-key status metadata for staging only
+        id: read_status
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
         run: node scripts/ci/staging-legacy-api-key-status.mjs
+
+  legacy-keys-still-active:
+    if: needs.legacy-key-status-only.outputs.legacy_enabled == 'true'
+    needs: legacy-key-status-only
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'Supabase metadata reports legacy anon and service_role keys enabled in staging.'
+
+  legacy-keys-deactivated:
+    if: needs.legacy-key-status-only.outputs.legacy_enabled == 'false'
+    needs: legacy-key-status-only
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'Supabase metadata reports legacy anon and service_role keys deactivated in staging.'
 
   bootstrap-schema:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'bootstrap-schema'

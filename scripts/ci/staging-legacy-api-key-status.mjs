@@ -1,3 +1,5 @@
+import { appendFile } from 'node:fs/promises';
+
 const projectRef = 'xoilwpfffnhzemvftwxs';
 const token = process.env.SUPABASE_ACCESS_TOKEN;
 
@@ -35,5 +37,10 @@ try {
   process.exit(1);
 }
 
-console.log(`Project ${projectRef}: legacy anon and service_role keys enabled=${status}.`);
-console.log('Read-only metadata check completed; no key values were logged or persisted.');
+const outputFile = process.env.GITHUB_OUTPUT;
+if (!outputFile) {
+  console.error('GitHub Actions output channel is unavailable; status not reported.');
+  process.exit(2);
+}
+await appendFile(outputFile, `legacy_enabled=${status}\n`);
+console.log('Read-only legacy-key status metadata check completed; key values were neither logged nor persisted.');
