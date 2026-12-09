@@ -21,6 +21,11 @@ export function EditorialProfileManager({
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
+    setProfile(initialProfile);
+    setDisplayName(initialProfile.displayName);
+  }, [initialProfile.displayName]);
+
+  useEffect(() => {
     let active = true;
     fetch('/api/editorial/profile', { cache: 'no-store' })
       .then(async (response) => {
