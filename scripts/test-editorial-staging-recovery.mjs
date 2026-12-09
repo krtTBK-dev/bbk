@@ -43,9 +43,16 @@ assert.doesNotMatch(newsroom, /usePathname/);
 for (const endpoint of ['articles', 'site-content', 'categories', 'media', 'reviews']) {
   assert.ok(newsroom.includes(`/api/editorial/${endpoint}`), `NewsroomProvider sync should fetch ${endpoint}`);
 }
-assert.match(workflowSpec, /const editorArticleRequestsAfterLogin: Request\[\] = \[\]/);
+assert.match(workflowSpec, /page\.waitForRequest\(isSignInAction/);
+assert.match(workflowSpec, /page\.waitForResponse\(\(response\) => isSignInAction\(response\.request\(\)\)/);
+assert.match(workflowSpec, /const editorArticleRequests: Request\[\] = \[\]/);
 assert.match(workflowSpec, /requestUrl\.pathname === '\/api\/editorial\/articles'/);
 assert.match(workflowSpec, /new URL\(page\.url\(\)\)\.pathname\.startsWith\('\/admin'\)/);
+for (const diagnostic of ['actionResponseStatus', 'actionResponseContentType', 'actionRedirectRoute', 'sessionCookieNamesBefore', 'sessionCookieNamesAdded', 'finalLoginError', 'loginMessage', 'failedRequestErrors']) {
+  assert.ok(workflowSpec.includes(diagnostic), `safe login diagnostics should include ${diagnostic}`);
+}
+const safeLoginDiagnostic = workflowSpec.slice(workflowSpec.indexOf('    const diagnostic = {'), workflowSpec.indexOf('    console.log(`E2E sign-in diagnostics'));
+assert.doesNotMatch(safeLoginDiagnostic, /password|access_token|cookie\.value/i);
 assert.match(workflowSpec, /chiefEditorPayload\.source[\s\S]*?toBe\('supabase-editorial'\)/);
 assert.match(workflowSpec, /article\.id === articleId && article\.status === 'pending_review'/);
 assert.match(workflowSpec, /received \$\{JSON\.stringify\(returnedArticleIds\)\}/);
