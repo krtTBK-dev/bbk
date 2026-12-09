@@ -210,9 +210,39 @@ test('public complaint persistence, private status, editor response history and 
       await assistant.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
       await assistant.page.getByRole('button', { name: new RegExp(marker) }).click();
       await assistant.page.getByRole('combobox', { name: 'Jenis rekod', exact: true }).selectOption('internal_note');
-      await assistant.page.getByRole('textbox', { name: 'Nota dalaman', exact: true }).fill('Nota ujian dalaman: susulan disahkan.');
+      const noteText = 'Nota ujian dalaman: susulan disahkan.';
+      const savePromise = assistant.page.waitForResponse((response) => {
+        if (new URL(response.url()).pathname !== '/api/editorial/complaints' || response.request().method() !== 'POST') return false;
+        try {
+          const body = response.request().postDataJSON();
+          return body?.action === 'manage' && body?.eventType === 'internal_note';
+        } catch {
+          return false;
+        }
+      });
+      await assistant.page.getByRole('textbox', { name: 'Nota dalaman', exact: true }).fill(noteText);
       await assistant.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
-      await expect(assistant.page.getByText('Nota ujian dalaman: susulan disahkan.')).toBeVisible();
+      const saveResponse = await savePromise;
+      const saveBody = await saveResponse.json().catch(() => ({})) as { error?: unknown };
+      const safeSaveError = typeof saveBody.error === 'string' ? saveBody.error.slice(0, 300) : 'no safe error message';
+      expect(
+        saveResponse.ok(),
+        `Assistant internal note save returned HTTP ${saveResponse.status()}: ${safeSaveError}`,
+      ).toBeTruthy();
+      await expect(
+        assistant.page.locator('.complaint-history article.internal').filter({ hasText: noteText }),
+      ).toBeVisible();
+      const savedNote = await request.get(
+        `${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,body,actor_role&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.internal_note&actor_role=eq.assistant_chief_editor`,
+        { headers: serviceHeaders },
+      );
+      expect(savedNote.ok()).toBeTruthy();
+      expect(await savedNote.json()).toContainEqual({
+        event_type: 'internal_note',
+        visibility: 'internal',
+        body: noteText,
+        actor_role: 'assistant_chief_editor',
+      });
       await assistant.context.close();
     });
 
