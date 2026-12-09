@@ -160,6 +160,26 @@ test('public complaint persistence, private status, editor response history and 
       });
       await chief.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
       const saveResponse = await saveResponsePromise;
+      if (!saveResponse.ok()) {
+        const routeBody = await saveResponse.json().catch(() => ({})) as { error?: string };
+        const rpcProbe = await request.post(`${target.supabase.origin}/rest/v1/rpc/manage_editorial_complaint`, {
+          headers: serviceHeaders,
+          data: {
+            p_complaint_id: complaintId,
+            p_status: 'reviewing',
+            p_event_type: 'diagnostic_noop',
+            p_body: 'Synthetic non-mutating diagnostic probe.',
+            p_actor_user_id: randomUUID(),
+            p_actor_role: 'chief_editor',
+          },
+        });
+        const rpcProbeBody = await rpcProbe.json().catch(() => ({})) as { code?: string; message?: string };
+        const stateResponse = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=status&id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
+        const savedReplyResponse = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.public_reply`, { headers: serviceHeaders });
+        const state = stateResponse.ok() ? await stateResponse.json() as Array<{ status: string }> : [];
+        const replies = savedReplyResponse.ok() ? await savedReplyResponse.json() as Array<{ event_type: string; visibility: string }> : [];
+        console.log(`[manage diagnostic] routeHTTP=${saveResponse.status()} routeError=${routeBody.error ?? 'none'} rpcProbeHTTP=${rpcProbe.status()} rpcCode=${rpcProbeBody.code ?? 'none'} rpcMessage=${rpcProbeBody.message ?? 'none'} persistedStatus=${state[0]?.status ?? 'unavailable'} publicReplyCount=${replies.length}`);
+      }
       expect(saveResponse.ok(), `Editor save returned HTTP ${saveResponse.status()}.`).toBeTruthy();
       await expect(chief.page.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.', { exact: true })).toBeVisible();
       const savedComplaint = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=status&id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
