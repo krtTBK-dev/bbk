@@ -272,10 +272,14 @@ async function main() {
     if (!roleResult.response.ok || !Array.isArray(roleResult.body) || !roleResult.body.some((row) => row.role === 'chief_editor')) {
       throw new Error('The authenticated E2E identity is not a Chief Editor in the selected non-production project.');
     }
-    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_media?select=id&limit=0`, {
+    // service_role intentionally has no direct table grants on editorial_media;
+    // validate the staging API key against editorial_roles, which explicitly grants SELECT.
+    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=user_id&limit=0`, {
       headers: recoveryServiceHeaders(recoveryServiceKey),
     });
-    if (!recoveryProbe.response.ok) throw new Error('The staging-only recovery key is not valid for the selected non-production project.');
+    if (!recoveryProbe.response.ok) {
+      throw new Error(`The staging-only recovery key cannot read the service-role validation resource (HTTP ${recoveryProbe.response.status}).`);
+    }
 
     if (recoveryOnly) {
       originalSiteContent = pendingRecovery.siteContent;
