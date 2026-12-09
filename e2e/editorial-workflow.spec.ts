@@ -7,9 +7,9 @@ const appUrlText = process.env.BBK_E2E_APP_URL ?? process.env.BBK_E2E_STAGING_UR
 const projectRef = process.env.BBK_E2E_PROJECT_REF ?? '';
 const supabaseUrlText = process.env.BBK_E2E_SUPABASE_URL ?? '';
 const anonKey = process.env.BBK_E2E_SUPABASE_ANON_KEY ?? '';
-const email = process.env.BBK_E2E_EDITOR_EMAIL ?? '';
+const email = (process.env.BBK_E2E_EDITOR_EMAIL ?? '').trim().toLowerCase();
 const password = process.env.BBK_E2E_EDITOR_PASSWORD ?? '';
-const journalistEmail = process.env.BBK_E2E_JOURNALIST_EMAIL ?? '';
+const journalistEmail = (process.env.BBK_E2E_JOURNALIST_EMAIL ?? '').trim().toLowerCase();
 const journalistPassword = process.env.BBK_E2E_JOURNALIST_PASSWORD ?? '';
 const target = process.env.BBK_E2E_TARGET ?? '';
 const localConfirmation = process.env.BBK_E2E_LOCAL_CONFIRMATION ?? '';
@@ -117,6 +117,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const displayNameField = page.getByLabel('Nama paparan');
     const originalDisplayName = await displayNameField.inputValue();
     const originalEmail = await page.getByLabel('E-mel akaun (disahkan)').inputValue();
+    expect(originalEmail.trim().toLowerCase()).toBe(email);
     await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
     const roleEscalationStatus = await page.evaluate(async () => {
       const response = await fetch('/api/editorial/profile', {
