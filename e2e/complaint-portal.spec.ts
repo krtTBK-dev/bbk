@@ -71,7 +71,10 @@ test('public complaint persistence, private status, editor response history and 
   const anonPage = await browser.newPage({ baseURL: target.app.origin });
   anonPage.on('response', (response) => {
     const pathname = new URL(response.url()).pathname;
-    if (response.status() >= 400) console.log(`[anon] ${response.status()} ${response.request().method()} ${pathname}`);
+    if (pathname !== '/api/editorial/complaints' || response.request().method() !== 'POST') return;
+    let action = 'unknown';
+    try { action = String(response.request().postDataJSON()?.action ?? 'unknown'); } catch { /* Ignore non-JSON request bodies. */ }
+    console.log(`[anon ${action}] ${response.status()} ${pathname} cache-control=${response.headers()['cache-control'] ?? 'missing'}`);
   });
   anonPage.on('pageerror', (error) => console.log(`[anon pageerror] ${error.message}`));
   let primaryError: unknown;
@@ -117,9 +120,11 @@ test('public complaint persistence, private status, editor response history and 
       await expect(anonPage.getByText('Status:', { exact: false })).toBeVisible();
       const publicLookup = await anonPage.evaluate(async ({ referenceNumber: ref, accessCode: code }) => {
         const response = await fetch('/api/editorial/complaints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'lookup', referenceNumber: ref, accessCode: code }) });
-        return { status: response.status, body: await response.json() };
+        return { status: response.status, cacheControl: response.headers.get('cache-control'), body: await response.json() };
       }, { referenceNumber, accessCode });
       expect(publicLookup.status).toBe(200);
+      expect(publicLookup.cacheControl).toMatch(/private/i);
+      expect(publicLookup.cacheControl).toMatch(/no-store/i);
       expect(publicLookup.body.complaint).not.toHaveProperty('name');
       expect(publicLookup.body.complaint).not.toHaveProperty('contact');
       expect(publicLookup.body.complaint).not.toHaveProperty('message');
@@ -133,6 +138,14 @@ test('public complaint persistence, private status, editor response history and 
 
     await test.step('Chief editor opens the complaint and posts a public reply', async () => {
       const chief = await staffContext(accounts[0]);
+      chief.page.on('response', (response) => {
+        const pathname = new URL(response.url()).pathname;
+        if (pathname !== '/api/editorial/complaints' || response.request().method() !== 'POST') return;
+        let action = 'unknown';
+        try { action = String(response.request().postDataJSON()?.action ?? 'unknown'); } catch { /* Ignore non-JSON request bodies. */ }
+        if (action === 'manage' || response.status() >= 400) console.log(`[chief ${action}] ${response.status()} ${pathname}`);
+      });
+      chief.page.on('pageerror', (error) => console.log(`[chief pageerror] ${error.message}`));
       await chief.page.getByRole('button', { name: 'Aduan & maklum balas', exact: true }).click();
       const complaintItem = chief.page.getByRole('button', { name: new RegExp(marker) });
       await expect(complaintItem).toBeVisible();
@@ -141,8 +154,20 @@ test('public complaint persistence, private status, editor response history and 
       await chief.page.getByRole('combobox', { name: 'Jenis rekod', exact: true }).selectOption('public_reply');
       await chief.page.getByRole('textbox', { name: 'Jawapan kepada pengadu', exact: true }).fill('Terima kasih. Aduan ini sedang disemak oleh editor.');
       await chief.page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('reviewing');
+      const saveResponsePromise = chief.page.waitForResponse((response) => {
+        if (new URL(response.url()).pathname !== '/api/editorial/complaints' || response.request().method() !== 'POST') return false;
+        try { return response.request().postDataJSON()?.action === 'manage'; } catch { return false; }
+      });
       await chief.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
+      const saveResponse = await saveResponsePromise;
+      expect(saveResponse.ok(), `Editor save returned HTTP ${saveResponse.status()}.`).toBeTruthy();
       await expect(chief.page.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.', { exact: true })).toBeVisible();
+      const savedComplaint = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaints?select=status&id=eq.${encodeURIComponent(complaintId)}`, { headers: serviceHeaders });
+      expect(savedComplaint.ok()).toBeTruthy();
+      expect(await savedComplaint.json()).toEqual([{ status: 'reviewing' }]);
+      const savedReply = await request.get(`${target.supabase.origin}/rest/v1/editorial_complaint_communications?select=event_type,visibility,body&complaint_id=eq.${encodeURIComponent(complaintId)}&event_type=eq.public_reply`, { headers: serviceHeaders });
+      expect(savedReply.ok()).toBeTruthy();
+      expect(await savedReply.json()).toContainEqual({ event_type: 'public_reply', visibility: 'public', body: 'Terima kasih. Aduan ini sedang disemak oleh editor.' });
       await chief.context.close();
     });
 
@@ -161,9 +186,12 @@ test('public complaint persistence, private status, editor response history and 
       await anonPage.reload();
       await anonPage.getByRole('textbox', { name: 'Nombor rujukan', exact: true }).fill(referenceNumber);
       await anonPage.getByRole('textbox', { name: 'Kod akses', exact: true }).fill(accessCode);
-      await anonPage.getByRole('button', { name: 'Semak status', exact: true }).click();
       try {
-        await expect(anonPage.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.')).toBeVisible();
+        await expect(async () => {
+          await anonPage.getByRole('button', { name: 'Semak status', exact: true }).click();
+          await expect(anonPage.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.')).toBeVisible({ timeout: 2_000 });
+          await expect(anonPage.getByText(/Sedang disemak/)).toBeVisible({ timeout: 2_000 });
+        }).toPass({ timeout: 15_000, intervals: [500, 1_000, 2_000] });
       } catch (error) {
         const snapshot = await anonPage.locator('.complaint-tracker').innerText().catch(() => '<complaint tracker unavailable>');
         console.log(`[complaint tracker at public-reply assertion]\n${snapshot.slice(0, 600)}`);
