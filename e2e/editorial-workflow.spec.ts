@@ -158,7 +158,10 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await displayNameField.fill(testDisplayName);
     const profileSave = page.waitForResponse((response) => response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Simpan profil' }).click();
-    expect((await profileSave).ok()).toBeTruthy();
+    const profileSaveResponse = await profileSave;
+    expect(profileSaveResponse.ok()).toBeTruthy();
+    const profileSaveResult = await profileSaveResponse.json() as { profile?: { displayName?: string }; code?: string };
+    console.log('E2E PROFILE RESPONSE:', JSON.stringify(profileSaveResult));
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
     await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
     await displayNameField.fill(originalDisplayName);
