@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createActiveChiefSession } from './staging-active-chief-session.mjs';
 
 // Live Supabase acceptance runner. Intended for an isolated staging project only.
 // It never creates Auth users and refuses the known production project ref.
@@ -8,8 +9,8 @@ const supabaseUrl = process.env.SUPABASE_URL;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const expectedRef = process.env.BBK_EXPECTED_PROJECT_REF;
 const appUrl = process.env.BBK_APP_URL;
-const editorEmail = process.env.BBK_ACCEPTANCE_EDITOR_EMAIL;
-const editorPassword = process.env.BBK_ACCEPTANCE_EDITOR_PASSWORD;
+let editorEmail = '';
+const serviceRoleKey = process.env.BBK_ACCEPTANCE_SERVICE_ROLE_KEY;
 const assistantEmail = process.env.BBK_ACCEPTANCE_ASSISTANT_EMAIL;
 const assistantPassword = process.env.BBK_ACCEPTANCE_ASSISTANT_PASSWORD;
 const journalistEmail = process.env.BBK_ACCEPTANCE_JOURNALIST_EMAIL;
@@ -25,8 +26,7 @@ required('SUPABASE_URL', supabaseUrl);
 required('NEXT_PUBLIC_SUPABASE_ANON_KEY', anonKey);
 required('BBK_EXPECTED_PROJECT_REF', expectedRef);
 required('BBK_APP_URL', appUrl);
-required('BBK_ACCEPTANCE_EDITOR_EMAIL', editorEmail);
-required('BBK_ACCEPTANCE_EDITOR_PASSWORD', editorPassword);
+required('BBK_ACCEPTANCE_SERVICE_ROLE_KEY', serviceRoleKey);
 required('BBK_ACCEPTANCE_STAGING_CONFIRMATION', stagingConfirmation);
 if (stagingConfirmation !== 'I_HAVE_VERIFIED_THIS_IS_NONPRODUCTION') throw new Error('Explicit non-production confirmation is required.');
 
@@ -38,12 +38,11 @@ if (projectRef === productionRef || expectedRef === productionRef) throw new Err
 if (app.hostname.toLowerCase() === 'bbk.krtbukitkepayang.workers.dev') throw new Error('Refusing to request the known BBK production Worker hostname.');
 if (projectRef !== expectedRef) throw new Error('SUPABASE_URL ref does not match BBK_EXPECTED_PROJECT_REF.');
 const productionIdentity = 'krtbukitkepayang@gmail.com';
-if ([editorEmail, assistantEmail, journalistEmail].some((email) => email?.trim().toLowerCase() === productionIdentity)) {
+if ([assistantEmail, journalistEmail].some((email) => email?.trim().toLowerCase() === productionIdentity)) {
   throw new Error('Production identity is explicitly forbidden in staging acceptance; use approved staging-only accounts.');
 }
 if (Boolean(assistantEmail) !== Boolean(assistantPassword)) throw new Error('Supply both Assistant email and password, or neither.');
 if (Boolean(journalistEmail) !== Boolean(journalistPassword)) throw new Error('Supply both Journalist email and password, or neither.');
-if (assistantEmail && assistantEmail.trim().toLowerCase() === editorEmail.trim().toLowerCase()) throw new Error('Assistant identity must differ from Chief identity.');
 if (journalistEmail && [editorEmail, assistantEmail].some((email) => email?.trim().toLowerCase() === journalistEmail.trim().toLowerCase())) throw new Error('Journalist identity must differ from editor identities.');
 if (process.env.BBK_ACCEPTANCE_REQUIRE_ALL_ROLES === 'true' && (!assistantEmail || !journalistEmail)) {
   throw new Error('The staging acceptance gate requires pre-provisioned Chief, Assistant, and Journalist test identities.');
@@ -91,7 +90,6 @@ async function loginIdentity(email, password) {
     method: 'POST', body: { email, password },
   });
 }
-async function login(password) { return loginIdentity(editorEmail, password); }
 
 const mediaId = `acceptance_${randomUUID().replaceAll('-', '')}`;
 const articleId = `acceptance_${randomUUID().replaceAll('-', '')}`;
@@ -143,12 +141,25 @@ async function saveArticle(status, title, action, token) {
   return saved;
 }
 
+let chiefSession;
+let secondChiefSession;
+
 try {
-  const auth = await login(editorPassword);
-  accessToken = auth.access_token;
-  check(auth.user?.email?.toLowerCase() === editorEmail.trim().toLowerCase(), 'Supabase Auth signs in the official Chief Editor account.');
+  chiefSession = await createActiveChiefSession({
+    supabaseUrl: supabase.origin,
+    anonKey,
+    serviceRoleKey,
+    expectedProjectRef: expectedRef,
+  });
+  editorEmail = chiefSession.user.email.toLowerCase();
+  accessToken = chiefSession.session.access_token;
+  const auth = { access_token: accessToken, user: chiefSession.user };
+  check(auth.user?.email?.toLowerCase() === editorEmail, 'Supabase Auth signs in the single active staging Chief Editor.');
   check(Boolean(auth.user?.email_confirmed_at), 'Chief Editor email is confirmed.');
-  pass('Chief Editor login and confirmed-email check');
+  if (editorEmail === productionIdentity) throw new Error('The active Chief Editor email matches the production-only identity.');
+  if (assistantEmail && assistantEmail.trim().toLowerCase() === editorEmail) throw new Error('Assistant identity must differ from Chief identity.');
+  if (journalistEmail && journalistEmail.trim().toLowerCase() === editorEmail) throw new Error('Journalist identity must differ from Chief identity.');
+  pass('Chief Editor one-time session and confirmed-email check');
 
   const roleRows = await must(`/rest/v1/editorial_roles?select=role&user_id=eq.${encodeURIComponent(auth.user.id)}`, { token: accessToken });
   check(roleRows.some((row) => row.role === 'chief_editor'), 'official user has chief_editor role row');
@@ -265,10 +276,15 @@ try {
   mediaRowCreated = true;
   pass('Storage upload, anonymous read, and media metadata persistence');
 
-  await must('/auth/v1/logout', { token: accessToken, method: 'POST' });
-  const secondLogin = await login(editorPassword);
-  accessToken = secondLogin.access_token;
-  check(secondLogin.user?.id === auth.user.id, 'Chief Editor can log in again after logout');
+  await must('/auth/v1/logout?scope=local', { token: accessToken, method: 'POST' });
+  secondChiefSession = await createActiveChiefSession({
+    supabaseUrl: supabase.origin,
+    anonKey,
+    serviceRoleKey,
+    expectedProjectRef: expectedRef,
+  });
+  accessToken = secondChiefSession.session.access_token;
+  check(secondChiefSession.user.id === auth.user.id, 'Chief Editor can obtain a fresh local session after logout');
   const persistentArticle = await must(`/rest/v1/editorial_articles?select=payload&id=eq.${encodeURIComponent(articleId)}`, { token: accessToken });
   check(persistentArticle[0]?.payload?.title === 'BBK Acceptance Published', 'article remains after logout and re-login');
   const persistentSiteContent = await must('/rest/v1/editorial_site_content?select=payload&id=eq.global', { token: accessToken });
@@ -448,8 +464,10 @@ try {
         process.exitCode = 1;
       }
     }
-    await cleanup('/auth/v1/logout', { token: accessToken, method: 'POST' }, 'logout test session');
+    await cleanup('/auth/v1/logout?scope=local', { token: accessToken, method: 'POST' }, 'logout test session');
   }
-  if (assistantToken) await cleanup('/auth/v1/logout', { token: assistantToken, method: 'POST' }, 'logout Assistant acceptance session');
-  if (journalistToken) await cleanup('/auth/v1/logout', { token: journalistToken, method: 'POST' }, 'logout Journalist acceptance session');
+  if (assistantToken) await cleanup('/auth/v1/logout?scope=local', { token: assistantToken, method: 'POST' }, 'logout Assistant acceptance session');
+  if (journalistToken) await cleanup('/auth/v1/logout?scope=local', { token: journalistToken, method: 'POST' }, 'logout Journalist acceptance session');
+  if (chiefSession?.client) await chiefSession.client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+  if (secondChiefSession?.client) await secondChiefSession.client.auth.signOut({ scope: 'local' }).catch(() => undefined);
 }

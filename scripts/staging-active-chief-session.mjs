@@ -12,7 +12,7 @@ export async function createActiveChiefSession({
   expectedProjectRef,
 }) {
   const parsed = new URL(supabaseUrl);
-  if (parsed.protocol !== 'https:' || parsed.hostname !== \`${expectedProjectRef}.supabase.co\`
+  if (parsed.protocol !== 'https:' || parsed.hostname !== (expectedProjectRef + '.supabase.co')
       || !expectedProjectRef || expectedProjectRef === 'mplzoqudbzrevhehghbc') {
     throw new Error('Active Chief session helper refused a non-matching or production Supabase target.');
   }
