@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from './fixtures';
 import type { Article } from '@/lib/types';
+import type { Request } from '@playwright/test';
 
 const productionProjectRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -338,19 +339,29 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
 
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
-    const chiefEditorArticlesResponse = page.waitForResponse(async (response) => {
-      if (!response.url().includes('/api/editorial/articles') || response.request().method() !== 'GET') return false;
-      const payload = await response.json().catch(() => null) as { source?: string } | null;
-      return payload?.source === 'supabase-editorial';
-    });
+    const editorArticleRequestsAfterLogin: Request[] = [];
+    const captureEditorArticleRequest = (request: Request) => {
+      const requestUrl = new URL(request.url());
+      if (requestUrl.pathname === '/api/editorial/articles' && request.method() === 'GET'
+          && new URL(page.url()).pathname.startsWith('/admin')) {
+        editorArticleRequestsAfterLogin.push(request);
+      }
+    };
+    page.on('request', captureEditorArticleRequest);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
     await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
     await expect(page.getByText('Log masuk sebagai')).toBeVisible();
-    const chiefEditorArticles = await chiefEditorArticlesResponse;
-    expect(chiefEditorArticles.ok()).toBeTruthy();
-    const chiefEditorPayload = await chiefEditorArticles.json() as { source: string; articles: Article[] };
-    expect(chiefEditorPayload.source).toBe('supabase-editorial');
-    expect(chiefEditorPayload.articles.some((article) => article.id === articleId && article.status === 'pending_review')).toBeTruthy();
+    await expect.poll(() => editorArticleRequestsAfterLogin.length).toBeGreaterThan(0);
+    page.off('request', captureEditorArticleRequest);
+    const chiefEditorArticles = await editorArticleRequestsAfterLogin[0].response();
+    expect(chiefEditorArticles, 'No post-login GET /api/editorial/articles response was captured.').not.toBeNull();
+    expect(chiefEditorArticles!.ok()).toBeTruthy();
+    const chiefEditorPayload = await chiefEditorArticles!.json() as { source: string; articles: Article[] };
+    const returnedArticleIds = chiefEditorPayload.articles.map((article) => ({ id: article.id, status: article.status }));
+    expect(chiefEditorPayload.source, `Post-login article response included IDs/statuses: ${JSON.stringify(returnedArticleIds)}`).toBe('supabase-editorial');
+    expect(chiefEditorPayload.articles.some((article) => article.id === articleId && article.status === 'pending_review'),
+      `Editorial response did not contain submitted article ${articleId}; received ${JSON.stringify(returnedArticleIds)}`,
+    ).toBeTruthy();
 
     await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();

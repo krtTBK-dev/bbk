@@ -39,16 +39,16 @@ for (const slug of [
 ]) assert.equal(runArticleSlugFilterMatches(articleFilter, slug), true, `recovery filter should include ${slug}`);
 assert.equal(runArticleSlugFilterMatches(articleFilter, 'bbk-e2e-bbk-e2e-fedcba987654'), false);
 assert.throws(() => articleSlugFilterForRun('unsafe-run-id'), /validated staging E2E run ID/);
-assert.match(newsroom, /import \{ usePathname \} from 'next\/navigation'/);
-assert.match(newsroom, /const pathname = usePathname\(\)/);
-assert.match(newsroom, /\}, \[pathname, retryCount\]\)/);
-assert.match(newsroom, /if \(pathname\.startsWith\('\/admin'\)\)/);
+assert.doesNotMatch(newsroom, /usePathname/);
 for (const endpoint of ['articles', 'site-content', 'categories', 'media', 'reviews']) {
   assert.ok(newsroom.includes(`/api/editorial/${endpoint}`), `NewsroomProvider sync should fetch ${endpoint}`);
 }
-assert.match(workflowSpec, /const chiefEditorArticlesResponse = page\.waitForResponse/);
-assert.match(workflowSpec, /chiefEditorPayload\.source\)\.toBe\('supabase-editorial'\)/);
+assert.match(workflowSpec, /const editorArticleRequestsAfterLogin: Request\[\] = \[\]/);
+assert.match(workflowSpec, /requestUrl\.pathname === '\/api\/editorial\/articles'/);
+assert.match(workflowSpec, /new URL\(page\.url\(\)\)\.pathname\.startsWith\('\/admin'\)/);
+assert.match(workflowSpec, /chiefEditorPayload\.source[\s\S]*?toBe\('supabase-editorial'\)/);
 assert.match(workflowSpec, /article\.id === articleId && article\.status === 'pending_review'/);
+assert.match(workflowSpec, /received \$\{JSON\.stringify\(returnedArticleIds\)\}/);
 assert.match(workflowSpec, /const pendingReviewArticle = page\.getByRole\('button', \{ name: new RegExp\(title\) \}\)/);
 assert.match(workflowSpec, /pendingReviewArticle\.click\(\)/);
 assert.ok(workflowSpec.includes("page.locator('.review-editor-panel .status-badge')).toHaveText('Menunggu semakan')"));
