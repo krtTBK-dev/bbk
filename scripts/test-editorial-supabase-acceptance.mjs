@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { revokeStagingTestAccountSessions } from './staging-auth-session-safety.mjs';
 
 // Live Supabase acceptance runner. Intended for an isolated staging project only.
 // It never creates Auth users and refuses the known production project ref.
@@ -446,4 +447,19 @@ try {
   }
   if (assistantToken) await cleanup('/auth/v1/logout', { token: assistantToken, method: 'POST' }, 'logout Assistant acceptance session');
   if (journalistToken) await cleanup('/auth/v1/logout', { token: journalistToken, method: 'POST' }, 'logout Journalist acceptance session');
+  try {
+    const accounts = [{ role: 'chief_editor', email: editorEmail, password: editorPassword }];
+    if (assistantEmail && assistantPassword) accounts.push({ role: 'assistant_chief_editor', email: assistantEmail, password: assistantPassword });
+    if (journalistEmail && journalistPassword) accounts.push({ role: 'journalist', email: journalistEmail, password: journalistPassword });
+    const revokedRoles = await revokeStagingTestAccountSessions({
+      supabaseUrl: supabase.origin,
+      projectRef,
+      anonKey,
+      accounts,
+    });
+    pass(`globally revoked and refresh-token-verified staging test sessions for ${revokedRoles.join(', ')}`);
+  } catch {
+    console.error('CLEANUP FAILURE: staging test-account global sign-out or old-refresh-token verification failed.');
+    process.exitCode = 1;
+  }
 }

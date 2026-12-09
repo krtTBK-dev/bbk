@@ -11,6 +11,9 @@ const workflow = await readFile(new URL('../.github/workflows/editorial-staging.
 const playwrightConfig = await readFile(new URL('../playwright.config.ts', import.meta.url), 'utf8');
 const complaintSpec = await readFile(new URL('../e2e/complaint-portal.spec.ts', import.meta.url), 'utf8');
 const sessionSafety = await readFile(new URL('./staging-auth-session-safety.mjs', import.meta.url), 'utf8');
+const stagingPreflight = await readFile(new URL('./ci/staging-acceptance-preflight.mjs', import.meta.url), 'utf8');
+const stagingMediaTest = await readFile(new URL('./test-editorial-staging-media.mjs', import.meta.url), 'utf8');
+const supabaseAcceptance = await readFile(new URL('./test-editorial-supabase-acceptance.mjs', import.meta.url), 'utf8');
 
 assert.match(runner, /function serviceRoleHeaders\(key\)\s*\{\s*const headers = \{ apikey: key \};\s*if \(!key\.startsWith\('sb_secret_'\)\) headers\.Authorization = `Bearer \$\{key\}`;/);
 assert.match(runner, /requestJson\(`\$\{supabaseUrl\.origin\}\/rest\/v1\/`,\s*\{\s*headers: serviceRoleHeaders\(recoveryServiceKey\)/);
@@ -27,7 +30,14 @@ assert.match(provisioner, /revokeStagingTestAccountSessions\([\s\S]*accounts: pe
 assert.match(workflow, /BBK_E2E_ASSISTANT_PASSWORD: \$\{\{ secrets\.BBK_STAGING_ASSISTANT_TEST_PASSWORD \}\}/);
 assert.match(complaintSpec, /const adminApi = await pwRequest\.newContext/);
 assert.match(complaintSpec, /revokeStagingTestAccountSessions\([\s\S]*accounts,[\s\S]*\)/);
+assert.match(complaintSpec, /!serviceKey\.startsWith\('sb_secret_'\)[\s\S]*Authorization/);
 assert.doesNotMatch(complaintSpec, /\brequest\.(?:get|post)\([^\n]*serviceHeaders/);
+assert.match(stagingPreflight, /serviceRoleApiHeaders\.Authorization = `Bearer \$\{serviceRoleKey\}`/);
+assert.match(stagingPreflight, /!serviceRoleKey\.startsWith\('sb_secret_'\)/);
+assert.doesNotMatch(stagingPreflight, /Authorization: `Bearer \$\{serviceRoleKey\}`/);
+assert.match(stagingPreflight, /revokeStagingTestAccountSessions\([\s\S]*sessionRevocationAccounts/);
+assert.match(stagingMediaTest, /revokeStagingTestAccountSessions\([\s\S]*accounts: people/);
+assert.match(supabaseAcceptance, /revokeStagingTestAccountSessions\([\s\S]*accounts,[\s\S]*\)/);
 assert.match(sessionSafety, /auth\/v1\/logout\?scope=global/);
 assert.match(sessionSafety, /grant_type=refresh_token/);
 assert.match(sessionSafety, /exact staging project guard failed/);

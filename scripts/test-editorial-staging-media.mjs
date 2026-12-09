@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
+import { revokeStagingTestAccountSessions } from './staging-auth-session-safety.mjs';
 
 const PROJECT_REF = 'xoilwpfffnhzemvftwxs';
 const APPROVAL = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
@@ -247,6 +248,18 @@ try {
         mark('cleanup_ok');
       }
     }
+  }
+  try {
+    const revokedRoles = await revokeStagingTestAccountSessions({
+      supabaseUrl: SUPABASE_URL,
+      projectRef: PROJECT_REF,
+      anonKey,
+      accounts: people,
+    });
+    console.log(`PASS: globally revoked and refresh-token-verified staging test sessions for ${revokedRoles.join(', ')}.`);
+  } catch {
+    console.error('SESSION CLEANUP FAILURE: staging test-account global sign-out or old-refresh-token verification failed.');
+    testFailure ??= new Error('Staging media test-session teardown did not complete.');
   }
 }
 

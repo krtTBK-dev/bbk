@@ -3,6 +3,7 @@ import { appendFileSync } from 'node:fs';
 import { assertStagingExecutionGate, STAGING_PROJECT_REF, STAGING_WORKER_NAME } from '../../lib/editorial/staging-execution-gate.mjs';
 import { evaluateRestrictedStorageListing, findVerifiedStorageReference, storageListingContainsReference } from '../../lib/editorial/staging-storage-list-assertion.mjs';
 import { cleanupStoragePrefix } from '../../lib/editorial/staging-storage-cleanup.mjs';
+import { revokeStagingTestAccountSessions } from '../staging-auth-session-safety.mjs';
 
 const APPROVAL = 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET';
 const PRODUCTION_IDENTITY = 'krtbukitkepayang@gmail.com';
@@ -71,12 +72,16 @@ async function safeFetch(url, options, label) {
 }
 
 async function runPreflight() {
+let sessionRevocationAccounts = [];
+let sessionRevocationAnonKey = '';
+try {
 setPhase('configuration and staging target guards');
 const appUrl = required('BBK_STAGING_APP_URL');
 const stagingAppHost = required('BBK_STAGING_APP_HOST');
 const productionAppHosts = required('BBK_PRODUCTION_APP_HOSTS').split(',');
 const supabaseUrl = required('BBK_STAGING_SUPABASE_URL');
 const anonKey = required('BBK_STAGING_SUPABASE_ANON_KEY');
+sessionRevocationAnonKey = anonKey;
 const serviceRoleKey = required('BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY');
 const managementToken = required('BBK_STAGING_SUPABASE_ACCESS_TOKEN');
 const mutationApproval = required('BBK_STAGING_MUTATION_APPROVAL');
@@ -90,6 +95,7 @@ const people = [
   { role: 'assistant_chief_editor', email: required('BBK_STAGING_ASSISTANT_TEST_EMAIL'), password: required('BBK_STAGING_ASSISTANT_TEST_PASSWORD') },
   { role: 'journalist', email: required('BBK_STAGING_JOURNALIST_TEST_EMAIL'), password: required('BBK_STAGING_JOURNALIST_TEST_PASSWORD') },
 ];
+sessionRevocationAccounts = people;
 
 if (mutationApproval !== APPROVAL) fail('Explicit staging test-data mutation approval is missing or incorrect.');
 if (supabaseUrl !== `https://${STAGING_PROJECT_REF}.supabase.co`) fail('Supabase URL is not the exact staging project origin.');
@@ -156,8 +162,10 @@ const anonProbe = await safeFetch(`${supabaseUrl}/rest/v1/public_editorial_categ
   headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
 }, 'Staging anon-key project probe');
 if (!anonProbe.response.ok || !Array.isArray(anonProbe.body)) fail('Staging anon key was not accepted by the expected project.');
+const serviceRoleApiHeaders = { apikey: serviceRoleKey };
+if (!serviceRoleKey.startsWith('sb_secret_')) serviceRoleApiHeaders.Authorization = `Bearer ${serviceRoleKey}`;
 const serviceProbe = await safeFetch(`${supabaseUrl}/rest/v1/editorial_auth_outbox?select=id&limit=0`, {
-  headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
+  headers: serviceRoleApiHeaders,
 }, 'Staging service-role project probe');
 if (!serviceProbe.response.ok || !Array.isArray(serviceProbe.body)) fail('Staging service-role key was not accepted for a service-role-only table on the expected project.');
 pass('staging anon and service-role API credentials validated against the pinned Supabase project');
@@ -299,7 +307,21 @@ if (storageFailure) throw storageFailure;
 setPhase('final non-production deployment guard');
 const acceptanceGate = assertStagingExecutionGate({ ...gateConfig, authConfig });
 pass(`predeploy configuration gate passed (${acceptanceGate.projectRef}, ${acceptanceGate.workerName}, staging Auth callbacks and denylist); no mutation or Worker deployment performed by this script`);
-
+} finally {
+  if (sessionRevocationAccounts.length > 0) {
+    try {
+      const revokedRoles = await revokeStagingTestAccountSessions({
+        supabaseUrl: `https://${STAGING_PROJECT_REF}.supabase.co`,
+        projectRef: STAGING_PROJECT_REF,
+        anonKey: sessionRevocationAnonKey,
+        accounts: sessionRevocationAccounts,
+      });
+      pass(`globally revoked and refresh-token-verified staging test sessions for ${revokedRoles.join(', ')}`);
+    } catch {
+      fail('Staging preflight test-account global sign-out or old-refresh-token verification failed.');
+    }
+  }
+}
 }
 
 runPreflight().catch((error) => {

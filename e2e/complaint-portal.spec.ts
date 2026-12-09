@@ -23,7 +23,10 @@ const validTarget = approval === 'I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARG
   && new Set(accounts.map((account) => account.email.toLowerCase())).size === 3
   && accounts.every((account) => account.email.toLowerCase() !== 'krtbukitkepayang@gmail.com')
   && anonKey.length > 0 && serviceKey.length > 40;
-const serviceHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
+const serviceHeaders = {
+  apikey: serviceKey,
+  ...(!serviceKey.startsWith('sb_secret_') ? { Authorization: `Bearer ${serviceKey}` } : {}),
+};
 
 function describeServiceKeyWithoutExposingIt(key: string) {
   const segments = key.split('.');
