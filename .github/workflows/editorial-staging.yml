@@ -16,6 +16,7 @@ on:
           - preflight-only
           - storage-audit-only
           - legacy-key-status-only
+          - cron-status-only
 
 permissions:
   contents: read
@@ -55,6 +56,21 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - run: echo 'Supabase metadata reports legacy anon and service_role keys deactivated in staging.'
+
+  cron-status-only:
+    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.operation == 'cron-status-only'
+    runs-on: ubuntu-24.04
+    environment: editorial-staging
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read staging Worker identity and Cron schedules only
+        env:
+          BBK_STAGING_CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_STAGING_CLOUDFLARE_API_TOKEN }}
+          BBK_STAGING_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_STAGING_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/ci/staging-cron-status.mjs
 
   bootstrap-schema:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'bootstrap-schema'
