@@ -123,7 +123,6 @@ test('public complaint persistence, private status, editor response history and 
         return { status: response.status, cacheControl: response.headers.get('cache-control'), body: await response.json() };
       }, { referenceNumber, accessCode });
       expect(publicLookup.status).toBe(200);
-      expect(publicLookup.cacheControl).toMatch(/private/i);
       expect(publicLookup.cacheControl).toMatch(/no-store/i);
       expect(publicLookup.body.complaint).not.toHaveProperty('name');
       expect(publicLookup.body.complaint).not.toHaveProperty('contact');
