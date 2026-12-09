@@ -69,6 +69,11 @@ test('public complaint persistence, private status, editor response history and 
   let complaintId = '';
   const accessCodeHash = (code: string) => createHash('sha256').update(code).digest('hex');
   const anonPage = await browser.newPage({ baseURL: target.app.origin });
+  anonPage.on('response', (response) => {
+    const pathname = new URL(response.url()).pathname;
+    if (response.status() >= 400) console.log(`[anon] ${response.status()} ${response.request().method()} ${pathname}`);
+  });
+  anonPage.on('pageerror', (error) => console.log(`[anon pageerror] ${error.message}`));
   let primaryError: unknown;
   const staffContext = async (account: typeof accounts[number]) => {
     const context = await browser.newContext({ baseURL: target!.app.origin });
@@ -133,6 +138,7 @@ test('public complaint persistence, private status, editor response history and 
       await expect(complaintItem).toBeVisible();
       await expect(chief.page.getByText(/[1-9]\d* baharu/)).toBeVisible();
       await complaintItem.click();
+      await chief.page.getByRole('combobox', { name: 'Jenis rekod', exact: true }).selectOption('public_reply');
       await chief.page.getByRole('textbox', { name: 'Jawapan kepada pengadu', exact: true }).fill('Terima kasih. Aduan ini sedang disemak oleh editor.');
       await chief.page.getByRole('combobox', { name: 'Status', exact: true }).selectOption('reviewing');
       await chief.page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
@@ -151,13 +157,21 @@ test('public complaint persistence, private status, editor response history and 
       await assistant.context.close();
     });
 
-    await anonPage.reload();
-    await anonPage.getByRole('textbox', { name: 'Nombor rujukan', exact: true }).fill(referenceNumber);
-    await anonPage.getByRole('textbox', { name: 'Kod akses', exact: true }).fill(accessCode);
-    await anonPage.getByRole('button', { name: 'Semak status', exact: true }).click();
-    await expect(anonPage.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.')).toBeVisible();
-    await expect(anonPage.getByText('Nota ujian dalaman: susulan disahkan.')).toHaveCount(0);
-    await expect(anonPage.getByText(/Sedang disemak/)).toBeVisible();
+    await test.step('Anonymous reporter can see the public reply and status, but not the internal note', async () => {
+      await anonPage.reload();
+      await anonPage.getByRole('textbox', { name: 'Nombor rujukan', exact: true }).fill(referenceNumber);
+      await anonPage.getByRole('textbox', { name: 'Kod akses', exact: true }).fill(accessCode);
+      await anonPage.getByRole('button', { name: 'Semak status', exact: true }).click();
+      try {
+        await expect(anonPage.getByText('Terima kasih. Aduan ini sedang disemak oleh editor.')).toBeVisible();
+      } catch (error) {
+        const snapshot = await anonPage.locator('.complaint-tracker').innerText().catch(() => '<complaint tracker unavailable>');
+        console.log(`[complaint tracker at public-reply assertion]\n${snapshot.slice(0, 600)}`);
+        throw error;
+      }
+      await expect(anonPage.getByText('Nota ujian dalaman: susulan disahkan.')).toHaveCount(0);
+      await expect(anonPage.getByText(/Sedang disemak/)).toBeVisible();
+    });
 
     const journalist = await staffContext(accounts[2]);
     const journalistAttempt = await journalist.page.evaluate(async () => (await fetch('/api/editorial/complaints')).status);
