@@ -15,6 +15,7 @@ on:
           - media-acceptance
           - preflight-only
           - storage-audit-only
+          - legacy-key-status-only
 
 permissions:
   contents: read
@@ -24,6 +25,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  legacy-key-status-only:
+    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.operation == 'legacy-key-status-only'
+    runs-on: ubuntu-24.04
+    environment: editorial-staging
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read legacy API-key status metadata for staging only
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/ci/staging-legacy-api-key-status.mjs
+
   bootstrap-schema:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'bootstrap-schema'
     runs-on: ubuntu-latest
