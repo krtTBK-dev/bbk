@@ -128,6 +128,8 @@ def main() -> int:
         "workflow selects ciphertext checksum": "/encrypted/*.sha256" in workflow,
         "workflow selects safe result JSON": "/bbk-backup-${{ github.run_id }}/result.json" in workflow,
         "artifact retention is explicitly bounded": "retention-days: 7" in workflow,
+        "encrypted artifacts outside workspace are not gated by hashFiles": "hashFiles(" not in workflow,
+        "artifact upload runs unconditionally and tolerates no backup file": "if: always()" in workflow and "if-no-files-found: ignore" in workflow,
         "raw SQL/log paths are not uploaded": all(
             path not in workflow
             for path in ("/raw/*.sql", "/logs/*", "bundle/*", "*.tar.gz")
