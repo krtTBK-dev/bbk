@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# This script has no remote project ref, API token, or production credential.
+# It starts a disposable Supabase Local Stack and only targets 127.0.0.1:54322.
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TMP_ROOT="$RUNNER_TEMP"
+if [[ -z "$TMP_ROOT" ]]; then TMP_ROOT="/tmp"; fi
+RUN_ID="$GITHUB_RUN_ID"
+if [[ -z "$RUN_ID" ]]; then RUN_ID="local"; fi
+WORK_ROOT="$TMP_ROOT/bbk-native-supabase-$RUN_ID"
+LOG_ROOT="$TMP_ROOT/bbk-native-supabase-logs-$RUN_ID"
+DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+
+cleanup() {
+  local status=$?
+  set +e
+  if [[ -d "$WORK_ROOT/supabase" ]]; then
+    npx supabase --workdir "$WORK_ROOT" stop --no-backup >"$LOG_ROOT/stop.log" 2>&1
+  fi
+  rm -rf "$WORK_ROOT" "$LOG_ROOT"
+  exit "$status"
+}
+trap cleanup EXIT
+
+rm -rf "$WORK_ROOT" "$LOG_ROOT"
+mkdir -p "$WORK_ROOT" "$LOG_ROOT"
+unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_SERVICE_ROLE_KEY 2>/dev/null || true
+
+command -v docker >/dev/null
+command -v psql >/dev/null
+npx supabase --version
+
+# Initialize outside the repository so no project migrations, .env files, or
+# credentials can be inherited by this isolated local-only rehearsal.
+npx supabase --workdir "$WORK_ROOT" init >"$LOG_ROOT/init.log" 2>&1
+npx supabase --workdir "$WORK_ROOT" start >"$LOG_ROOT/start.log" 2>&1 || {
+  printf 'Supabase Local Stack failed to start. Full startup output was withheld.\n' >&2
+  exit 21
+}
+
+# Target is pinned to loopback; this script never calls supabase link/db push,
+# the Management API, or any remote project endpoint.
+if [[ "$DB_URL" != "postgresql://postgres:postgres@127.0.0.1:54322/postgres" ]]; then
+  printf 'Refusing unexpected local database target.\n' >&2
+  exit 22
+fi
+
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  --file "$ROOT/scripts/ci/bbk-production-local-platform-fixture.sql" \
+  >"$LOG_ROOT/platform-fixture.log" 2>&1 || {
+    printf 'Local production RLS fixture failed; output withheld.\n' >&2
+    exit 23
+  }
+
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  --file "$ROOT/supabase/production/0001_bbk_editorial_production_baseline.sql" \
+  >"$LOG_ROOT/production-baseline.log" 2>&1 || {
+    printf 'Current production baseline failed on native Supabase PostgreSQL; output withheld.\n' >&2
+    exit 24
+  }
+
+# This is deliberately run against Local Stack only. In production, these same
+# four policies are installed through Dashboard > Storage > Policies.
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  --file "$ROOT/supabase/production/0001_storage_policies_dashboard.sql" \
+  >"$LOG_ROOT/storage-policies-local-only.log" 2>&1 || {
+    printf 'Current production Storage policy definitions failed on local Storage; output withheld.\n' >&2
+    exit 25
+  }
+
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  --file "$ROOT/scripts/ci/assert-bbk-production-local-postflight.sql" \
+  >"$LOG_ROOT/postflight.log" 2>&1 || {
+    printf 'Native Supabase postflight failed; output withheld.\n' >&2
+    exit 26
+  }
+
+printf 'PASS: native Supabase Local Stack accepted current production baseline.\n'
+printf 'PASS: audited RLS event trigger/hash/ACL remained unchanged.\n'
+printf 'PASS: all current public tables have RLS; public/private grants and projections verified.\n'
+printf 'PASS: four current Storage policies installed locally and server-only readiness RPC returned true.\n'
+printf 'LIMIT: local rehearsal is not a production backup/restore rehearsal and does not authorize deployment.\n'
