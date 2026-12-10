@@ -30,7 +30,7 @@ Pemeriksaan read-only pada 10 Disember 2026 terhadap Supabase production `mplzoq
 
 Semua di atas pemeriksaan baca sahaja. Tiada migration, Auth setting, bucket, role, Worker atau deployment production diubah.
 
-Staging telah mempunyai 14 artikel awam, 11 kategori, 2 pengumuman, RBAC, workflow editorial dan pengurus visual muka hadapan. Pengguna Ketua Editor staging yang sah telah disahkan. Browser acceptance penuh masih dalam ujian.
+Staging mempunyai 14 artikel awam, 11 kategori, 2 pengumuman, RBAC, workflow editorial dan pengurus visual muka hadapan. PR #3 merekodkan browser + live Supabase acceptance lulus pada integration head `669b4adeb386d94dc06ab0c2dc33f2be2d5d9652` pada 10 Disember 2026, termasuk tiga identiti (Chief Editor, Assistant Editor, Journalist), aliran artikel, media/Storage, RLS dan pemulihan fixture. Ini bukti penerimaan staging untuk integrasi PR #3; ia bukan bukti production dan tidak menggantikan semakan candidate PR #4.
 
 ## 3. Candidate aplikasi dan ujian
 
@@ -54,7 +54,7 @@ Schema candidate meliputi RBAC tiga peranan, profil/jemputan/kapasiti/audit/Auth
 
 PGlite tidak menjalankan katalog event-trigger PostgreSQL. Ujian mengesahkan kandungan preflight secara statik; migration live akan memeriksa hash, owner, search_path dan ACL event trigger sebelum mencipta objek.
 
-**Belum lulus:** browser acceptance staging penuh dan semakan manual SQL. Tiada SQL candidate ini dijalankan pada production.
+**Telah lulus:** browser + live Supabase acceptance staging bagi integrasi PR #3 (rujuk PR #3 dan run `48402223321`). **Belum disahkan:** rehearsal native Supabase Local Stack bagi production baseline semasa dan semakan manual SQL. Tiada SQL candidate ini dijalankan pada production.
 
 ## 4. Gate wajib sebelum migration
 
@@ -140,4 +140,4 @@ Selepas schema, Storage policies, Auth, secrets dan browser acceptance lulus:
 
 **NO-GO**
 
-PGlite, importer dan outbox unit gates lulus. Namun bukti backup database/restore, backup Storage, Auth URL/redirect, hostname kanonik, empat Storage policies Dashboard, Security Advisor UI dan browser acceptance staging penuh belum disahkan. **Production DB, Auth, Worker dan main tree belum diubah oleh release ini.**
+PGlite, importer dan outbox unit gates lulus. Browser + live Supabase acceptance staging PR #3 juga lulus, tetapi ujian itu bukan ujian production baseline semasa. Rehearsal native Supabase Local Stack masih memerlukan keputusan lulus. Bukti backup database/restore, backup Storage, Auth URL/redirect, hostname kanonik, empat Storage policies Dashboard dan Security Advisor UI belum disahkan. **Production DB, Auth, Worker dan main tree belum diubah oleh release ini.**
