@@ -435,7 +435,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   } >> "$GITHUB_STEP_SUMMARY"
 fi
 
-if [[ "$backup_status" != 'pass' || "$audit_status" != 'pass_source_catalog_unchanged' \
+if [[ "$backup_status" != 'pass_application_schema_dump_no_role_escalation' || "$audit_status" != 'pass_source_catalog_unchanged' \
       || "$restore_status" != 'pass' || "$source_restore_match" != 'pass_source_catalog_equals_restored_local' \
       || "$local_candidate_status" != 'pass_local_only' \
       || "$platform_managed_data_status" != 'pass_auth_users_storage_objects_large_objects_all_zero' \
