@@ -106,55 +106,57 @@ BEGIN
   FROM pg_catalog.pg_roles
   WHERE rolname = 'bbk_backup_reader';
 
-  IF NOT r.rolcanlogin
-     OR r.rolsuper
-     OR r.rolcreatedb
-     OR r.rolcreaterole
-     OR r.rolreplication
-     OR NOT r.rolbypassrls
-     OR r.rolinherit
-     OR pg_catalog.pg_has_role(r.oid, 'postgres'::regrole, 'MEMBER')
+  IF NOT r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
+     OR r.rolreplication OR NOT r.rolbypassrls OR r.rolinherit THEN
+    RAISE EXCEPTION 'backup-reader role flags differ from LOGIN NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION';
+  END IF;
+
+  IF pg_catalog.pg_has_role(r.oid, 'postgres'::regrole, 'MEMBER')
      OR pg_catalog.pg_has_role(r.oid, 'service_role'::regrole, 'MEMBER')
-     OR pg_catalog.has_database_privilege(r.oid, 'postgres', 'CREATE')
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = r.oid) THEN
+    RAISE EXCEPTION 'backup-reader unexpectedly has role membership';
+  END IF;
+
+  IF pg_catalog.has_database_privilege(r.oid, 'postgres', 'CREATE')
      OR pg_catalog.has_schema_privilege(r.oid, 'public', 'CREATE')
      OR pg_catalog.has_schema_privilege(r.oid, 'auth', 'CREATE')
-     OR pg_catalog.has_schema_privilege(r.oid, 'storage', 'CREATE')
-     OR EXISTS (
-       SELECT 1
-       FROM pg_catalog.pg_auth_members m
-       WHERE m.member = r.oid
-     )
-     OR EXISTS (
-       SELECT 1
-       FROM pg_catalog.pg_proc p
-       JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-       WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
-         AND p.prosecdef
-         AND pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE')
-     )
-     OR EXISTS (
-       SELECT 1
-       FROM pg_catalog.pg_class c
-       WHERE c.relkind IN ('r','p','S','v','m','f')
-         AND (
-           c.relowner = r.oid
-           OR (
-             c.relkind = 'S'
-             AND pg_catalog.has_sequence_privilege(r.oid, c.oid, 'UPDATE')
-           )
-           OR (
-             c.relkind <> 'S'
-             AND (
-               pg_catalog.has_table_privilege(r.oid, c.oid, 'INSERT')
-               OR pg_catalog.has_table_privilege(r.oid, c.oid, 'UPDATE')
-               OR pg_catalog.has_table_privilege(r.oid, c.oid, 'DELETE')
-               OR pg_catalog.has_table_privilege(r.oid, c.oid, 'TRUNCATE')
-               OR pg_catalog.has_table_privilege(r.oid, c.oid, 'TRIGGER')
-             )
-           )
-         )
-     ) THEN
-    RAISE EXCEPTION 'bbk_backup_reader failed the read-only capability assertion';
+     OR pg_catalog.has_schema_privilege(r.oid, 'storage', 'CREATE') THEN
+    RAISE EXCEPTION 'backup-reader unexpectedly has database/schema CREATE';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
+      AND p.prosecdef
+      AND pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'backup-reader can execute a BBK SECURITY DEFINER function';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_class c
+    WHERE c.relkind IN ('r','p','S','v','m','f')
+      AND (
+        c.relowner = r.oid
+        OR (
+          c.relkind = 'S'
+          AND pg_catalog.has_sequence_privilege(r.oid, c.oid, 'UPDATE')
+        )
+        OR (
+          c.relkind <> 'S'
+          AND (
+            pg_catalog.has_table_privilege(r.oid, c.oid, 'INSERT')
+            OR pg_catalog.has_table_privilege(r.oid, c.oid, 'UPDATE')
+            OR pg_catalog.has_table_privilege(r.oid, c.oid, 'DELETE')
+            OR pg_catalog.has_table_privilege(r.oid, c.oid, 'TRUNCATE')
+            OR pg_catalog.has_table_privilege(r.oid, c.oid, 'TRIGGER')
+          )
+        )
+      )
+  ) THEN
+    RAISE EXCEPTION 'backup-reader owns an object or has INSERT/UPDATE/DELETE/TRUNCATE/TRIGGER/sequence UPDATE';
   END IF;
 END;
 $assert$;
