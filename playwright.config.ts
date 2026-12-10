@@ -40,7 +40,7 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 1 : 0,
+  retries: process.env.CI && !stagingEditorTarget ? 1 : 0,
   reporter: 'list',
   timeout: 30_000,
   expect: { timeout: 8_000 },
