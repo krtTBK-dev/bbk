@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Select staging logical backup/restore, RBAC migration, or staging deployment
+        description: Select staging bootstrap, RBAC, follow-up migrations, backup/restore, or deployment
         required: true
         type: choice
         options:
           - bootstrap-schema
           - backup-restore-rbac
           - apply-rbac-schema
+          - apply-followup-migrations
           - deploy-and-e2e
 
 permissions:
@@ -119,7 +120,7 @@ jobs:
           rm -rf "${{ runner.temp }}/bbk-staging-backup-${{ github.run_id }}" "${{ runner.temp }}/bbk-staging-cli-${{ github.run_id }}"
 
   apply-rbac-schema:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'apply-rbac-schema'
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 25
@@ -157,9 +158,63 @@ jobs:
           cp supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql "$workdir/supabase/migrations/20261208010000_fix_initial_chief_service_role_bootstrap.sql"
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
+  apply-followup-migrations:
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
+    needs: apply-rbac-schema
+    runs-on: ubuntu-latest
+    environment: editorial-staging
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify all 14 staging migration sources and workflow mapping
+        run: npm run test:staging:migration-chain
+      - name: Rehearse the current RBAC and public projection baseline
+        run: |
+          node scripts/test-editorial-migration.mjs
+          node scripts/test-editorial-rbac-migration.mjs
+      - name: Build the complete timestamped staging migration chain
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
+          STAGING_DB_PASSWORD: ${{ secrets.BBK_STAGING_DB_PASSWORD }}
+          STAGING_PROJECT_REF: xoilwpfffnhzemvftwxs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo 'Missing GitHub environment secret: BBK_STAGING_SUPABASE_ACCESS_TOKEN' >&2; exit 2; fi
+          if [ -z "$STAGING_DB_PASSWORD" ]; then echo 'Missing GitHub environment secret: BBK_STAGING_DB_PASSWORD' >&2; exit 2; fi
+          test "$STAGING_PROJECT_REF" = 'xoilwpfffnhzemvftwxs'
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          npx supabase init --workdir "$workdir" --yes >/dev/null
+          sed -i 's/"project_id": ".*"/"project_id": "bbk-staging"/' "$workdir/supabase/config.jsonc"
+          mkdir -p "$workdir/supabase/migrations"
+          cp supabase/staging/0001_editorial_bootstrap.sql "$workdir/supabase/migrations/20261206130000_bbk_editorial_staging_bootstrap.sql"
+          cp supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql "$workdir/supabase/migrations/20261207083702_editorial_staging_bootstrap_and_recovery.sql"
+          cp supabase/staging/0003_mvp_public_projection.sql "$workdir/supabase/migrations/20261207095402_bbk_mvp_public_projection.sql"
+          cp supabase/staging/0004_editorial_rbac_onboarding_succession.sql "$workdir/supabase/migrations/20261208000000_bbk_editorial_rbac_onboarding_succession.sql"
+          cp supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql "$workdir/supabase/migrations/20261208010000_fix_initial_chief_service_role_bootstrap.sql"
+          cp supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql "$workdir/supabase/migrations/20261208051151_bbk_newsroom_media_editor_policies.sql"
+          cp supabase/staging/20261208060000_bbk_public_complaint_portal.sql "$workdir/supabase/migrations/20261208060000_bbk_public_complaint_portal.sql"
+          cp supabase/staging/20261208070000_bbk_manage_editorial_complaint_acl.sql "$workdir/supabase/migrations/20261208070000_bbk_manage_editorial_complaint_acl.sql"
+          cp supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql "$workdir/supabase/migrations/20261208080000_bbk_staging_recovery_cleanup_acl.sql"
+          cp supabase/staging/20261209212120_editorial_homepage_visual_layout.sql "$workdir/supabase/migrations/20261209212120_editorial_homepage_visual_layout.sql"
+          cp supabase/staging/20261209213418_restore_orphaned_chief_acceptance_fixture.sql "$workdir/supabase/migrations/20261209213418_restore_orphaned_chief_acceptance_fixture.sql"
+          cp supabase/staging/20261210004416_public_article_byline_projection.sql "$workdir/supabase/migrations/20261210004416_public_article_byline_projection.sql"
+          cp supabase/staging/20261210044143_service_role_article_source_count.sql "$workdir/supabase/migrations/20261210044143_service_role_article_source_count.sql"
+          cp supabase/staging/20261210115159_editorial_complaint_notification_outbox.sql "$workdir/supabase/migrations/20261210115159_editorial_complaint_notification_outbox.sql"
+          # The Dashboard-owned four Storage policies must already exist.
+          # Migration 20261208051151 is verification-only and fails closed otherwise.
+          npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
+          npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
+
   deploy-and-e2e:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
-    needs: apply-rbac-schema
+    needs: apply-followup-migrations
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 45
