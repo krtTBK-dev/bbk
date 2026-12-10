@@ -380,3 +380,24 @@ Source commits on `bbk-mvp-staging`:
 These changes affect only the staging branch and do not apply any live SQL or migration. The next push-triggered static/local rehearsal and read-only remote migration dry-run are release gates before another `deploy-and-e2e` dispatch. Once those are green, rerun the full browser acceptance and live Auth/RBAC/RLS/Storage acceptance.
 
 Production remains **NO-GO** and was not modified.
+
+
+### Follow-up — preserve strict TypeScript date contract at the projection boundary
+
+The first static run after the run-184 fix, **48645937106**, caught an overly broad regression fixture: it set `correctedAt` to SQL NULL even though the application defines that field as an optional timestamp string, not a nullable database projection field. The validator was therefore kept strict; no general acceptance of null date strings was retained.
+
+The final correction is now isolated in a small pure mapper, `lib/editorial/article-projection.ts`:
+
+- It removes the persisted JSON `publishedAt: null` value and emits `publishedAt` only when the database has a real timestamp.
+- The API GET route uses this mapper before returning article JSON.
+- The regression test constructs the same row shape returned by PostgreSQL (`published_at: null` and payload `publishedAt: null`), verifies the projection omits the optional field, and then validates a pending-review write using the strict article validator.
+- The mapper's source path is included in both push and pull-request static CI filters.
+
+Additional staging-only source commits:
+- Strict validator restored: `297deac0c52c23365506f95b00d317a75881164b`
+- Pure nullable-date article projection: `0fb1aec4828674780d5a70398640207223ceb9fb`
+- Article GET uses the projection: `2240f146061052deef3f106ecbbe466f9a36317f`
+- Projection regression test: `fbc157c65b7a47fe6cd7581942c522fa9da2e7df`
+- Static CI watches projection source: `6fac8aa18db97d40fcfce3f257b41a230ec34e96`
+
+No live database migration, SQL grant, RLS or Storage change was necessary. The final static rehearsal on the latest staging HEAD and the next deployment's production build must pass before browser E2E is retried. Production remains **NO-GO** and untouched.
