@@ -126,7 +126,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const testDisplayName = `Ketua Editor ${randomUUID().slice(0, 5)}`;
     await displayNameField.fill(testDisplayName);
     const typedName = await displayNameField.inputValue();
-    const formName = await page.locator('form.settings-page').evaluate((form) => new FormData(form).get('displayName'));
+    const formName = await page.locator('form.settings-page').evaluate((form) => new FormData(form as HTMLFormElement).get('displayName'));
     console.info('[profile-acceptance] submitted field', JSON.stringify({
       typedMatches: typedName === testDisplayName,
       formMatches: formName === testDisplayName,
