@@ -45,7 +45,7 @@ CREATE FUNCTION bbk_public_projection.project_article(
 AS $project_article$
   SELECT COALESCE((SELECT pg_catalog.jsonb_object_agg(kv.key,kv.value)
     FROM pg_catalog.jsonb_each(p_payload) kv(key,value)
-    WHERE kv.key=ANY(ARRAY['title','summary','body','category','bureauId','imageCredit','coverageDate',
+    WHERE kv.key=ANY(ARRAY['title','summary','body','category','bureauId','reporterName','imageCredit','coverageDate',
       'createdAt','updatedAt','correctionNote','correctedAt','contentLabel','videoUrl','recordDate','recordKind'])), '{}'::jsonb)
   || pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
     'heroImage',CASE WHEN pg_catalog.jsonb_typeof(p_payload->'heroImage')='string' THEN p_payload->'heroImage' END,
