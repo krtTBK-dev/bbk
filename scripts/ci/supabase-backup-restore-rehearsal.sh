@@ -164,6 +164,7 @@ SELECT jsonb_build_object(
   'public_relations', COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
       'name', c.relname, 'kind', c.relkind, 'owner', r.rolname,
+      'acl', c.relacl::text,
       'rls', c.relrowsecurity, 'force_rls', c.relforcerowsecurity,
       'definition', CASE WHEN c.relkind IN ('v','m') THEN pg_catalog.pg_get_viewdef(c.oid, true) ELSE NULL END
     ) ORDER BY c.relname)
