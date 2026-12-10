@@ -16,6 +16,7 @@ LOCAL_PGPASS="$WORK_ROOT/local.pgpass"
 READER_PGPASS="$WORK_ROOT/reader.pgpass"
 RAW_DIR="$WORK_ROOT/raw"
 LOCAL_DIR="$WORK_ROOT/local"
+LOCAL_RESTORE_DUMP="$LOCAL_DIR/restore-database.sql"
 stage="runner setup"
 
 show_sql_diagnostic() {
@@ -232,8 +233,16 @@ docker run --rm --network host --user "$(id -u):$(id -g)" \
   -e PGPASSFILE=/run/bbk-secrets/reader.pgpass \
   postgres:17.12-bookworm pg_dump \
     --schema=public --schema=bbk_internal --schema=bbk_public_projection \
-    --file=/backup/database.sql --format=plain --verbose \
+    --file=/backup/database.raw.sql --format=plain --verbose \
   >"$LOG_ROOT/pg_dump.log" 2>&1
+
+[[ -s "$RAW_DIR/database.raw.sql" ]]
+stage="prepare portable application-schema restore dump"
+python3 "$ROOT/scripts/ci/prepare-local-restore-dump.py" \
+  "$RAW_DIR/database.raw.sql" "$RAW_DIR/database.sql" \
+  >"$LOG_ROOT/prepare-restore-dump.log" 2>&1
+chmod 600 "$RAW_DIR/database.sql"
+cp "$RAW_DIR/database.sql" "$LOCAL_RESTORE_DUMP"
 
 [[ -s "$RAW_DIR/database.sql" ]]
 ! grep -Eiq '(^|[[:space:]])SET[[:space:]]+ROLE[[:space:]]+postgres' "$RAW_DIR/database.sql"
@@ -263,10 +272,10 @@ psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 \
   >"$LOG_ROOT/drop-restore-public.log" 2>&1
 stage="restore application-schema SQL dump locally"
 if ! psql "$RESTORE_URL" -X --single-transaction -v ON_ERROR_STOP=1 \
-    --file "$RAW_DIR/database.sql" \
+    --file "$LOCAL_RESTORE_DUMP" \
     >"$LOG_ROOT/restore.sql.log" 2>&1; then
   printf 'Restore failed; safe DDL context around the rejected ACL statement follows.\\n' >&2
-  python3 - "$LOG_ROOT/restore.sql.log" "$RAW_DIR/database.sql" <<'PY'
+  python3 - "$LOG_ROOT/restore.sql.log" "$LOCAL_RESTORE_DUMP" <<'PY'
 import pathlib, re, sys
 log_path, dump_path = map(pathlib.Path, sys.argv[1:])
 log = log_path.read_text(errors="replace")
@@ -354,6 +363,7 @@ reader_restore_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_rea
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
 [[ "$reader_restore_count" == '2' ]]
 
+printf 'PASS: local restore omitted only explicit Supabase platform default ACLs; postgres-owned BBK ACLs retained.\n'
 printf 'PASS: provisioning created bbk_backup_reader as NOLOGIN before separate local test activation.\n'
 printf 'PASS: PostgreSQL 17.12 pg_dump used bbk_backup_reader without SET ROLE postgres.\n'
 printf 'PASS: BYPASSRLS read-only principal exported RLS-protected rows and rejected INSERT/SET ROLE.\n'
