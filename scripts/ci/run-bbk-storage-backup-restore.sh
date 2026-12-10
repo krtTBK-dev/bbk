@@ -150,6 +150,19 @@ psql --no-password -X -q -v ON_ERROR_STOP=1 \
     exit 4
   }
 
+baseline_marker_count="$(psql --no-password -X -A -t -q -v ON_ERROR_STOP=1 \
+  -c "SELECT pg_catalog.count(*) FROM public.editorial_install_manifest WHERE id='bbk_editorial_production_baseline'")"
+[[ "$baseline_marker_count" == '1' ]] || {
+  printf 'Refusing: production application baseline marker is absent or duplicated.\n' >&2
+  exit 4
+}
+backup_policy_count="$(psql --no-password -X -A -t -q -v ON_ERROR_STOP=1 \
+  -c "SELECT pg_catalog.count(*) FROM pg_catalog.pg_policies WHERE schemaname='storage' AND tablename='objects' AND policyname='bbk_newsroom_media_backup_list' AND roles=ARRAY['authenticated']::name[] AND cmd='SELECT' AND qual LIKE '%allow_only_operation%' AND qual LIKE '%object.list%' AND qual LIKE '%bbk_storage_backup%'")"
+[[ "$backup_policy_count" == '1' ]] || {
+  printf 'Refusing: the exact BBK list-only Storage backup policy is not installed.\n' >&2
+  exit 4
+}
+
 # The SECURITY DEFINER helper returns exact counts only; this role has no
 # direct USAGE/SELECT on Supabase-managed auth or storage schemas.
 if ! psql --no-password -X -A -t -q -v ON_ERROR_STOP=1 \
