@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createActiveChiefSession } from './staging-active-chief-session.mjs';
 
 // Live Supabase acceptance runner. Intended for an isolated staging project only.
-// It never creates Auth users and refuses the known production project ref.
+// Optional ephemeral non-editor Auth identity creation is allowed only on the pinned BBK staging project and is deleted in finally.
 const productionRef = 'mplzoqudbzrevhehghbc';
 const supabaseUrl = process.env.SUPABASE_URL;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -16,6 +16,10 @@ const assistantPassword = process.env.BBK_ACCEPTANCE_ASSISTANT_PASSWORD;
 const journalistEmail = process.env.BBK_ACCEPTANCE_JOURNALIST_EMAIL;
 const journalistPassword = process.env.BBK_ACCEPTANCE_JOURNALIST_PASSWORD;
 const stagingConfirmation = process.env.BBK_ACCEPTANCE_STAGING_CONFIRMATION;
+const enableEphemeralNonEditor = process.env.BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR === 'true';
+if (process.env.BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR && !['true', 'false'].includes(process.env.BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR)) {
+  throw new Error('BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR must be exactly true or false.');
+}
 
 function required(name, value) {
   if (!value) throw new Error(`Missing required environment variable: ${name}`);
@@ -37,6 +41,9 @@ if (supabase.protocol !== 'https:' || app.protocol !== 'https:') throw new Error
 if (projectRef === productionRef || expectedRef === productionRef) throw new Error('Refusing to run acceptance mutations against the known production project.');
 if (app.hostname.toLowerCase() === 'bbk.krtbukitkepayang.workers.dev') throw new Error('Refusing to request the known BBK production Worker hostname.');
 if (projectRef !== expectedRef) throw new Error('SUPABASE_URL ref does not match BBK_EXPECTED_PROJECT_REF.');
+if (enableEphemeralNonEditor && projectRef !== 'xoilwpfffnhzemvftwxs') {
+  throw new Error('Ephemeral non-editor identity creation is locked to the dedicated BBK staging project.');
+}
 const productionIdentity = 'krtbukitkepayang@gmail.com';
 if ([assistantEmail, journalistEmail].some((email) => email?.trim().toLowerCase() === productionIdentity)) {
   throw new Error('Production identity is explicitly forbidden in staging acceptance; use approved staging-only accounts.');
@@ -105,6 +112,8 @@ const journalistDraftSlug = `bbk-writer-draft-${randomUUID().slice(0, 8)}`;
 let accessToken;
 let assistantToken;
 let journalistToken;
+let nonEditorUserId = '';
+let nonEditorToken = '';
 let originalSiteContent;
 let mediaObjectCreated = false;
 let mediaDeleteObjectCreated = false;
@@ -301,23 +310,55 @@ try {
   check(hiddenAfterArchive.length === 0, 'archived article is absent from public projection');
   pass('unpublish and archive hide article from public projection');
 
-  const optionalUnauthorizedEmail = process.env.BBK_ACCEPTANCE_UNAUTHORIZED_EMAIL;
-  const optionalUnauthorizedPassword = process.env.BBK_ACCEPTANCE_UNAUTHORIZED_PASSWORD;
-  if (optionalUnauthorizedEmail && optionalUnauthorizedPassword) {
-    check(optionalUnauthorizedEmail.trim().toLowerCase() !== editorEmail.trim().toLowerCase(), 'optional negative-test identity is distinct from Chief Editor');
-    const other = await must('/auth/v1/token?grant_type=password', {
-      method: 'POST', body: { email: optionalUnauthorizedEmail, password: optionalUnauthorizedPassword },
+  if (enableEphemeralNonEditor) {
+    const nonEditorEmail = `bbk-non-editor-${randomUUID()}@example.invalid`;
+    const nonEditorPassword = `BBK-${randomUUID()}-${randomUUID()}!`;
+    const created = await request('/auth/v1/admin/users', {
+      token: serviceRoleKey,
+      method: 'POST',
+      headers: { apikey: serviceRoleKey },
+      body: {
+        email: nonEditorEmail,
+        password: nonEditorPassword,
+        email_confirm: true,
+        user_metadata: { display_name: 'BBK Ephemeral Non-Editor Acceptance' },
+      },
     });
-    const denied = await request('/rest/v1/editorial_articles?select=id&limit=1', { token: other.access_token });
+    if (!created.response.ok || typeof created.data?.user?.id !== 'string') {
+      throw new Error(`Staging-only ephemeral non-editor creation failed (${created.response.status}); response details withheld.`);
+    }
+    nonEditorUserId = created.data.user.id;
+
+    const other = await loginIdentity(nonEditorEmail, nonEditorPassword);
+    nonEditorToken = other.access_token;
+    check(Boolean(other.user?.email_confirmed_at), 'ephemeral non-editor Auth identity is confirmed');
+
+    const roleRows = await request(
+      `/rest/v1/editorial_roles?select=user_id&user_id=eq.${encodeURIComponent(nonEditorUserId)}`,
+      { token: serviceRoleKey, headers: { apikey: serviceRoleKey } },
+    );
+    check(roleRows.response.ok && Array.isArray(roleRows.data) && roleRows.data.length === 0,
+      'ephemeral Auth identity has no editorial role row');
+
+    const editorPredicate = await request('/rest/v1/rpc/is_bbk_editor', {
+      token: nonEditorToken, method: 'POST', body: {},
+    });
+    check(editorPredicate.response.ok && editorPredicate.data === false,
+      'authenticated user without an editorial role fails the editor predicate');
+
+    const denied = await request('/rest/v1/editorial_articles?select=id&limit=1', { token: nonEditorToken });
     const deniedRpc = await request('/rest/v1/rpc/save_editorial_change', {
-      token: other.access_token, method: 'POST', body: { p_article: {}, p_review: {} },
+      token: nonEditorToken, method: 'POST', body: { p_article: {}, p_review: {} },
     });
     const privateReadDenied = !denied.response.ok || (Array.isArray(denied.data) && denied.data.length === 0);
-    check(privateReadDenied && !deniedRpc.response.ok, 'authenticated non-editor gets no private rows and cannot call mutation RPC');
-    pass('authenticated non-editor is denied private table and RPC access');
-    await must('/auth/v1/logout', { token: other.access_token, method: 'POST' });
+    check(privateReadDenied && !deniedRpc.response.ok,
+      'authenticated non-editor gets no private rows and cannot call mutation RPC');
+
+    await must('/auth/v1/logout?scope=local', { token: nonEditorToken, method: 'POST' });
+    nonEditorToken = '';
+    pass('authenticated non-editor is denied editor predicate, private table and mutation RPC access');
   } else {
-    console.log('SKIP: authenticated non-editor denial (no pre-existing non-editor staging credentials supplied; no user was created).');
+    console.log('SKIP: ephemeral authenticated non-editor denial (explicit staging-only gate is disabled).');
   }
 
   if (assistantEmail) {
@@ -468,6 +509,28 @@ try {
   }
   if (assistantToken) await cleanup('/auth/v1/logout?scope=local', { token: assistantToken, method: 'POST' }, 'logout Assistant acceptance session');
   if (journalistToken) await cleanup('/auth/v1/logout?scope=local', { token: journalistToken, method: 'POST' }, 'logout Journalist acceptance session');
+  if (nonEditorToken) {
+    await cleanup('/auth/v1/logout?scope=local', { token: nonEditorToken, method: 'POST' }, 'logout ephemeral non-editor acceptance session');
+  }
+  if (nonEditorUserId) {
+    const deleted = await request(`/auth/v1/admin/users/${encodeURIComponent(nonEditorUserId)}`, {
+      token: serviceRoleKey, method: 'DELETE', headers: { apikey: serviceRoleKey },
+    }).catch(() => null);
+    if (!deleted?.response.ok) {
+      console.error('CLEANUP WARNING: ephemeral staging non-editor Auth identity could not be deleted; operator review required.');
+      process.exitCode = 1;
+    } else {
+      const verifyDeleted = await request(`/auth/v1/admin/users/${encodeURIComponent(nonEditorUserId)}`, {
+        token: serviceRoleKey, headers: { apikey: serviceRoleKey },
+      }).catch(() => null);
+      if (verifyDeleted?.response.status !== 404) {
+        console.error('CLEANUP WARNING: ephemeral staging non-editor Auth deletion could not be verified; operator review required.');
+        process.exitCode = 1;
+      } else {
+        console.log('PASS: ephemeral non-editor Auth identity deleted and absence verified.');
+      }
+    }
+  }
   if (chiefSession?.client) await chiefSession.client.auth.signOut({ scope: 'local' }).catch(() => undefined);
   if (secondChiefSession?.client) await secondChiefSession.client.auth.signOut({ scope: 'local' }).catch(() => undefined);
 }
