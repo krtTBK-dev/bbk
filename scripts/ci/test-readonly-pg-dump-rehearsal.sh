@@ -71,6 +71,49 @@ printf '127.0.0.1:54322:postgres:postgres:postgres\n' >"$LOCAL_PGPASS"
 chmod 600 "$LOCAL_PGPASS"
 export PGPASSFILE="$LOCAL_PGPASS"
 
+# Verify PostgreSQL 17 role-attribute delegation in the disposable stack.
+# This mirrors production's non-superuser postgres role having CREATEROLE+BYPASSRLS.
+stage="test non-superuser CREATEROLE+BYPASSRLS delegation"
+if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/role-attribute-delegation.log" 2>&1
+CREATE ROLE bbk_creator_capability_probe
+  NOLOGIN NOINHERIT CREATEROLE BYPASSRLS NOSUPERUSER NOCREATEDB NOREPLICATION;
+SET ROLE bbk_creator_capability_probe;
+CREATE ROLE bbk_child_capability_probe
+  NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+RESET ROLE;
+DO $role_capability_probe$
+BEGIN
+  IF (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname='bbk_creator_capability_probe')
+     OR NOT (SELECT rolcreaterole AND rolbypassrls
+             FROM pg_catalog.pg_roles WHERE rolname='bbk_creator_capability_probe') THEN
+    RAISE EXCEPTION 'role capability parent is not the intended non-superuser CREATEROLE+BYPASSRLS role';
+  END IF;
+  IF (SELECT rolsuper OR rolbypassrls OR rolcreaterole
+      FROM pg_catalog.pg_roles WHERE rolname='bbk_child_capability_probe') THEN
+    RAISE EXCEPTION 'created child role has unexpected elevated attributes';
+  END IF;
+END;
+$role_capability_probe$;
+CREATE ROLE bbk_creator_without_bypass_probe
+  NOLOGIN NOINHERIT CREATEROLE NOBYPASSRLS NOSUPERUSER NOCREATEDB NOREPLICATION;
+SQL
+then
+  printf 'PostgreSQL role-attribute positive fixture failed.\n' >&2
+  show_sql_diagnostic "$LOG_ROOT/role-attribute-delegation.log" >&2
+  exit 38
+fi
+if psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+    -c 'SET ROLE bbk_creator_without_bypass_probe; CREATE ROLE bbk_no_bypass_child_probe NOLOGIN BYPASSRLS;' \
+    >"$LOG_ROOT/role-without-bypass.stdout" 2>"$LOG_ROOT/role-without-bypass.stderr"; then
+  printf 'CREATEROLE without BYPASSRLS unexpectedly created a BYPASSRLS role.\n' >&2
+  exit 39
+fi
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  -c 'DROP ROLE bbk_child_capability_probe, bbk_creator_capability_probe, bbk_creator_without_bypass_probe' \
+  >"$LOG_ROOT/role-attribute-cleanup.log" 2>&1
+printf 'PASS: non-superuser CREATEROLE+BYPASSRLS can create a BYPASSRLS role without SUPERUSER.\n'
+printf 'PASS: CREATEROLE without BYPASSRLS cannot create a BYPASSRLS role.\n'
+
 stage="install local RLS fixture"
 # Install the same production RLS event-trigger function used by the live
 # project, then build a tiny disposable application schema with RLS enabled.
