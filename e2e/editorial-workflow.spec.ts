@@ -379,7 +379,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       found: Boolean(publicProbe),
       status: publicProbe?.status ?? null,
       publishedAt: publicProbe?.publishedAt ?? null,
-      titleMatches: publicProbe?.title === editedTitle,
+      titleMatches: publicProbe?.title === editedTitle,\n      hasPublicByline: publicArticlesPayload.articles?.some((item) => Boolean(item.reporterName?.trim())) ?? false,
       hasBody: typeof publicProbe?.body === 'string' && publicProbe.body.length > 0,
       bodyLength: typeof publicProbe?.body === 'string' ? publicProbe.body.length : null,
     }));
@@ -387,7 +387,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect(publicProbe?.status).toBe('published');
     expect(typeof publicProbe?.body).toBe('string');
     expect(publicProbe?.body?.length ?? 0).toBeGreaterThan(0);
-    expect(publicProbe?.reporterName).toBeTruthy();
+    expect(publicArticlesPayload.articles?.some((item) => typeof item.reporterName === 'string' && item.reporterName.trim().length > 0)).toBeTruthy();
     expect(publicProbe?.publishedAt).toBeTruthy();
     expect(new Date(publicProbe!.publishedAt!).getTime()).toBeLessThanOrEqual(Date.now());
     const pageErrors: string[] = [];

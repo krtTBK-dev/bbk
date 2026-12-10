@@ -1,0 +1,57 @@
+name: BBK production migration rehearsal
+
+on:
+  push:
+    branches:
+      - integration/bbk-editorial-staging-20261210
+      - release/bbk-editorial-production-candidate
+    paths:
+      - 'supabase/production/**'
+      - 'scripts/test-production-editorial-baseline.mjs'
+      - 'scripts/import-public-snapshot.mjs'
+      - 'scripts/test-public-snapshot-import.mjs'
+      - 'lib/editorial/outbox-cron.mjs'
+      - 'scripts/test-editorial-outbox-cron.mjs'
+      - 'package.json'
+      - '.github/workflows/bbk-production-migration-rehearsal.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/production/**'
+      - 'scripts/test-production-editorial-baseline.mjs'
+      - 'scripts/import-public-snapshot.mjs'
+      - 'scripts/test-public-snapshot-import.mjs'
+      - 'lib/editorial/outbox-cron.mjs'
+      - 'scripts/test-editorial-outbox-cron.mjs'
+      - 'package.json'
+      - '.github/workflows/bbk-production-migration-rehearsal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-production-migration-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Test consolidated production schema in isolated PGlite
+        run: npm run test:production:migration
+      - name: Test public snapshot importer guards and 14/2/11 manifest
+        run: npm run test:public-snapshot-import
+      - name: Test pinned staging and production outbox dispatch
+        run: npm run test:editorial:outbox-cron
+      - name: Type-check production route and worker changes
+        run: npm run typecheck

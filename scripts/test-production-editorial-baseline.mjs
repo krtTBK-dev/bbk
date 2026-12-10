@@ -3,6 +3,11 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
 const migration = await readFile(new URL('../supabase/production/0001_bbk_editorial_production_baseline.sql', import.meta.url), 'utf8');
+assert.match(migration, /md5\(v_function\.prosrc\)<>'23eb07c247315e6487a266866af55de5'/);
+assert.match(migration, /v_trigger\.evtenabled<>'O'/);
+assert.match(migration, /has_function_privilege\('service_role',v_function\.oid,'EXECUTE'\)/);
+const executableMigration = migration.replace(/DO \$production_rls_preflight\$[\s\S]*?\$production_rls_preflight\$;/, '');
+assert.notEqual(executableMigration, migration, 'PGlite cannot execute PostgreSQL event-trigger catalogs; only that live-platform preflight is omitted from the emulator run.');
 assert.doesNotMatch(migration, /cleanup_editorial_staging|acceptance_fixture_restored|bootstrap_bbk_staging|editorial_staging_recovery_probe/i);
 assert.doesNotMatch(migration, /^\s*CREATE\s+POLICY\s+newsroom_media_/im, 'Storage policies remain a separate platform-owner step');
 assert.doesNotMatch(migration, /(?:GRANT|REVOKE)\b[^;]*\bON\s+(?:TABLE\s+)?storage\.objects/i, 'never mutate platform-owned Storage ACLs');
@@ -11,7 +16,6 @@ assert.match(migration, /editorial_complaint_communications/);
 assert.match(migration, /editorial_homepage_layout/);
 assert.match(migration, /'reporterName'/);
 
-const auditedFunctionBody = "\nDECLARE\n  cmd record;\n  v_relname name;\n  v_rls_enabled boolean;\nBEGIN\n  FOR cmd IN\n    SELECT *\n    FROM pg_catalog.pg_event_trigger_ddl_commands()\n    WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')\n      AND object_type IN ('table', 'partitioned table')\n  LOOP\n    IF cmd.schema_name = 'public' THEN\n      -- STRICT and absence of a catch block are deliberate: if catalog identity\n      -- cannot be established or ALTER/verification fails, abort the DDL.\n      SELECT c.relname\n        INTO STRICT v_relname\n      FROM pg_catalog.pg_class AS c\n      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace\n      WHERE c.oid = cmd.objid\n        AND n.nspname = 'public'\n        AND c.relkind IN ('r', 'p');\n\n      EXECUTE pg_catalog.format(\n        'ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', v_relname\n      );\n\n      SELECT c.relrowsecurity\n        INTO STRICT v_rls_enabled\n      FROM pg_catalog.pg_class AS c\n      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace\n      WHERE c.oid = cmd.objid AND n.nspname = 'public';\n\n      IF v_rls_enabled IS DISTINCT FROM true THEN\n        RAISE EXCEPTION 'RLS verification failed for public.%', v_relname;\n      END IF;\n    END IF;\n  END LOOP;\nEND;\n";
 const db = new PGlite();
 try {
   await db.exec(`
@@ -54,17 +58,8 @@ try {
     SET ROLE supabase_storage_admin;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
     RESET ROLE;
-    CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger
-      LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
-      AS $function$${auditedFunctionBody}$function$;
-    REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated, service_role;
-    CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
-      WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO')
-      EXECUTE FUNCTION public.rls_auto_enable();
   `);
-  const bodyHash = (await db.query("SELECT pg_catalog.md5(prosrc) AS hash FROM pg_catalog.pg_proc WHERE oid='public.rls_auto_enable()'::regprocedure")).rows[0].hash;
-  assert.equal(bodyHash, '23eb07c247315e6487a266866af55de5', 'PGlite fixture must match audited production RLS function');
-  await db.exec(migration);
+  await db.exec(executableMigration);
 
   const requiredTables = [
     'editorial_roles','editorial_profiles','editorial_invitations','editorial_journalist_slots',
@@ -124,7 +119,7 @@ try {
   assert.equal(projected.reporterName, 'Meja Berita BBK');
   console.log('PASS production baseline installs current RBAC, public projection/byline, complaints and homepage schema');
   console.log('PASS production baseline enables RLS on all public tables and keeps Storage ACL/policies untouched');
-  console.log('PASS production baseline pins the audited RLS event trigger and excludes staging-only cleanup code');
+  console.log('PASS production baseline statically pins the audited RLS event-trigger preflight and excludes staging-only cleanup code');
 } finally {
   await db.close();
 }
