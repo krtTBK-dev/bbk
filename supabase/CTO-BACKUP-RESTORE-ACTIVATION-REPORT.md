@@ -121,7 +121,7 @@ Laluan BBK yang kini diuji **bukan** `supabase db dump`. Supabase CLI 3.5.0 mema
 - `bbk_internal`
 - `bbk_public_projection`
 
-Principal `bbk_backup_reader` dicipta `NOLOGIN` tanpa password. Operator hanya mengaktifkannya selepas kelulusan melalui sesi interaktif `psql` (`\\password bbk_backup_reader`, kemudian `ALTER ROLE bbk_backup_reader LOGIN;`). Ia `NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`, tiada membership, tiada hak tulis/CREATE/ownership, dan dibenarkan SELECT hanya pada schema BBK. Semua transaksi remote dipaksa read-only dengan `PGOPTIONS=-c default_transaction_read_only=on`. Empat inventori managed state (Auth users, Storage buckets, Storage objects, large objects) dibaca melalui fungsi SECURITY DEFINER sempit milik `postgres`, bukan akses terus kepada schema Auth/Storage.
+Principal `bbk_backup_reader` dicipta `NOLOGIN` tanpa password. Operator hanya mengaktifkannya selepas kelulusan melalui sesi interaktif `psql` (`\password bbk_backup_reader`, kemudian `ALTER ROLE bbk_backup_reader LOGIN;`). Ia `NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`, tiada membership, tiada hak tulis/CREATE/ownership, dan dibenarkan SELECT hanya pada schema BBK. Semua transaksi remote dipaksa read-only dengan `PGOPTIONS=-c default_transaction_read_only=on`. Empat inventori managed state (Auth users, Storage buckets, Storage objects, large objects) dibaca melalui fungsi SECURITY DEFINER sempit milik `postgres`, bukan akses terus kepada schema Auth/Storage.
 
 Backup ini ialah **application-schema logical backup**, bukan full Supabase project backup. Ia fail-closed jika Auth users, Storage buckets, Storage objects atau PostgreSQL large objects bukan sifar. Ia tidak meliputi global role credentials, Auth settings/OAuth/SMTP, secrets, Edge Functions, DNS, Cloudflare atau bytes Storage.
 
@@ -131,7 +131,7 @@ Ikut prosedur penuh dalam `supabase/GITHUB-ACTIONS-BACKUP-RESTORE-RUNBOOK.md`. R
 
 1. CTO/DBA meluluskan pembacaan read-only dan melantik operator.
 2. Operator menjalankan `supabase/ops/bbk-backup-reader-provision.sql` dalam SQL Editor. Skrip itu mencipta role `NOLOGIN` tanpa menyimpan password.
-3. Pada workstation diluluskan, operator menggunakan sesi TLS `psql` interaktif; jalankan `\\password bbk_backup_reader`, kemudian `ALTER ROLE bbk_backup_reader LOGIN;`.
+3. Pada workstation diluluskan, operator menggunakan sesi TLS `psql` interaktif; jalankan `\password bbk_backup_reader`, kemudian `ALTER ROLE bbk_backup_reader LOGIN;`.
 4. Simpan Session Pooler URI hanya dalam GitHub Environment secret `BBK_SUPABASE_DB_URL`. Jangan letak password/token dalam Git, URL, command argument atau log.
 5. Sediakan Environment reviewer, secret `BBK_REHEARSAL_GATE`, variable project ref dan public age recipient. Dispatch workflow secara manual di branch `main` menggunakan confirmation string dan change reference yang ditetapkan.
 6. Semak inventori, checksum dan keputusan restore; key custodian perlu decrypt ciphertext secara offline dan jalankan restore verification berasingan.
