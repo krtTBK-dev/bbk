@@ -13,8 +13,9 @@ type EditorialArticleRow = {
  */
 export function toEditorialArticlePayload(row: EditorialArticleRow): Record<string, unknown> {
   const payload = { ...row.payload };
-  const publishedAt = row.published_at
-    ?? (typeof payload.publishedAt === 'string' ? payload.publishedAt : undefined);
+  // The relational column is authoritative even if stale JSON payload data
+  // happens to contain an old publication timestamp.
+  const publishedAt = row.published_at ?? undefined;
   delete payload.publishedAt;
 
   return {
