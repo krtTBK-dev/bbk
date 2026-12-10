@@ -55,10 +55,6 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   >"$LOG_ROOT/rls-fixture.log" 2>&1
 
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/setup.sql.log" 2>&1
-CREATE ROLE bbk_backup_reader LOGIN NOINHERIT BYPASSRLS
-  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
-  PASSWORD 'local-only-test-password-not-for-production';
-
 CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
 CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
 
@@ -85,12 +81,33 @@ VALUES (1,'projection-row');
 
 CREATE POLICY backup_probe_deny_authenticated ON public.backup_probe
   FOR SELECT TO authenticated USING (false);
+SQL
 
-GRANT CONNECT ON DATABASE postgres TO bbk_backup_reader;
-GRANT USAGE ON SCHEMA public,bbk_internal,bbk_public_projection,auth,storage TO bbk_backup_reader;
-GRANT SELECT ON ALL TABLES IN SCHEMA public,bbk_internal,bbk_public_projection TO bbk_backup_reader;
-GRANT SELECT ON ALL SEQUENCES IN SCHEMA public,bbk_internal,bbk_public_projection TO bbk_backup_reader;
-GRANT SELECT ON TABLE auth.users,storage.buckets,storage.objects TO bbk_backup_reader;
+# Exercise the exact one-time provisioning SQL against the disposable Supabase
+# Local Stack. The placeholder is replaced only in a runner-local test copy.
+python3 - "$ROOT/supabase/ops/bbk-backup-reader-provision.sql" "$LOCAL_DIR/provision-backup-reader.sql" <<'PY'
+import pathlib, sys
+source = pathlib.Path(sys.argv[1]).read_text()
+source = source.replace(
+    'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD',
+    'local-only-test-password-not-for-production'
+)
+if 'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD' in source:
+    raise SystemExit('Local test provisioning password replacement failed')
+p = pathlib.Path(sys.argv[2])
+p.write_text(source)
+p.chmod(0o600)
+PY
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  --file "$LOCAL_DIR/provision-backup-reader.sql" \
+  >"$LOG_ROOT/provision-backup-reader.log" 2>&1
+
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/future-default-privileges.log" 2>&1
+CREATE TABLE public.backup_future_probe (
+  id integer PRIMARY KEY,
+  payload text NOT NULL
+);
+INSERT INTO public.backup_future_probe(id,payload) VALUES (1,'future-default-grant');
 SQL
 
 printf '127.0.0.1:54322:postgres:bbk_backup_reader:local-only-test-password-not-for-production\n' >"$READER_PGPASS"
@@ -107,6 +124,20 @@ reader_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
 [[ "$reader_count" == '2' ]] || {
   printf 'Read-only backup principal did not export all RLS-protected rows.\n' >&2
   exit 22
+}
+future_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_future_probe')"
+[[ "$future_count" == '1' ]] || {
+  printf 'Read-only backup principal did not receive default SELECT on future postgres-owned tables.\n' >&2
+  exit 26
+}
+private_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM bbk_internal.backup_private_probe')"
+projection_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM bbk_public_projection.backup_projection_probe')"
+[[ "$private_count" == '1' && "$projection_count" == '1' ]] || {
+  printf 'Read-only backup principal did not receive SELECT on existing private BBK schemas.\n' >&2
+  exit 27
 }
 if psql "$DB_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
     -c "INSERT INTO public.backup_probe(id,payload) VALUES (99,'must-fail')" \
@@ -138,6 +169,7 @@ grep -Fq 'backup_probe' "$RAW_DIR/database.sql"
 grep -Fq 'first-row' "$RAW_DIR/database.sql"
 grep -Fq 'private-row' "$RAW_DIR/database.sql"
 grep -Fq 'projection-row' "$RAW_DIR/database.sql"
+grep -Fq 'future-default-grant' "$RAW_DIR/database.sql"
 
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   -c 'CREATE DATABASE bbk_backup_restore_test' \
@@ -183,5 +215,6 @@ reader_restore_count="$(psql "$RESTORE_URL" -X -A -t -q -U bbk_backup_reader \
 [[ "$reader_restore_count" == '2' ]]
 
 printf 'PASS: PostgreSQL 17.12 pg_dump used bbk_backup_reader without SET ROLE postgres.\n'
-printf 'PASS: BYPASSRLS read-only principal exported all RLS-protected rows and rejected INSERT/SET ROLE.\n'
+printf 'PASS: BYPASSRLS read-only principal exported RLS-protected rows and rejected INSERT/SET ROLE.\n'
+printf 'PASS: provisioning granted existing private-schema SELECT and future postgres default SELECT.\n'
 printf 'PASS: public + private application schemas, ACLs, row data and RLS event-trigger function restored.\n'
