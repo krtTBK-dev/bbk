@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { decryptRecoverySnapshot, encryptRecoverySnapshot } from '../lib/editorial/staging-recovery-snapshot.mjs';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -233,8 +234,8 @@ async function main() {
   let pendingRecovery = null;
   if (existsSync(recoveryFile)) {
     if (!recoveryOnly) throw new Error('A prior run left a recovery snapshot. Run with BBK_E2E_STAGING_RECOVER_ONLY=1 before starting another test.');
-    try { pendingRecovery = JSON.parse(readFileSync(recoveryFile, 'utf8')); }
-    catch { throw new Error('The saved recovery snapshot is unreadable; no database request was sent.'); }
+    try { pendingRecovery = decryptRecoverySnapshot(readFileSync(recoveryFile, 'utf8'), recoveryServiceKey); }
+    catch { throw new Error('The encrypted recovery snapshot could not be authenticated; no database request was sent.'); }
     if (pendingRecovery?.projectRef !== expectedRef || !/^bbk-e2e-[a-f0-9]{12}$/.test(pendingRecovery?.runId ?? '')
         || !pendingRecovery?.siteContent || typeof pendingRecovery.siteContent !== 'object'
         || !pendingRecovery?.userMetadata || typeof pendingRecovery.userMetadata !== 'object'
@@ -324,10 +325,13 @@ async function main() {
         active: categoryRow.active === true, sortOrder: Number(categoryRow.sort_order ?? 0),
       };
       originalUserMetadata = authResult.body.user.user_metadata ?? {};
-      writeFileSync(recoveryFile, JSON.stringify({
+      const recoverySnapshot = {
         projectRef: expectedRef, runId, userId: authenticatedUserId,
         siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot,
-      }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      };
+      writeFileSync(recoveryFile, encryptRecoverySnapshot(recoverySnapshot, recoveryServiceKey), {
+        encoding: 'utf8', mode: 0o600, flag: 'wx',
+      });
     }
 
     if (recoveryOnly) {
