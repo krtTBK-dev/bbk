@@ -2620,7 +2620,7 @@ AS $function$
   )
   AND (
     SELECT pg_catalog.count(*) = 4
-       AND pg_catalog.coalesce(pg_catalog.bool_and(
+       AND COALESCE(pg_catalog.bool_and(
          p.permissive='PERMISSIVE'
          AND p.roles=ARRAY['authenticated']::name[]
          AND CASE p.policyname
