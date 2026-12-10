@@ -298,3 +298,48 @@ Jika migration gagal sebelum commit, ia sepatutnya atomic: jangan jalankan rollb
 ## 10. Rekod keputusan dan penutupan window
 
 Sebelum buka operasi, CTO/operator menandatangani satu ringkasan: ref projek; hash tiga fail; backup/snapshot ID dan bukti restore path; masa/hasil ACL remediation; dua finding Advisor; hasil preflight; output migration/postflight; ID (bukan rahsia) akaun rasmi dan role; hostname + env/build ID; setiap ujian operasi PASS/FAIL; kandungan/media ujian dibersihkan atau dikekalkan dengan sebab; keputusan GO/NO-GO. Kembalikan write access hanya selepas keputusan GO. Runbook ini tidak memberi kebenaran automatik untuk perubahan produksi.
+
+
+## Addendum — production fresh-state and RLS trigger revalidation (2026-12-11)
+
+**Fresh read-only capture:** 2026-12-10 19:52:14 UTC, project ref `mplzoqudbzrevhehghbc`, PostgreSQL 17.12, query role `postgres`. The live project control-plane status was `ACTIVE_HEALTHY`.
+
+The production preflight was repeated against the live database. Results:
+
+| Check | Live result |
+|---|---|
+| Applied Supabase migrations | 0 |
+| Relations in schema `public` (tables, views, materialized views, sequences and foreign tables) | 0 |
+| `auth.users` | 0 rows |
+| Storage buckets | 0 |
+| Storage objects by bucket | 0 |
+| Policies on `storage.objects` | 0 |
+| RLS on `storage.objects` | enabled |
+| Required Storage API table privileges | all preflight checks true |
+| `ensure_rls` event trigger | present, enabled (`O`), owner `postgres`, tags `CREATE TABLE`, `CREATE TABLE AS`, `SELECT INTO` |
+| `public.rls_auto_enable()` overloads | exactly one |
+| Function owner / security / search path | `postgres` / `SECURITY DEFINER` / `search_path=pg_catalog` |
+| Effective EXECUTE for `anon`, `authenticated`, `service_role` | all false |
+| Function ACL | `{postgres=X/postgres}` |
+| Function body `md5(prosrc)` | `23eb07c247315e6487a266866af55de5` |
+| Function definition `md5(pg_get_functiondef(...))` | `d74ed8d27816da542608912baf9cde29` |
+
+The current live function source was inspected and is the strict fail-closed implementation: it uses `INTO STRICT` for catalog identity and RLS verification, enables RLS on newly created `public` tables, and has no catch-all handler that swallows exceptions. The event trigger still points to this function and remains enabled. A fresh production Supabase issue scan returned no findings; Auth Dashboard configuration was not available from this database scan and remains a separate operator check.
+
+### Important correction to the earlier remediation instruction
+
+The candidate `candidates/rls_auto_enable_fail_closed.sql` is a **pre-remediation guarded transaction**. Its preflight requires the old function-body MD5 `c44fb229ea8a6b0afd04a0a33261c16c` and the former EXECUTE ACL entries for `PUBLIC`, `anon`, `authenticated`, and `service_role`. The current live database instead reports `md5(prosrc)=23eb07c247315e6487a266866af55de5` and `{postgres=X/postgres}`, with all three API-role EXECUTE checks false.
+
+Therefore the candidate's preconditions no longer describe production. **Do not run this candidate against the current project**: it is expected to fail closed, and changing its MD5/ACL guards to force execution would be unsafe. The read-only metadata already matches its intended post-remediation security state; retain the current function and event trigger. Any future function change requires a new source review, exact live-body comparison, independent SQL review and CTO approval.
+
+### Release decision after this capture
+
+The fresh-schema baseline preconditions are currently satisfied for the database, Auth-user count and Storage inventory. This does **not** authorize the baseline migration. Production remains **NO-GO** until all of the following are evidenced in the protected change record:
+
+1. a usable database backup/restore point or independently tested restore rehearsal, with operator, timestamp, retention and restore target;
+2. Storage-byte export/checksum/restore evidence (the current inventory is empty, but this must be rechecked during the actual change window);
+3. re-computed hashes of the exact approved baseline and any additional SQL, with independent reviewer and CTO approval;
+4. current Auth Dashboard verification (signup, email provider, auto-confirm, redirect allow-list, Site URL and leaked-password protection);
+5. a reviewed execution plan and maintenance window, followed by postflight checks and application acceptance.
+
+No production schema migration, SQL DDL/DML, Auth configuration, Storage modification or Cloudflare deployment was performed as part of this read-only capture.
