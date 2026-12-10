@@ -15,6 +15,8 @@ on:
       - 'scripts/test-staging-fk-index-migration.mjs'
       - 'scripts/provision-editorial-staging-acceptance.mjs'
       - 'scripts/run-editorial-staging-e2e.mjs'
+      - 'lib/editorial/staging-recovery-snapshot.mjs'
+      - 'scripts/test-editorial-staging-recovery-snapshot.mjs'
       - 'app/api/editorial/articles/route.ts'
       - 'app/api/editorial/profile/route.ts'
       - 'lib/editorial/validation.ts'
@@ -40,6 +42,8 @@ on:
       - 'app/api/editorial/profile/route.ts'
       - 'app/api/editorial/articles/route.ts'
       - 'scripts/run-editorial-staging-e2e.mjs'
+      - 'lib/editorial/staging-recovery-snapshot.mjs'
+      - 'scripts/test-editorial-staging-recovery-snapshot.mjs'
       - 'supabase/staging/**'
 
 permissions:
@@ -64,10 +68,13 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
-      - name: Syntax-check staging identity provisioner and E2E recovery runner
+      - name: Syntax-check staging identity provisioner, E2E runner and snapshot crypto
         run: |
           node --check scripts/provision-editorial-staging-acceptance.mjs
           node --check scripts/run-editorial-staging-e2e.mjs
+          node --check lib/editorial/staging-recovery-snapshot.mjs
+      - name: Test encrypted staging recovery snapshots
+        run: npm run test:editorial:staging-recovery-snapshot
       - name: Run editorial payload validation tests
         run: npm run test:editorial:validation
       - name: Verify all applied migration sources and the pending index migration
