@@ -11,6 +11,7 @@ on:
           - bootstrap-schema
           - backup-restore-rbac
           - apply-rbac-schema
+          - dry-run-followup-migrations
           - apply-followup-migrations
           - deploy-and-e2e
 
