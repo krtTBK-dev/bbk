@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, CalendarDays, Camera, CheckCircle2, Clock, FileT
 import { useNewsroom } from '@/context/newsroom';
 import { formatDate, isPublicArticle, readingTime } from '@/lib/utils';
 import { recordKindMeta } from '@/lib/types';
+import type { Article } from '@/lib/types';
 import { ArticleByline, CategoryLabel, CompactHeadline, ContentLabelTag, RecordDateLine } from './news-card';
 import { ShareButtons } from './share-buttons';
 
@@ -25,10 +26,10 @@ function RichText({ text }: { text: string }) {
   );
 }
 
-export function ArticleView({ slug }: { slug: string }) {
+export function ArticleView({ slug, initialArticle = null, initialResolved = false }: { slug: string; initialArticle?: Article | null; initialResolved?: boolean }) {
   const { articles, publishedArticles, categories, trackEvent, hydrated } = useNewsroom();
   const trackedArticle = useRef('');
-  const article = articles.find((item) => item.slug === slug);
+  const article = initialResolved ? initialArticle : articles.find((item) => item.slug === slug);
 
   useEffect(() => {
     if (article && isPublicArticle(article) && trackedArticle.current !== article.id) {
@@ -37,7 +38,7 @@ export function ArticleView({ slug }: { slug: string }) {
     }
   }, [article, trackEvent]);
 
-  if (!hydrated) return <div className="page-loading"><span /><p>Membuka laporan…</p></div>;
+  if (!initialResolved && !hydrated) return <div className="page-loading"><span /><p>Membuka laporan…</p></div>;
 
   if (!article || !isPublicArticle(article)) {
     return (
