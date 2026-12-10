@@ -106,6 +106,16 @@ def main() -> int:
         if not (ROOT / relative).is_file():
             failures.append(f"referenced repository file does not exist: {relative}")
 
+    sanitizer = ROOT / "scripts/ci/prepare-local-restore-dump.py"
+    if not sanitizer.is_file() or sanitizer.stat().st_size == 0:
+        failures.append("portable restore-dump sanitizer is missing")
+    if "prepare-local-restore-dump.py" not in script:
+        failures.append("production backup workflow does not sanitize platform-owned default ACLs")
+    if "supabase-backup-restore-rehearsal.sh" not in WORKFLOW_PATH.read_text(encoding="utf-8"):
+        failures.append("production rehearsal CI does not invoke the backup/restore rehearsal script")
+    if "database.raw.sql" not in script or '"$RAW_DIR/database.sql"' not in script:
+        failures.append("raw and portable database dump outputs are not kept separate")
+
     # Candidate SQL is executed and postflight-tested only in the disposable local
     # stack; content digests are audit metadata, not a migration eligibility gate.
     for relative in (
@@ -128,6 +138,8 @@ def main() -> int:
         "workflow selects ciphertext checksum": "/encrypted/*.sha256" in workflow,
         "workflow selects safe result JSON": "/bbk-backup-${{ github.run_id }}/result.json" in workflow,
         "artifact retention is explicitly bounded": "retention-days: 7" in workflow,
+        "encrypted artifacts outside workspace are not gated by hashFiles": "hashFiles(" not in workflow,
+        "artifact upload runs unconditionally and tolerates no backup file": "if: always()" in workflow and "if-no-files-found: ignore" in workflow,
         "raw SQL/log paths are not uploaded": all(
             path not in workflow
             for path in ("/raw/*.sql", "/logs/*", "bundle/*", "*.tar.gz")
@@ -136,6 +148,107 @@ def main() -> int:
     for label, passed in checks.items():
         if not passed:
             failures.append(label)
+
+    # Media backup uses a dedicated server-claimed JWT for list-only access.
+    # Bytes are fetched only through the existing public bucket URL; the backup
+    # client must never use the service-role key. Restore is restricted to local
+    # Supabase or a separately named non-production recovery project.
+    storage_backup = ROOT / "scripts/ci/backup-bbk-storage-objects.mjs"
+    storage_restore = ROOT / "scripts/ci/restore-bbk-storage-objects.mjs"
+    storage_policy_test = ROOT / "scripts/test-bbk-storage-backup-policy.mjs"
+    dashboard_storage = ROOT / "supabase/production/0001_storage_policies_dashboard.sql"
+    baseline_sql = ROOT / "supabase/production/0001_bbk_editorial_production_baseline.sql"
+    for required in (storage_backup, storage_restore, storage_policy_test, dashboard_storage, baseline_sql):
+        if not required.is_file() or required.stat().st_size == 0:
+            failures.append(f"required Storage backup asset is missing: {required.relative_to(ROOT)}")
+
+    if storage_backup.is_file():
+        source = storage_backup.read_text(encoding="utf-8")
+        if "bbk_storage_backup" not in source or "app_metadata" not in source:
+            failures.append("Storage backup does not require the server-controlled app_metadata claim")
+        if ".list(" not in source or "getPublicUrl" not in source:
+            failures.append("Storage backup does not use list-only inventory plus the reviewed public-object URL")
+        if "SUPABASE_SERVICE_ROLE_KEY" in source or "service_role" in source:
+            failures.append("Storage backup must not use a service-role key to read Storage")
+        if "BBK_STORAGE_EXPECTED_OBJECT_COUNT" not in source:
+            failures.append("Storage backup does not compare the listed inventory with the protected database count")
+        if "source catalog" in source.lower() or "storage version" in source.lower():
+            pass
+
+    if storage_restore.is_file():
+        source = storage_restore.read_text(encoding="utf-8")
+        if ("BBK_STORAGE_RESTORE_TARGET" not in source
+            or "target === 'local'" not in source
+            or "target === 'recovery'" not in source
+            or "production restore is never permitted" not in source):
+            failures.append("Storage restore target must be explicit and production must be refused")
+        if ("mplzoqudbzrevhehghbc" not in source
+            or "projectRef === 'mplzoqudbzrevhehghbc'" not in source
+            or "local" not in source or "recovery" not in source):
+            failures.append("Storage restore must be pinned to local or a non-production recovery target")
+        if "SHA256SUMS" not in source or "upsert: false" not in source:
+            failures.append("Storage restore must verify checksums and refuse object overwrite")
+
+    if storage_policy_test.is_file():
+        source = storage_policy_test.read_text(encoding="utf-8")
+        for required in ("user_metadata", "app_metadata", "upload", "remove", "bbk-storage-backup-test"):
+            if required not in source:
+                failures.append(f"Storage backup JWT integration test is missing guard: {required}")
+        if "backup-bbk-storage-objects.mjs" not in source or "restore-bbk-storage-objects.mjs" not in source:
+            failures.append("Storage policy test does not prove a backup/restore round-trip")
+
+    if dashboard_storage.is_file():
+        source = dashboard_storage.read_text(encoding="utf-8")
+        if "bbk_newsroom_media_backup_list" not in source or "allow_only_operation('object.list')" not in source:
+            failures.append("Dashboard policy file is missing the restricted backup-list policy")
+        if source.count("CREATE POLICY") != 5:
+            failures.append("Dashboard policy file must define exactly five reviewed Storage policies")
+
+    native_runner = ROOT / "scripts/ci/run-production-native-rehearsal.sh"
+    if (not native_runner.is_file()
+        or "test-bbk-storage-backup-policy.mjs" not in native_runner.read_text(encoding="utf-8")):
+        failures.append("native rehearsal does not exercise the real local Storage backup JWT policy")
+    if "test:storage:backup-policy" not in (ROOT / "package.json").read_text(encoding="utf-8"):
+        failures.append("package.json does not expose the Storage backup policy integration test")
+
+    STORAGE_WORKFLOW_PATH = ROOT / ".github/workflows/bbk-storage-backup-restore.yml"
+    if not STORAGE_WORKFLOW_PATH.is_file():
+        failures.append("manual Storage backup workflow is missing")
+    else:
+        media_workflow = STORAGE_WORKFLOW_PATH.read_text(encoding="utf-8")
+        for label, passed in {
+            "manual Storage workflow is workflow_dispatch only": "workflow_dispatch:" in media_workflow and not re.search(r"^\\s*push:", media_workflow, re.MULTILINE),
+            "manual Storage workflow is restricted to main": "github.ref == 'refs/heads/main'" in media_workflow,
+            "manual Storage workflow requires exact confirmation": "BBK-STORAGE-READONLY-BACKUP-LOCAL-RESTORE" in media_workflow,
+            "manual Storage workflow uses a protected GitHub Environment": "bbk-storage-backup-restore-approval" in media_workflow,
+            "manual Storage workflow calls the guarded orchestration script": "scripts/ci/run-bbk-storage-backup-restore.sh" in media_workflow,
+            "manual Storage artifact contains ciphertext, checksum and safe result only": all(token in media_workflow for token in ("/encrypted/*.age", "/encrypted/*.sha256", "/result.json")),
+            "manual Storage artifact retention is bounded": "retention-days: 7" in media_workflow,
+            "manual Storage workflow never uploads plaintext": all(token not in media_workflow for token in ("/raw/", "manifest.json", "objects/")),
+        }.items():
+            if not passed:
+                failures.append(label)
+
+    orchestrator = ROOT / "scripts/ci/run-bbk-storage-backup-restore.sh"
+    if not orchestrator.is_file() or orchestrator.stat().st_size == 0:
+        failures.append("Storage backup/restore orchestrator is missing")
+    else:
+        shell = orchestrator.read_text(encoding="utf-8")
+        for token in (
+            "assert-bbk-backup-reader.sql",
+            "bbk_backup_platform_inventory()",
+            "default_transaction_read_only=on",
+            "backup-bbk-storage-objects.mjs",
+            "age --encrypt",
+            "restore-bbk-storage-objects.mjs",
+            "BBK_STORAGE_RESTORE_TARGET='local'",
+            "bbk_editorial_production_baseline",
+            "bbk_newsroom_media_backup_list",
+        ):
+            if token not in shell:
+                failures.append(f"Storage orchestrator is missing safety marker: {token}")
+        if "SUPABASE_SERVICE_ROLE_KEY" in shell and "BBK_STORAGE_SUPABASE_ANON_KEY" not in shell:
+            failures.append("Storage orchestrator appears to use service-role for source backup")
 
     # Guard against known fail-open patterns in the data path and cleanup.
     if re.search(r"^\s*set\s+\+e\b", script, re.MULTILINE):

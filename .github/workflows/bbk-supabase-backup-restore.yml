@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends age postgresql-client python3
-          npm install --global --no-audit --no-fund supabase@latest
+          npm install --global --no-audit --no-fund supabase@3.5.0
           supabase --version
           age --version
           psql --version
@@ -88,7 +88,7 @@ jobs:
         run: bash scripts/ci/supabase-backup-restore-rehearsal.sh
 
       - name: Upload encrypted dump and safe status summary
-        if: always() && hashFiles(format('{0}/bbk-backup-{1}/encrypted/*.age', runner.temp, github.run_id)) != '' && hashFiles(format('{0}/bbk-backup-{1}/encrypted/*.sha256', runner.temp, github.run_id)) != ''
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bbk-encrypted-db-backup-${{ github.run_id }}
@@ -96,7 +96,7 @@ jobs:
             ${{ runner.temp }}/bbk-backup-${{ github.run_id }}/encrypted/*.age
             ${{ runner.temp }}/bbk-backup-${{ github.run_id }}/encrypted/*.sha256
             ${{ runner.temp }}/bbk-backup-${{ github.run_id }}/result.json
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 7
           compression-level: 0
           include-hidden-files: false

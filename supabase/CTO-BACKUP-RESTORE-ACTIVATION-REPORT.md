@@ -1,20 +1,20 @@
 # Laporan CTO BBK — Backup, pemulihan dan persediaan pengaktifan Supabase
 
-**Tarikh semakan:** 2026-12-05
+**Tarikh kemas kini:** 2026-12-10 (audit asas bermula 2026-12-05)
 
 **Projek sasaran:** `mplzoqudbzrevhehghbc`
 
-**Branch:** `arena/645367b9-bbk`
+**Branch operasi semasa:** `ops/bbk-native-production-rehearsal-20261210`
 
-**Commit asas kerja:** `a8b11475c84ce977acf409f7d46e6876f9a42f0b`
+**Commit rehearsal lulus:** `349f6e00ade3b7534ff297e8c4c952913d607f37`
 
-**Keputusan operasi:** **NO-GO buat masa ini.** Laporan ini ialah persediaan teknikal sahaja. Tiada arahan dalam laporan ini telah dijalankan terhadap produksi.
+**Keputusan operasi:** **NO-GO buat masa ini.** Semakan live production dalam laporan ini hanya menggunakan query baca sahaja. Tiada DDL/SQL penulisan, provisioning role, perubahan Auth/Storage, Worker atau deployment production dijalankan.
 
 ## Ringkasan untuk keputusan CTO
 
-- Projek Free tidak boleh dianggap mempunyai backup automatik, PITR atau ujian restore yang tersedia. Kaedah logical backup yang disyorkan ialah tiga dump berasingan menggunakan Supabase CLI (`roles.sql`, `schema.sql`, `data.sql`), disimpan di luar Git dalam storan diluluskan dan disulitkan. Ia memerlukan Docker untuk menjalankan `supabase db dump`.
-- Sandbox ini tiada Docker/Podman atau klien PostgreSQL (`pg_dump`, `pg_restore`, `psql`); executable global Supabase CLI juga tiada. CLI `3.5.0` diuji sementara melalui `npx`, tetapi local stack gagal bermula kerana Docker/Podman tiada. PGlite tersedia untuk rehearsal SQL sahaja, bukan restore penuh Supabase. Oleh itu restore backup sebenar **belum diuji**.
-- Restore rehearsal yang praktikal tanpa projek Supabase kedua ialah Supabase local stack pada mesin operator dengan Docker. Ia tidak mengubah produksi dan tidak mencipta projek awan. Operator masih perlu menyediakan mesin itu, mengambil backup selepas kelulusan, dan menjalankan rehearsal.
+- Projek berada pada pelan Supabase Free; backup harian automatik/PITR tiada. Supabase mengesahkan manual CLI export masih tersedia. Backup custom BBK kini direka menggunakan PostgreSQL 17.12 `pg_dump` tanpa `SET ROLE postgres`, dengan principal baca terhad dan restore portable.
+- Ujian native CI penuh lulus pada [run 48509910654](https://github.com/krtTBK-dev/bbk/actions/runs/48509910654), termasuk dump/restore PostgreSQL 17.12 setempat, baseline native Supabase, PGlite, importer 14/2/11, outbox dan TypeScript.
+- Restore tempatan ini menggunakan fixture sintetik, bukan backup production. Tiada production dump/restore, decrypt offline atau SQL production berlaku; projek production kekal tidak berubah.
 - Candidate 0004, rollback dan remediation RLS diuji secara simulasi PGlite; hash fail sama dengan nilai yang direkodkan dalam runbook. Keputusan itu bukan kelulusan atau bukti keserasian produksi.
 - Snapshot mempunyai 14 artikel, 2 pengumuman, 45 fail imej JPEG unik dan 52 penggunaan imej. Semua 45 fail ditemui dan berjaya dinyahkod secara setempat. Tujuh penggunaan tiada caption. Terdapat atribusi berbeza bagi sesetengah fail yang digunakan semula dan beberapa foto yang sumbernya memberi amaran supaya tidak digambarkan sebagai foto acara.
 - Importer kini menyemak manifest SHA-256 setempat sebelum membuat sebarang permintaan rangkaian. Ujian mock mengesahkan idempotensi dan gate keselamatan. Ia **tidak** memindahkan imej ke Storage, mengesahkan URL jauh atau menyelesaikan isu atribusi editorial.
@@ -98,12 +98,12 @@ Runbook mempunyai preflight read-only, hash check, langkah remediation RLS, inst
 
 ## D. Kerja yang hanya disemak statik/simulasi dan perkara belum terbukti
 
-1. **Backup produksi:** tiada dump diambil. Tiada bukti fail backup, checksum, off-site/encrypted storage atau kandungan sebenar dump.
-2. **Restore:** tiada restore sebenar dijalankan. `supabase start` diuji pada direktori sementara dan berhenti sebelum container bermula kerana Docker/Podman tiada; klien `psql`/`pg_dump`/`pg_restore` juga tiada. PGlite tidak boleh memulihkan tiga fail Supabase CLI lengkap bersama Auth/Storage managed schemas.
-3. **Kemampuan backup pelan Free:** tidak disahkan di Dashboard. Jangan andaikan backup automatik atau PITR. Dokumentasi Supabase menyarankan projek Free mengeksport data dengan CLI dan menyimpan salinan luar tapak.
-4. **DB hidup:** keputusan semasa daripada audit lama ialah snapshot sahaja. Tiada semakan produksi baharu dibuat dalam tugasan ini kerana CTO melarang tindakan terhadap produksi sementara menunggu kelulusan.
-5. **RPC/schema live:** migrasi diuji dalam PGlite, bukan project BBK. Tiada migration atau SQL produksi dijalankan.
-6. **Storage live:** tiada upload, senarai bucket atau pengesahan URL produksi dilakukan. Bucket dan objek sedia ada tidak diubah.
+1. **Backup produksi:** tiada dump production diambil. Tiada production checksum/off-site artifact atau decrypt offline.
+2. **Restore:** PostgreSQL 17.12 dump/restore setempat menggunakan fixture sintetik lulus di GitHub Actions run 48509910654. Ia bukan restore daripada production-origin backup.
+3. **Kemampuan backup pelan Free:** organisasi disahkan Free pada 10 Disember 2026. Supabase FAQ menyatakan tiada daily automatic backup di Free; manual CLI export masih tersedia. Tiada PITR diandaikan.
+4. **DB hidup:** semakan read-only baharu 10 Disember 2026 mendapati 0 public app relations, 0 Auth users, 0 Storage buckets/objects, 0 migration history; `ensure_rls` kekal aktif dan hash `public.rls_auto_enable()` tidak berubah.
+5. **ACL trigger live:** `public.rls_auto_enable()` kekal SECURITY DEFINER milik postgres, `search_path=pg_catalog`, dan EXECUTE berkesan untuk anon/authenticated/service_role ialah false. Backup-reader belum wujud.
+6. **Storage live:** tiada upload atau polisi Storage diwujudkan; bucket/object/policy count kekal sifar. Security Advisor API memulangkan tiada lints; UI Dashboard masih perlu disemak.
 7. **Auth:** tiada invite, pengguna, tetapan redirect atau login sebenar dibuat.
 8. **Import:** mock sahaja; tiada data ditulis ke produksi.
 9. **URL imej:** tiada HTTP GET/HEAD ke URL awam/Storage produksi dilakukan. Manifest hanya membuktikan fail sumber setempat sepadan checksum dan berjaya dinyahkod.
@@ -111,130 +111,52 @@ Runbook mempunyai preflight read-only, hash check, langkah remediation RLS, inst
 
 ## E. Arahan backup dan restore yang dicadangkan
 
-### E1. Kaedah backup disyorkan
+### E1. Kaedah backup semasa — BBK application-schema dump
 
-Gunakan **Supabase CLI `db dump`**, bukan `pg_dump` mentah sebagai pilihan pertama. CLI menjalankan `pg_dump` dengan penapis khusus Supabase; dump mentah boleh memasukkan objek dalaman terurus atau gagal pada kebenaran. Backup disimpan di luar repo, pada volum diluluskan yang disulitkan, dengan akses fail terhad. Fail SQL mengandungi data sensitif (termasuk e-mel dan kemungkinan password hash Auth); jangan commit, upload ke repo awam atau simpan di bucket projek yang sama.
+Projek BBK berada pada pelan Supabase **Free** (disahkan melalui rekod organisasi Supabase pada 10 Disember 2026). Free tidak menyediakan backup harian automatik atau PITR. Supabase mengesahkan manual export melalui CLI masih boleh dibuat; projek Free perlu mengurus salinan luar tapak sendiri. Rujukan: [Free-plan backup FAQ](https://supabase.com/kb/faqs/platform/free-plan-backups) dan [Database Backups](https://supabase.com/docs/guides/platform/backups).
 
-Supabase CLI backup guide semasa menyenaraikan tiga fail: roles, schema, data. `schema.sql` tidak semestinya membawa definisi penuh schema terurus Supabase (`auth`, `storage`); `data.sql` perlu diperiksa untuk memahami baris data yang benar-benar dieksport bagi versi CLI itu. `auth.users` ialah data pangkalan data dan boleh terdapat dalam dump data; anggap fail itu sangat sulit. Customisasi dalam schema terurus, event trigger, Auth settings, API keys, SMTP/OAuth, fungsi Edge dan konfigurasi projek tidak boleh diandaikan dipulihkan hanya dengan tiga dump. Supabase Storage object bytes **tidak** termasuk; metadata DB bukan fail asal.
+Laluan BBK yang kini diuji **bukan** `supabase db dump`. Supabase CLI 3.5.0 memasukkan `--role postgres` dalam arahan dump dan mencetuskan `SET ROLE postgres`, yang bercanggah dengan principal least-privilege tanpa keahlian role. Laluan semasa menggunakan imej `postgres:17.12-bookworm` dan `pg_dump` terus, tanpa `--role`, dengan schema allowlist sahaja:
 
-### E2. Backup selepas kelulusan eksplisit CTO
+- `public`
+- `bbk_internal`
+- `bbk_public_projection`
 
-**Jangan jalankan blok ini sebelum CTO meluluskan pembacaan produksi dan operator dilantik.** Arahan berikut tidak meletakkan password, connection URI, access token atau service key dalam command line. `supabase login` perlu menggunakan keychain sistem operasi; jika CLI akan menyimpan token sebagai fail plaintext kerana keychain tiada, hentikan dan sediakan mesin/keychain yang diluluskan.
+Principal `bbk_backup_reader` dicipta `NOLOGIN` tanpa password. Operator hanya mengaktifkannya selepas kelulusan melalui sesi interaktif `psql` (`\password bbk_backup_reader`, kemudian `ALTER ROLE bbk_backup_reader LOGIN;`). Ia `NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`, tiada membership, tiada hak tulis/CREATE/ownership, dan dibenarkan SELECT hanya pada schema BBK. Semua transaksi remote dipaksa read-only dengan `PGOPTIONS=-c default_transaction_read_only=on`. Empat inventori managed state (Auth users, Storage buckets, Storage objects, large objects) dibaca melalui fungsi SECURITY DEFINER sempit milik `postgres`, bukan akses terus kepada schema Auth/Storage.
 
-Pada mesin operator yang dipercayai, pasang Supabase CLI, Docker dan klien PostgreSQL. Gunakan connect string **Session pooler** jika sambungan terus IPv6 tidak tersedia. Jalankan dalam shell baharu:
+Backup ini ialah **application-schema logical backup pra-baseline**, bukan full Supabase project backup dan bukan sistem DR berterusan. Ia hanya lulus apabila baseline BBK belum dipasang: Auth users, semua Storage buckets/objects dan PostgreSQL large objects mesti sifar. Selepas `0001_bbk_editorial_production_baseline.sql` mencipta jadual aplikasi dan bucket `newsroom-media`, workflow ini tidak lagi sesuai dijalankan. Untuk keadaan post-baseline, laluan backup media sudah mempunyai implementasi list-only dan restore local yang diuji, tetapi workflow database berterusan/PITR, backup production-origin, decrypt offline dan restore berasingan masih belum dibuktikan. Ia tidak meliputi global role credentials, Auth settings/OAuth/SMTP, secrets, Edge Functions, DNS atau Cloudflare.
 
-```bash
-set -euo pipefail
-umask 077
+### E2. Provisioning dan dispatch operator
 
-PROJECT_REF='mplzoqudbzrevhehghbc'
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-BACKUP_ROOT="$HOME/bbk-secure-backups"   # mesti pada storan disulitkan yang diluluskan
-BACKUP_DIR="$BACKUP_ROOT/$STAMP"
-CLI_WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/bbk-supabase-cli.XXXXXX")"
+Ikut prosedur penuh dalam `supabase/GITHUB-ACTIONS-BACKUP-RESTORE-RUNBOOK.md`. Ringkasnya:
 
-install -d -m 700 "$BACKUP_ROOT"
-mkdir -m 700 "$BACKUP_DIR"  # gagal jika timestamp/sandaran itu sudah wujud
-trap 'rm -rf "$CLI_WORKDIR"' EXIT
+1. CTO/DBA meluluskan pembacaan read-only dan melantik operator.
+2. Operator menjalankan `supabase/ops/bbk-backup-reader-provision.sql` dalam SQL Editor. Skrip itu mencipta role `NOLOGIN` tanpa menyimpan password.
+3. Pada workstation diluluskan, operator menggunakan sesi TLS `psql` interaktif; jalankan `\password bbk_backup_reader`, kemudian `ALTER ROLE bbk_backup_reader LOGIN;`.
+4. Simpan Session Pooler URI hanya dalam GitHub Environment secret `BBK_SUPABASE_DB_URL`. Jangan letak password/token dalam Git, URL, command argument atau log.
+5. Sediakan Environment reviewer, secret `BBK_REHEARSAL_GATE`, variable project ref dan public age recipient. Dispatch workflow secara manual di branch `main` menggunakan confirmation string dan change reference yang ditetapkan.
+6. Semak inventori, checksum dan keputusan restore; key custodian perlu decrypt ciphertext secara offline dan jalankan restore verification berasingan.
 
-# Sediakan config CLI dalam direktori sementara, bukan repo BBK.
-(cd "$CLI_WORKDIR" && supabase init)
+Tiada satu pun provisioning/dispatch produksi ini telah dilakukan. Jangan menjalankan skrip provisioning hanya untuk menguji; ia mengubah role/schema production.
 
-# Login secara interaktif; jangan tampal token ke command/URL.
-supabase login
+### E3. Default ACL platform dan restore portability
 
-# Link ke ref yang ditetapkan. Jika CLI meminta DB password, masukkan secara
-# interaktif; jangan gunakan --password/-p atau URI yang mengandungi password.
-(cd "$CLI_WORKDIR" && supabase link --project-ref "$PROJECT_REF")
+Dump PostgreSQL boleh mengandungi `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin` dan default ACL milik role platform lain. Role ini bukan pemilik aplikasi; operator tidak patut menjadi ahli role platform semata-mata untuk replay ACL tersebut. `scripts/ci/prepare-local-restore-dump.py` menyediakan SQL restore portable: ia mengekalkan semua default ACL milik `postgres`, membuang hanya pemilik platform yang disenaraikan secara eksplisit (`supabase_admin`, `supabase_auth_admin`, `supabase_storage_admin`) dan menolak pemilik yang tidak dikenali atau statement multiline. Dump raw hanya sementara di runner; portable SQL dan SHA-256 yang dienkripsi. Local Supabase Stack mengekalkan default ACL platformnya sendiri.
 
-# Tiga bahagian logical backup yang disyorkan Supabase.
-(cd "$CLI_WORKDIR" && supabase db dump --remote="$PROJECT_REF" \
-  --role-only --file "$BACKUP_DIR/roles.sql")
-(cd "$CLI_WORKDIR" && supabase db dump --remote="$PROJECT_REF" \
-  --file "$BACKUP_DIR/schema.sql")
-(cd "$CLI_WORKDIR" && supabase db dump --remote="$PROJECT_REF" \
-  --data-only --use-copy \
-  --exclude storage.buckets_vectors \
-  --exclude storage.vector_indexes \
-  --file "$BACKUP_DIR/data.sql")
+### E4. Storage bytes — laluan list-only dibina dan diuji pada Local; production belum diaktifkan
 
-# Sahkan output tidak kosong dan simpan checksum; jangan paparkan isi SQL.
-test -s "$BACKUP_DIR/roles.sql"
-test -s "$BACKUP_DIR/schema.sql"
-test -s "$BACKUP_DIR/data.sql"
-sha256sum "$BACKUP_DIR/roles.sql" "$BACKUP_DIR/schema.sql" "$BACKUP_DIR/data.sql" \
-  > "$BACKUP_DIR/SHA256SUMS"
-chmod 600 "$BACKUP_DIR"/*
-```
+Jangan gunakan Supabase generated S3 Access Key/Secret Key sebagai credential backup baca sahaja. Dokumentasi Supabase menyatakan S3 keys memberi akses penuh semua operasi pada semua bucket dan memintas RLS: https://supabase.com/docs/guides/storage/s3/authentication. Itu bukan least-privilege.
 
-**Nota operator:** semak syntax `supabase db dump --help` bagi versi CLI yang dipasang; dokumentasi CLI berubah antara versi utama. Simpan versi CLI, Postgres source version, project ref, UTC, saiz dan checksum dalam change record terkawal. Jangan simpan connection URL/password atau token dalam log. Jika `supabase link`/dump meminta kredensial selain prompt interaktif, jangan tukar kepada argumen command; hentikan dan selesaikan kaedah credential dengan DBA. Pastikan backup benar-benar berada di luar repo (`git status` bersih daripada dump) dan salinan luar tapak boleh dibaca.
+Laluan list-only kini dibina pada `bbk_newsroom_media_backup_list`: `SELECT` hanya untuk `object.list`, bucket `newsroom-media`, JWT authenticated bukan anonymous, dan claim `app_metadata.bbk_storage_backup=true` yang hanya operator Auth Admin boleh tetapkan. Empat policy editor kekal seperti asal; policy kelima khusus untuk backup list sahaja.
 
-### E3. Komponen backup dan hadnya
+Ujian native Supabase Local Stack pada run `48591546856` mengesahkan identiti backup sementara boleh menyenaraikan metadata, tidak boleh upload/delete, tidak boleh menaikkan claim melalui `user_metadata`, tiada editorial role/profile, serta media backup → restore round-trip mengesahkan SHA-256. Ia juga menyemak inventori stabil sebelum/selepas salinan dan had 5 GiB. Workflow manual selepas baseline `.github/workflows/bbk-storage-backup-restore.yml` dan orchestrator `scripts/ci/run-bbk-storage-backup-restore.sh` tersedia pada branch PR #5; ia menggunakan database reader read-only untuk kiraan, JWT list-only untuk sumber, encryption `age`, dan restore ke Supabase Local sahaja. Workflow belum berada di `main`, belum ada Environment/credentials yang disahkan dan belum didispatch terhadap production.
 
-| Komponen | Logical dump CLI | Perkara perlu diketahui |
-|---|---|---|
-| Takrif objek pangkalan data pengguna (`public`, jadual, view, index, constraint, function, policy/grant yang disertakan oleh CLI) | `schema.sql` | Periksa fail selepas dump. CLI menapis schema terurus; jangan andaikan setiap customization `auth`/`storage` atau event trigger direkod tanpa bukti dalam fail. |
-| Data jadual | `data.sql` | Mengandungi data yang dipilih CLI; treat sebagai PII/rahsia. Pastikan row counts dibandingkan dengan inventori sebelum/senarai checksum backup. |
-| Role/grant database yang boleh dieksport | `roles.sql` | Password custom LOGIN role tidak dijamin; sediakan reset credential secara berasingan selepas restore. |
-| Rekod Auth dalam PostgreSQL, contohnya `auth.users` | Bergantung pada data dump yang dihasilkan/ditapis versi CLI; Supabase mendokumenkan bahawa data dump boleh merangkumi `auth.users` dan password hashes | Periksa kandungan tanpa mencetak data peribadi. Jangan menganggap Auth Dashboard settings turut dibackup. |
-| Metadata Storage dalam pangkalan data | Mungkin wujud dalam data dump mengikut jadual/penapis CLI | Metadata bukan objek fail; simpan inventori dan manifest berasingan. |
-| Byte imej/dokumen dalam Storage | **Tidak** | Eksport dan checksum secara berasingan. Pemulihan SQL sahaja tidak menghidupkan fail yang hilang. |
-| Auth URL config, signup, provider/OAuth, SMTP, API keys/JWT, Edge Functions, Realtime config, add-ons, Cloudflare Worker/env/DNS, root encryption key | **Tidak dijamin/di luar logical DB dump** | Rekod konfigurasi bukan rahsia secara terkawal dan pulih melalui prosedur operator yang berasingan. Jangan salin rahsia dalam laporan. |
-| Backup automatik/PITR Free | **Tidak diandaikan** | Bukti Dashboard diperlukan untuk mengesahkan kelayakan, retention dan restore point; tiada bukti itu dalam tugasan ini. |
+Pada audit read-only terkini 10 Disember 2026, production masih mempunyai 0 bucket dan 0 objek. Oleh itu tiada bytes BBK sebenar untuk dieksport sekarang. Backup database pra-baseline dan backup media pasca-baseline ialah dua aliran berasingan; database dump/PITR tidak memulihkan object bytes. Skrip media merakam keadaan semasa sahaja, bukan sejarah versioning.
 
-Untuk customisasi `auth`/`storage`, gunakan fail migration yang disimpan sebagai source-of-truth serta semakan diff/inventori berasingan. Bagi keadaan semasa, `ensure_rls` dan `public.rls_auto_enable()` mesti ditangkap dalam rekod semakan dan kekal pada restore/release plan; jangan bergantung pada andaian bahawa filtered `schema.sql` memuatkannya.
+### E5. Bukti ujian restore tempatan terkini
 
-**Backup byte Storage (berasingan):** audit read-only terdahulu mendapati bucket `newsroom-media` belum wujud dan tiada objek BBK. Jadi tiada bytes BBK untuk disalin dalam keadaan yang direkod itu; sahkan semula selepas kelulusan. Selepas bucket/objek diwujudkan pada masa depan, dan hanya selepas CTO meluluskan konfigurasi Storage, eksport senarai bucket/object metadata dan muat turun bytes ke lokasi disulitkan luar projek. Supabase mendokumenkan endpoint S3-compatible untuk bulk copy; operator boleh guna AWS CLI/rclone dengan profile credential tersimpan selamat, bukan argumen rahsia. Contoh bentuk arahan selepas operator mendapat endpoint/region/profile yang diluluskan:
+GitHub Actions run [48591546856](https://github.com/krtTBK-dev/bbk/actions/runs/48591546856), head yang diuji `722204e`, lulus sepenuhnya pada 10 Disember 2026. Native Supabase Local Stack menerima baseline production dan lima policy Storage setempat; identiti backup list-only dan media round-trip SHA-256 turut lulus. Ujian PostgreSQL 17.12 membina dump melalui principal `bbk_backup_reader` yang diaktifkan setempat, membuktikan RLS-protected rows terbaca, INSERT dan SET ROLE ditolak, ACL/trigger/data dipulihkan, dan default grants masa depan kekal. Ujian tambahan mengesahkan non-superuser CREATEROLE+BYPASSRLS boleh mencipta role BYPASSRLS, tetapi CREATEROLE tanpa BYPASSRLS tidak boleh. Ujian PGlite, importer 14 artikel/2 pengumuman/11 kategori, outbox, cron, static backup gates dan TypeScript juga lulus.
 
-```bash
-aws s3 sync "s3://newsroom-media/" "$BACKUP_DIR/storage/newsroom-media/" \
-  --endpoint-url "https://$PROJECT_REF.supabase.co/storage/v1/s3" \
-  --region "$AWS_REGION" --profile bbk-supabase-storage
-```
-
-Simpan bersama salinan itu manifest `bucket`, `object key`, saiz, MIME/cache metadata yang relevan dan SHA-256 bait setempat. Kunci S3 Storage dibuat melalui Dashboard dan perlu disimpan dalam keychain/credential store yang diluluskan; jangan cipta atau gunakan kunci sekarang. Restore rehearsal bagi bytes perlu ke Supabase local stack/bucket tempatan berasingan; bandingkan jumlah, key dan checksum sebelum menganggapnya pulih. Untuk pemulihan hosted sebenar, jangan `sync` terus ke bucket produksi tanpa inventory/semakan collision dan kelulusan khusus; DB restore sahaja tidak memulihkan bytes.
-
-### E4. Restore rehearsal tanpa projek awan kedua
-
-Persekitaran yang disyorkan ialah **Supabase local stack** pada workstation operator dengan Docker, CLI, `psql` dan ruang cakera mencukupi. Ini instance tempatan, bukan projek awan kedua. Jangan jalankan pada DB produksi. Lakukan selepas backup diluluskan dan checksum disahkan:
-
-```bash
-set -euo pipefail
-umask 077
-
-RESTORE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bbk-restore-test.XXXXXX")"
-trap 'cd /; supabase stop --workdir "$RESTORE_DIR" 2>/dev/null || true; rm -rf "$RESTORE_DIR"' EXIT
-
-(cd "$RESTORE_DIR" && supabase init)
-(cd "$RESTORE_DIR" && supabase start)
-
-# psql meminta password local secara interaktif tanpa memasukkannya
-# dalam argv atau shell history. Ini bukan credential produksi.
-
-# Semak checksum sebelum restore.
-(cd /lokasi/backup/yang/diluluskan && sha256sum -c SHA256SUMS)
-
-# Restore hanya ke localhost Supabase local stack. Jika satu fail gagal,
-# --single-transaction + ON_ERROR_STOP membatalkan transaksi; jangan cuba
-# membaiki fail backup secara senyap. psql meminta password local secara interaktif.
-psql --password --host 127.0.0.1 --port 54322 --username postgres --dbname postgres \
-  --single-transaction --set ON_ERROR_STOP=1 \
-  --file /lokasi/backup/yang/diluluskan/roles.sql \
-  --file /lokasi/backup/yang/diluluskan/schema.sql \
-  --command 'SET session_replication_role = replica' \
-  --file /lokasi/backup/yang/diluluskan/data.sql
-
-# Pemeriksaan asas setempat; tambah row counts yang direkod sebelum dump.
-psql --password --host 127.0.0.1 --port 54322 --username postgres --dbname postgres \
-  --set ON_ERROR_STOP=1 \
-  --command 'SELECT count(*) AS auth_users FROM auth.users;'
-```
-
-Gantikan `/lokasi/backup/yang/diluluskan` dengan path sebenar pada mesin operator; jangan masukkan path/rahsia pengguna ke Git. Selepas restore berjaya, bandingkan row counts, objek `public`, grants, functions, policies, RLS flags, extensions dan objek Auth/Storage yang memang dijangka. Jalankan query postflight dalam `PRODUCTION-ACTIVATION-RUNBOOK.md` terhadap **local stack** dan semak `ensure_rls`/function definition. Uji `pg_dump` restore dengan snapshot kosong sahaja belum membuktikan kandungan masa depan boleh dipulihkan; selepas migration dan import yang diluluskan, ambil backup baharu dan ulang restore rehearsal terhadap salinan itu.
-
-**Restore rehearsal sebenar belum boleh dibuat di sandbox ini.** CLI `3.5.0` boleh dijalankan sementara melalui `npx`, tetapi `supabase start` gagal sebelum container bermula dengan `docker: command not found (podman also not found)`; tiada socket Docker atau klien `psql`/`pg_dump`/`pg_restore`. PGlite tidak menyediakan service Auth/Storage penuh atau laluan restore CLI tersebut. Jalan praktikal ialah operator menggunakan workstation/runner terasing yang diluluskan dengan Docker; tiada projek Supabase awan kedua diperlukan. Jika syarat CTO bermaksud restore mesti diuji pada projek hosted tanpa mewujudkan projek kedua, syarat itu tidak boleh dipenuhi tanpa menyentuh produksi; jangan menyebutnya sebagai terbukti.
-
----
+**Had bukti:** fixture PostgreSQL 17.12 mengandungi data sintetik. Ia membuktikan skrip dump/restore dan media backup diuji pada Local; ia bukan dump daripada database BBK production. Tiada backup produksi, artifact production, decrypt offline atau restore daripada snapshot production dilakukan. Tiada SQL atau deployment production dilakukan.
 
 ## F. Strategi kandungan dan imej
 
@@ -275,8 +197,8 @@ Urutan operasi berikut bermula hanya selepas backup dan restore rehearsal disahk
 |---|---|---|
 | 1. Pra-pengaktifan | Sahkan ref projek, plan/backup, restore rehearsal, freeze window, operator, hash, keadaan DB/Auth/Storage/event trigger dan migration history pada hari perubahan. | Backup di luar projek, checksum sepadan, restore lokal berjaya, change record lengkap, baseline fresh sama dengan jangkaan runbook. Jika tidak: NO-GO. |
 | 2. Isu keselamatan | Tinjau Security Advisor dan ACL. Selesaikan/rotasi secara diluluskan sebarang credential yang pernah terdedah dalam output alat; jangan gunakan semula nilai lama. Pasang remediation fail-closed sebelum baseline hanya selepas hash, exact precondition dan approval disahkan. | `ensure_rls` masih enabled dan menunjuk fungsi yang sama; owner/search_path kekal; `has_function_privilege` menunjukkan tiada EXECUTE efektif untuk `anon`, `authenticated`, `service_role`; tiada finding belum difahami. Jangan drop trigger/fungsi. |
-| 3. Pemasangan migration | Jalankan hanya `0004_editorial_baseline_hardened.sql` yang hash-nya diluluskan sebagai satu transaksi melalui SQL Editor pada ref yang disahkan. | Transaksi commit tanpa ralat; tiada objek legacy/adopted; setiap objek ialah baseline candidate. Jika gagal, semak transaksi/keadaan dan jangan jalankan rollback secara automatik. |
-| 4. Pengesahan jadual/view/RPC/RLS | Jalankan semua query postflight runbook dan uji kontrak RPC dengan identiti Editor dalam persekitaran yang diluluskan. | Semua 10 relasi (7 jadual + 3 view) dan manifest seperti jangkaan; tujuh jadual RLS enabled; enam policy `public` dan empat polisi Storage tepat; view hanya medan dibenarkan; enam fungsi owner/search_path/EXECUTE tepat; kategori seed dan settings singleton tepat. Tiada grant spontan. |
+| 3. Pemasangan migration | Jalankan hanya `supabase/production/0001_bbk_editorial_production_baseline.sql` yang hash dan byte-nya diluluskan sebagai satu transaksi melalui SQL Editor pada project ref yang disahkan. Jangan guna legacy `0004_editorial_baseline_hardened.sql`. | Transaksi commit tanpa ralat; preflight fresh-state menerima; tiada objek legacy/adopted; manifest `bbk_editorial_production_baseline` wujud tepat sekali. Jika gagal, semak transaksi/keadaan dan jangan jalankan rollback secara automatik. |
+| 4. Pengesahan jadual/view/RPC/RLS | Jalankan `scripts/ci/assert-bbk-production-local-postflight.sql` pada rehearsal dan query postflight operator selepas production apply; uji kontrak RPC dengan identiti Editor dalam persekitaran yang diluluskan. | Semua 18 relasi (15 jadual + 3 view) wujud; kesemua 15 jadual `public` RLS-enabled; tepat 11 policy editorial `public` dan empat polisi Storage pada `storage.objects`; Storage readiness RPC true; projection views, grants anon/service-role, trigger `ensure_rls`, owner/search_path/EXECUTE dan manifest sepadan; 11 kategori dan satu site-content singleton. Tiada policy/grant spontan. |
 | 5. Akaun Editor | Hanya selepas CTO mengesahkan alamat rasmi dan menyuruh operator Dashboard; signup kekal tutup. Jangan buat `auth.users` manual. | Satu akaun rasmi disahkan/confirmed, tiada akaun duplicate, satu role `chief_editor`; bukti role tanpa password/token. Tiada perubahan akaun dibuat dalam tugasan ini. |
 | 6. Auth dan kebenaran | Tetapkan Site URL/redirect tepat kepada hostname kanonik yang disahkan; semak app environment public keys/URL; uji login, callback, reset dan logout sebagai Editor serta anonymous. | Tiada wildcard/localhost/preview; role check server berjaya; anonymous bukan editor; tiada secret/service-role dalam bundle; callback hanya destinasi dibenarkan. |
 | 7. Imej dahulu untuk kandungan diterbitkan | Selepas bucket diwujudkan, pindah 45 objek daripada manifest, isi metadata dan kekalkan per-article attribution. Ini perlu mendahului import `published` atau mana-mana penerbitan. | 45/45 object paths wujud; checksum/saiz/MIME sepadan; public read sahaja; setiap URL HTTP berjaya; semua hak/konteks imej diluluskan. Jika memilih static path, sahkan asset live terlebih dahulu. |
@@ -293,15 +215,16 @@ Urutan operasi berikut bermula hanya selepas backup dan restore rehearsal disahk
 
 ## Risiko yang menghalang GO
 
-1. Tiada backup produksi dengan checksum/retention/restore point yang dibuktikan dan tiada restore rehearsal berjaya.
-2. Tooling restore yang diperlukan tiada dalam sandbox; perlu workstation/runner Docker terasing.
-3. Finding terdahulu menunjukkan `public.rls_auto_enable()` mempunyai EXECUTE efektif kepada `anon`, `authenticated` dan `service_role`; ia belum diremediasi. `ensure_rls` perlu dikekalkan.
-4. Audit lama menemukan output `list_api_keys` mengandungi material credential. Tiada nilai direkod dalam laporan ini; nilai terlibat tidak boleh digunakan semula. CTO/operator keselamatan perlu memutuskan rotasi/revokasi diluluskan dan kemas kini dependent app/environment sebelum pengaktifan.
-5. Status sebenar DB/Auth/Storage hari ini belum disahkan semula; snapshot 2026-12-05 bukan keadaan semasa.
-6. Auth Site URL/redirect sebelum ini `localhost` dan allow-list kosong; mesti disemak pada hari perubahan.
-7. Importer menerbitkan artikel terus, bukan status draf. Syarat imej, atribusi dan deployment belum dibuktikan; dry-run tidak menguji HTTP Storage.
-8. Ujian migration hanya PGlite; tiada staging/restore stack sebenar dan tiada local Supabase acceptance E2E.
-9. Free plan tidak memberi andaian backup automatik/PITR; jangan gunakan ketiadaan error pada migration test sebagai bukti pemulihan.
+1. Tiada backup production-origin dengan checksum/off-site copy yang dibuktikan, tiada decrypt offline dan tiada restore daripada backup sebenar.
+2. Restore fixture PostgreSQL 17.12 setempat lulus, tetapi ia menggunakan data sintetik; ia bukan pemulihan state production.
+3. Laluan media list-only dan local restore sudah diuji, tetapi tiada backup bytes production sebenar, ciphertext production, decrypt offline atau restore daripada project production. Generated S3 admin keys masih dilarang untuk credential baca sahaja; GitHub Environment dan identiti backup production belum diwujudkan.
+4. Backup-reader belum diwujudkan di production; Environment secrets/reviewer GitHub belum diverifikasi. Role provisioning, password dan LOGIN activation masih perlu kelulusan operator.
+5. Auth Site URL/redirect, hostname kanonik dan Cloudflare production Worker belum disahkan/diubah. Tiada Auth user/Editor produksi diwujudkan.
+6. PR #4 dan PR #5 kekal draft dan belum mendapat kelulusan/review bebas. PR #4 kini 56 commit di hadapan dan 0 di belakang `main`; PR #5 stacked di atas PR #4 dan 0 commit di belakang branch itu. Ujian pada head PR #4 selepas sync `main` lulus; PR #5 mewarisi tree kod yang telah lulus rehearsal, dengan perubahan selepasnya terhad kepada runbook, staging migration `0009` dan pembuangan `.pyc` cache. Semakan reviewer bebas masih wajib.
+7. Importer mengekalkan status `published`; keputusan hak penggunaan, konteks/atribusi imej dan URL media masih perlu ditutup sebelum apply.
+8. Security Advisor API kini memulangkan tiada lints dan ACL `public.rls_auto_enable()` sudah disahkan tidak boleh EXECUTE oleh anon/authenticated/service_role. Dashboard Security Advisor UI masih perlu diperiksa secara operator.
+9. Audit terdahulu menunjukkan output `list_api_keys` pernah mengandungi material credential. Nilai tidak dimasukkan ke laporan ini; CTO/operator keselamatan masih perlu mengesahkan rotasi/revokasi yang diluluskan dan kemas kini dependent environment.
+10. Tiada SQL production, Auth, Storage policy, Worker atau deployment dilakukan. **NO-GO** kekal sehingga backup production sebenar, Storage bytes, operator settings, branch sync, review dan approval selesai.
 
 ## Keputusan yang diperlukan daripada CTO
 

@@ -1,18 +1,39 @@
 name: BBK production migration rehearsal
+# Production-candidate checks are stacked on the reviewed PR #4 branch.
 
 on:
   push:
     branches:
       - integration/bbk-editorial-staging-20261210
       - release/bbk-editorial-production-candidate
+      - ops/bbk-native-production-rehearsal-20261210
     paths:
       - 'supabase/production/**'
       - 'scripts/test-production-editorial-baseline.mjs'
+      - 'scripts/ci/bbk-production-local-platform-fixture.sql'
+      - 'scripts/ci/assert-bbk-production-local-postflight.sql'
+      - 'scripts/ci/run-production-native-rehearsal.sh'
+      - 'scripts/ci/assert-bbk-backup-reader.sql'
+      - 'scripts/ci/test-backup-reader-schema-access.sql'
+      - 'scripts/ci/test-readonly-pg-dump-rehearsal.sh'
+      - 'scripts/ci/prepare-local-restore-dump.py'
+      - 'scripts/ci/test_prepare_local_restore_dump.py'
+      - 'scripts/ci/test_backup_restore_static.py'
+      - 'scripts/ci/supabase-backup-restore-rehearsal.sh'
+      - 'supabase/ops/bbk-backup-reader-provision.sql'
+      - 'supabase/GITHUB-ACTIONS-BACKUP-RESTORE-RUNBOOK.md'
+      - '.github/workflows/bbk-supabase-backup-restore.yml'
+      - '.github/workflows/bbk-storage-backup-restore.yml'
+      - 'scripts/ci/run-bbk-storage-backup-restore.sh'
+      - 'scripts/ci/prepare-local-bbk-storage-restore-target.mjs'
       - 'scripts/import-public-snapshot.mjs'
       - 'scripts/test-public-snapshot-import.mjs'
       - 'app/api/internal/editorial-outbox/route.ts'
       - 'lib/editorial/auth-outbox-operation.ts'
       - 'scripts/test-editorial-auth-outbox.mjs'
+      - 'scripts/test-bbk-storage-backup-policy.mjs'
+      - 'scripts/ci/backup-bbk-storage-objects.mjs'
+      - 'scripts/ci/restore-bbk-storage-objects.mjs'
       - 'lib/editorial/outbox-cron.mjs'
       - 'scripts/test-editorial-outbox-cron.mjs'
       - 'package.json'
@@ -22,11 +43,30 @@ on:
     paths:
       - 'supabase/production/**'
       - 'scripts/test-production-editorial-baseline.mjs'
+      - 'scripts/ci/bbk-production-local-platform-fixture.sql'
+      - 'scripts/ci/assert-bbk-production-local-postflight.sql'
+      - 'scripts/ci/run-production-native-rehearsal.sh'
+      - 'scripts/ci/assert-bbk-backup-reader.sql'
+      - 'scripts/ci/test-backup-reader-schema-access.sql'
+      - 'scripts/ci/test-readonly-pg-dump-rehearsal.sh'
+      - 'scripts/ci/prepare-local-restore-dump.py'
+      - 'scripts/ci/test_prepare_local_restore_dump.py'
+      - 'scripts/ci/test_backup_restore_static.py'
+      - 'scripts/ci/supabase-backup-restore-rehearsal.sh'
+      - 'supabase/ops/bbk-backup-reader-provision.sql'
+      - 'supabase/GITHUB-ACTIONS-BACKUP-RESTORE-RUNBOOK.md'
+      - '.github/workflows/bbk-supabase-backup-restore.yml'
+      - '.github/workflows/bbk-storage-backup-restore.yml'
+      - 'scripts/ci/run-bbk-storage-backup-restore.sh'
+      - 'scripts/ci/prepare-local-bbk-storage-restore-target.mjs'
       - 'scripts/import-public-snapshot.mjs'
       - 'scripts/test-public-snapshot-import.mjs'
       - 'app/api/internal/editorial-outbox/route.ts'
       - 'lib/editorial/auth-outbox-operation.ts'
       - 'scripts/test-editorial-auth-outbox.mjs'
+      - 'scripts/test-bbk-storage-backup-policy.mjs'
+      - 'scripts/ci/backup-bbk-storage-objects.mjs'
+      - 'scripts/ci/restore-bbk-storage-objects.mjs'
       - 'lib/editorial/outbox-cron.mjs'
       - 'scripts/test-editorial-outbox-cron.mjs'
       - 'package.json'
@@ -43,7 +83,7 @@ concurrency:
 jobs:
   isolated-rehearsal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +93,25 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Install PostgreSQL client for isolated Supabase Local Stack
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client
+      - name: Rehearse current production baseline on native Supabase Local Stack
+        env:
+          DO_NOT_TRACK: "1"
+          SUPABASE_TELEMETRY_DISABLED: "1"
+        run: bash scripts/ci/run-production-native-rehearsal.sh
+      - name: Validate manual backup and restore workflow wiring
+        run: |
+          python3 scripts/ci/test_backup_restore_static.py
+          bash -n scripts/ci/run-bbk-storage-backup-restore.sh
+      - name: Test read-only PostgreSQL 17 logical dump and local restore
+        run: |
+          python3 scripts/ci/test_prepare_local_restore_dump.py
+          bash -n scripts/ci/supabase-backup-restore-rehearsal.sh
+          bash -n scripts/ci/test-readonly-pg-dump-rehearsal.sh
+          bash scripts/ci/test-readonly-pg-dump-rehearsal.sh
       - name: Test consolidated production schema in isolated PGlite
         run: npm run test:production:migration
       - name: Test public snapshot importer guards and 14/2/11 manifest
