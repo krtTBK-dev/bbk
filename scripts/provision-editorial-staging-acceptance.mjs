@@ -95,6 +95,32 @@ async function ensurePerson(person, chiefClient = null) {
     }
     return { ...(await signIn(person)), invitation, role };
   }
+
+  // A prior staging acceptance can leave the dedicated Chief test identity with
+  // an accepted invitation/profile/audit but without its RBAC row. Recover only
+  // through the narrowly scoped, service_role-only database RPC. That RPC
+  // verifies the fixed test identity, accepted invitation, profile, immutable
+  // onboarding audit and single-Chief invariant; it refuses conflicting roles.
+  if (user && invitation?.status === 'accepted' && person.role === 'chief_editor') {
+    if (person.email !== 'bbk_chief_test@gmail.com') {
+      throw new Error('Accepted Chief invitation is not the dedicated staging fixture; operator review required.');
+    }
+    const { data: restored, error: restoreError } = await admin.rpc(
+      'bbk_restore_staging_orphaned_chief_fixture',
+      { p_email: person.email },
+    );
+    if (restoreError?.code === '55000' &&
+        /Another active Chief Editor prevents fixture recovery/.test(restoreError.message ?? '')) {
+      throw new Error('The accepted Chief test invitation is orphaned, but a different active Chief Editor occupies the single Chief slot. Recovery was refused and no role was changed; operator review is required.');
+    }
+    check(restoreError, 'Guarded orphaned Chief fixture recovery');
+    role = await roleFor(user.id);
+    if (restored?.restored !== true || role?.role !== 'chief_editor' || role.status !== 'active') {
+      throw new Error('Guarded Chief fixture recovery did not produce the expected active role.');
+    }
+    return { ...(await signIn(person)), invitation, role };
+  }
+
   if (user && !invitation) throw new Error(`Existing ${person.role} Auth user has no matching invitation; operator review required.`);
   if (!invitation) {
     if (person.role === 'chief_editor') {
