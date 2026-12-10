@@ -2612,27 +2612,50 @@ WHERE NOT EXISTS (
 CREATE FUNCTION public.bbk_storage_policy_ready()
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog
 AS $function$
-  SELECT pg_catalog.count(*)=4 AND pg_catalog.bool_and(
-    p.roles=ARRAY['authenticated']::name[]
-    AND CASE p.policyname
-      WHEN 'bbk_newsroom_media_editor_select' THEN
-        p.cmd='SELECT' AND p.qual LIKE '%bucket_id = ''newsroom-media''%' AND p.qual LIKE '%is_bbk_editor%'
-      WHEN 'bbk_newsroom_media_editor_insert' THEN
-        p.cmd='INSERT' AND p.with_check LIKE '%bucket_id = ''newsroom-media''%'
-        AND p.with_check LIKE '%is_bbk_editor%' AND p.with_check LIKE '%owner_id%'
-      WHEN 'bbk_newsroom_media_editor_update' THEN
-        p.cmd='UPDATE' AND p.qual LIKE '%is_bbk_editor%' AND p.with_check LIKE '%is_bbk_editor%'
-      WHEN 'bbk_newsroom_media_editor_delete' THEN
-        p.cmd='DELETE' AND p.qual LIKE '%is_bbk_editor%'
-      ELSE false
-    END
+  (
+    SELECT pg_catalog.count(*) = 4
+    FROM pg_catalog.pg_policies AS all_policies
+    WHERE all_policies.schemaname='storage'
+      AND all_policies.tablename='objects'
   )
-  FROM pg_catalog.pg_policies AS p
-  WHERE p.schemaname='storage' AND p.tablename='objects'
-    AND p.policyname IN (
-      'bbk_newsroom_media_editor_select','bbk_newsroom_media_editor_insert',
-      'bbk_newsroom_media_editor_update','bbk_newsroom_media_editor_delete'
-    );
+  AND (
+    SELECT pg_catalog.count(*) = 4
+       AND pg_catalog.coalesce(pg_catalog.bool_and(
+         p.permissive='PERMISSIVE'
+         AND p.roles=ARRAY['authenticated']::name[]
+         AND CASE p.policyname
+           WHEN 'bbk_newsroom_media_editor_select' THEN
+             p.cmd='SELECT'
+             AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.qual LIKE '%is_bbk_editor%'
+             AND p.with_check IS NULL
+           WHEN 'bbk_newsroom_media_editor_insert' THEN
+             p.cmd='INSERT' AND p.qual IS NULL
+             AND p.with_check LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.with_check LIKE '%is_bbk_editor%'
+             AND p.with_check LIKE '%owner_id%'
+             AND p.with_check LIKE '%auth.uid%'
+           WHEN 'bbk_newsroom_media_editor_update' THEN
+             p.cmd='UPDATE'
+             AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.qual LIKE '%is_bbk_editor%'
+             AND p.with_check LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.with_check LIKE '%is_bbk_editor%'
+           WHEN 'bbk_newsroom_media_editor_delete' THEN
+             p.cmd='DELETE'
+             AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.qual LIKE '%is_bbk_editor%'
+             AND p.with_check IS NULL
+           ELSE false
+         END
+       ), false)
+    FROM pg_catalog.pg_policies AS p
+    WHERE p.schemaname='storage' AND p.tablename='objects'
+      AND p.policyname IN (
+        'bbk_newsroom_media_editor_select','bbk_newsroom_media_editor_insert',
+        'bbk_newsroom_media_editor_update','bbk_newsroom_media_editor_delete'
+      )
+  );
 $function$;
 ALTER FUNCTION public.bbk_storage_policy_ready() OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.bbk_storage_policy_ready() FROM PUBLIC,anon,authenticated,service_role;
