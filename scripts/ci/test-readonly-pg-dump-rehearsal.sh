@@ -59,11 +59,15 @@ export PGPASSFILE="$LOCAL_PGPASS"
 
 # Install the same production RLS event-trigger function used by the live
 # project, then build a tiny disposable application schema with RLS enabled.
-psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
-  --file "$ROOT/scripts/ci/bbk-production-local-platform-fixture.sql" \
-  >"$LOG_ROOT/rls-fixture.log" 2>&1
+if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+    --file "$ROOT/scripts/ci/bbk-production-local-platform-fixture.sql" \
+    >"$LOG_ROOT/rls-fixture.log" 2>&1; then
+  printf 'Local RLS platform fixture failed; safe PostgreSQL diagnostics follow.\n' >&2
+  show_sql_diagnostic "$LOG_ROOT/rls-fixture.log" >&2
+  exit 30
+fi
 
-psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/setup.sql.log" 2>&1
+if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/setup.sql.log" 2>&1
 CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
 CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
 
@@ -91,6 +95,11 @@ VALUES (1,'projection-row');
 CREATE POLICY backup_probe_deny_all ON public.backup_probe
   FOR SELECT TO PUBLIC USING (false);
 SQL
+then
+  printf 'Local pg_dump fixture setup failed; safe PostgreSQL diagnostics follow.\n' >&2
+  show_sql_diagnostic "$LOG_ROOT/setup.sql.log" >&2
+  exit 31
+fi
 
 # Exercise the exact one-time provisioning SQL against the disposable Supabase
 # Local Stack. The placeholder is replaced only in a runner-local test copy.
@@ -107,17 +116,26 @@ p = pathlib.Path(sys.argv[2])
 p.write_text(source)
 p.chmod(0o600)
 PY
-psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
-  --file "$LOCAL_DIR/provision-backup-reader.sql" \
-  >"$LOG_ROOT/provision-backup-reader.log" 2>&1
+if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+    --file "$LOCAL_DIR/provision-backup-reader.sql" \
+    >"$LOG_ROOT/provision-backup-reader.log" 2>&1; then
+  printf 'Local backup-reader provisioning SQL failed; safe PostgreSQL diagnostics follow.\n' >&2
+  show_sql_diagnostic "$LOG_ROOT/provision-backup-reader.log" >&2
+  exit 32
+fi
 
-psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/future-default-privileges.log" 2>&1
+if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/future-default-privileges.log" 2>&1
 CREATE TABLE public.backup_future_probe (
   id integer PRIMARY KEY,
   payload text NOT NULL
 );
 INSERT INTO public.backup_future_probe(id,payload) VALUES (1,'future-default-grant');
 SQL
+then
+  printf 'Local future default-privilege probe failed; safe PostgreSQL diagnostics follow.\n' >&2
+  show_sql_diagnostic "$LOG_ROOT/future-default-privileges.log" >&2
+  exit 33
+fi
 
 printf '127.0.0.1:54322:postgres:bbk_backup_reader:local-only-test-password-not-for-production\n' >"$READER_PGPASS"
 chmod 600 "$READER_PGPASS"
