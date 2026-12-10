@@ -15,21 +15,15 @@ DECLARE
     'public_editorial_categories','public_site_content','public_editorial_articles'
   ];
   expected_public_policies text[] := ARRAY[
-    'editorial_categories_chief_editor_read',
-    'editorial_site_content_chief_editor_read',
-    'editorial_roles_self_read',
-    'editorial_articles_chief_editor_read',
-    'editorial_media_chief_editor',
-    'editorial_reviews_chief_editor_read',
     'editorial_roles_self_or_editor_read',
-    'editorial_profiles_self_or_editor_read',
-    'editorial_invitations_editor_read',
-    'editorial_role_audit_editor_read',
     'editorial_articles_editor_or_owner_read',
     'editorial_reviews_editor_or_owner_read',
     'editorial_media_editor_only',
     'editorial_categories_editor_read',
     'editorial_site_content_editor_read',
+    'editorial_profiles_self_or_editor_read',
+    'editorial_invitations_editor_read',
+    'editorial_role_audit_editor_read',
     'editorial_complaints_editor_read',
     'editorial_complaint_communications_editor_read'
   ];
@@ -92,7 +86,7 @@ BEGIN
   WHERE p.schemaname = 'public'
     AND p.policyname = ANY(expected_public_policies);
   IF v_count <> pg_catalog.cardinality(expected_public_policies) THEN
-    RAISE EXCEPTION 'Expected % public editorial policies, found %',
+    RAISE EXCEPTION 'Expected % final public editorial policies after RBAC replacement, found %',
       pg_catalog.cardinality(expected_public_policies), v_count;
   END IF;
 
