@@ -119,12 +119,14 @@ This workflow does not apply production SQL, modify Auth/Storage, or deploy the 
 
 ## Current evidence and blockers
 
-- Native Supabase Local Stack rehearsal of the current production baseline passed on GitHub Actions run [48481074564](https://github.com/krtTBK-dev/bbk/actions/runs/48481074564). That was a schema rehearsal, not a backup/restore from production.
-- A dedicated local PostgreSQL 17.12 dump/restore regression test is included in the production rehearsal CI. It checks the NOLOGIN-to-LOGIN split, RLS bypass only for reads, rejection of INSERT and SET ROLE, the portable-dump filter, restoration of schemas/data/ACLs/RLS trigger, and future public/private default grants. The sanitizer has independent positive and negative tests; unknown platform-default-ACL owners fail closed.
-- The production backup principal has **not** been created. No password or GitHub secret has been provisioned.
-- The manual backup workflow has **not** been dispatched against production. No production dump, production-origin restore, encrypted artifact, offline decryption or independent restore has been performed. The backup-reader role is still NOLOGIN/not provisioned in production; GitHub Environment secret/reviewer configuration remains unverified.
-- Non-empty Auth/Storage/large-object data is intentionally unsupported by this workflow; it must fail before dumping.
+- Latest full production rehearsal CI passed on GitHub Actions run [48509910654](https://github.com/krtTBK-dev/bbk/actions/runs/48509910654), commit `349f6e00ade3b7534ff297e8c4c952913d607f37`. It passed native Supabase Local Stack baseline + four local Storage policies + readiness, PostgreSQL 17.12 dump/restore regression, PGlite, 14/2/11 importer, outbox and TypeScript.
+- PostgreSQL 17 role-attribute regression passed: a non-superuser with `CREATEROLE+BYPASSRLS` can create a child role with BYPASSRLS; a CREATEROLE role without BYPASSRLS cannot. Production role attributes were checked read-only and match the positive case; this test did not modify production.
+- The PostgreSQL 17.12 dump/restore regression uses disposable synthetic rows. It verifies RLS reads, denied INSERT/SET ROLE, portable default-ACL filtering, restore of schema/data/ACL/RLS trigger and future public/private defaults. It is not a dump from production and does not prove offline decryption.
+- The production backup principal has **not** been created or activated. No production password, database URI secret or GitHub Environment secret has been provisioned.
+- The manual backup workflow has **not** been dispatched against production. No production dump, encrypted production artifact, offline decryption or production-origin restore has been performed.
+- The backup workflow is a one-time **pre-baseline** gate and fails closed if it sees any Auth user, Storage bucket/object or PostgreSQL large object. It is not a continuous post-launch backup system.
 - Storage object bytes, Auth state beyond the zero-user gate, project-level Auth settings, Edge Functions, secrets, DNS and Cloudflare configuration are not covered.
+- The workflow dispatch file is not yet on `main`; draft PR #6 adds the one-file manual-only trigger pinned to the CI-tested implementation SHA. PR #6 requires independent review/merge and GitHub Environment configuration before dispatch.
 - No production SQL, Auth configuration, Storage policy, Worker or main branch has been changed.
 
 ## Technical references
