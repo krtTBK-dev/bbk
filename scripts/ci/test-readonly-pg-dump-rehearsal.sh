@@ -162,6 +162,14 @@ if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   exit 32
 fi
 
+stage="assert provisioning leaves backup reader NOLOGIN"
+reader_login_before="$(psql "$DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 \\
+  -c "SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader'")"
+[[ "$reader_login_before" == 'f' ]] || {
+  printf 'Provisioning must leave bbk_backup_reader NOLOGIN until separate operator activation.\\n' >&2
+  exit 37
+}
+
 stage="verify future default privileges"
 if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/future-default-privileges.log" 2>&1
 CREATE TABLE public.backup_future_probe (
@@ -359,6 +367,7 @@ reader_restore_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_rea
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
 [[ "$reader_restore_count" == '2' ]]
 
+printf 'PASS: provisioning created bbk_backup_reader as NOLOGIN before separate local test activation.\n'
 printf 'PASS: PostgreSQL 17.12 pg_dump used bbk_backup_reader without SET ROLE postgres.\n'
 printf 'PASS: BYPASSRLS read-only principal exported RLS-protected rows and rejected INSERT/SET ROLE.\n'
 printf 'PASS: reader called the narrow platform inventory function without direct Auth/Storage schema access.\n'
