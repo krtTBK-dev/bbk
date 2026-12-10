@@ -22,6 +22,7 @@ try {
     CREATE ROLE anon NOLOGIN;
     CREATE ROLE authenticated NOLOGIN;
     CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    CREATE ROLE bbk_backup_reader NOLOGIN NOINHERIT BYPASSRLS;
     CREATE ROLE supabase_storage_admin NOLOGIN;
     CREATE SCHEMA auth;
     CREATE SCHEMA storage;
@@ -55,6 +56,8 @@ try {
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
     ALTER TABLE storage.objects OWNER TO supabase_storage_admin;
     GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, supabase_storage_admin;
+    CREATE FUNCTION storage.allow_only_operation(text) RETURNS boolean LANGUAGE sql STABLE AS $function$ SELECT true $function$;
+    GRANT EXECUTE ON FUNCTION storage.allow_only_operation(text) TO authenticated;
     SET ROLE supabase_storage_admin;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
   `);
@@ -79,6 +82,8 @@ try {
     assert.ok(row, `required production table exists: ${table}`);
     assert.equal(row.relrowsecurity, true, `RLS enabled: ${table}`);
   }
+  assert.equal((await db.query("SELECT pg_catalog.has_schema_privilege('bbk_backup_reader','bbk_internal','USAGE')")).rows[0].has_schema_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_schema_privilege('bbk_backup_reader','bbk_public_projection','USAGE')")).rows[0].has_schema_privilege, true);
   const manifest = (await db.query("SELECT id FROM public.editorial_install_manifest")).rows;
   assert.deepEqual(manifest, [{ id: 'bbk_editorial_production_baseline' }]);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_categories")).rows[0].n, 11);
@@ -98,26 +103,10 @@ try {
   assert.equal((await db.query("SELECT pg_catalog.has_sequence_privilege('service_role','public.editorial_complaint_notification_outbox_id_seq','USAGE')")).rows[0].has_sequence_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.claim_editorial_complaint_notification_outbox(bigint)','EXECUTE')")).rows[0].has_function_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.claim_editorial_complaint_notification_outbox(bigint)','EXECUTE')")).rows[0].has_function_privilege, true);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_trigger WHERE tgname='editorial_complaint_notification_after_insert' AND NOT tgisinternal")).rows[0].n, 1);
   assert.equal((await db.query("SELECT public.bbk_storage_policy_ready() AS ready")).rows[0].ready, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.bbk_storage_policy_ready()','EXECUTE')")).rows[0].has_function_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.bbk_storage_policy_ready()','EXECUTE')")).rows[0].has_function_privilege, true);
-
-  await db.exec(`
-    CREATE POLICY bbk_newsroom_media_editor_select ON storage.objects FOR SELECT TO authenticated
-      USING (bucket_id='newsroom-media' AND public.is_bbk_editor());
-    CREATE POLICY bbk_newsroom_media_editor_insert ON storage.objects FOR INSERT TO authenticated
-      WITH CHECK (bucket_id='newsroom-media' AND public.is_bbk_editor() AND owner_id=(SELECT auth.uid()::text));
-    CREATE POLICY bbk_newsroom_media_editor_update ON storage.objects FOR UPDATE TO authenticated
-      USING (bucket_id='newsroom-media' AND public.is_bbk_editor())
-      WITH CHECK (bucket_id='newsroom-media' AND public.is_bbk_editor());
-    CREATE POLICY bbk_newsroom_media_editor_delete ON storage.objects FOR DELETE TO authenticated
-      USING (bucket_id='newsroom-media' AND public.is_bbk_editor());
-    RESET ROLE;
-  `);
-  await db.exec('SET ROLE service_role');
-  const storageReady = (await db.query('SELECT public.bbk_storage_policy_ready() AS ready')).rows[0].ready;
-  await db.exec('RESET ROLE');
-  assert.equal(storageReady, true, 'production release readiness probe verifies all four reviewed Storage policies');
 
   await db.exec(`
     INSERT INTO public.editorial_complaints
@@ -131,10 +120,46 @@ try {
     FROM public.editorial_complaint_notification_outbox q
     JOIN public.editorial_complaints c ON c.id=q.complaint_id
   `)).rows;
-  assert.equal(queuedComplaint.length, 1, 'complaint insert creates exactly one notification outbox row');
+  assert.equal(queuedComplaint.length, 1, 'complaint insert creates exactly one outbox row');
   assert.equal(queuedComplaint[0].state, 'pending');
   assert.equal(queuedComplaint[0].attempts, 0);
   assert.match(queuedComplaint[0].reference_number, /^BBK-[0-9]{4}-[0-9]{8}$/);
+
+  await db.exec(`
+    CREATE POLICY bbk_newsroom_media_editor_select ON storage.objects FOR SELECT TO authenticated
+      USING (bucket_id='newsroom-media' AND public.is_bbk_editor());
+    CREATE POLICY bbk_newsroom_media_editor_insert ON storage.objects FOR INSERT TO authenticated
+      WITH CHECK (bucket_id='newsroom-media' AND public.is_bbk_editor() AND owner_id=(SELECT auth.uid()::text));
+    CREATE POLICY bbk_newsroom_media_editor_update ON storage.objects FOR UPDATE TO authenticated
+      USING (bucket_id='newsroom-media' AND public.is_bbk_editor())
+      WITH CHECK (bucket_id='newsroom-media' AND public.is_bbk_editor());
+    CREATE POLICY bbk_newsroom_media_editor_delete ON storage.objects FOR DELETE TO authenticated
+      USING (bucket_id='newsroom-media' AND public.is_bbk_editor());
+    CREATE POLICY bbk_newsroom_media_backup_list ON storage.objects FOR SELECT TO authenticated
+      USING (
+        bucket_id='newsroom-media'
+        AND storage.allow_only_operation('object.list')
+        AND (SELECT auth.uid()) IS NOT NULL
+        AND COALESCE((SELECT auth.jwt()->'app_metadata'->>'bbk_storage_backup'),'false')='true'
+        AND COALESCE((SELECT auth.jwt()->>'is_anonymous'),'true')='false'
+      );
+    RESET ROLE;
+  `);
+  await db.exec('SET ROLE service_role');
+  const storageReady = (await db.query('SELECT public.bbk_storage_policy_ready() AS ready')).rows[0].ready;
+  await db.exec('RESET ROLE');
+  assert.equal(storageReady, true, 'production release readiness probe verifies all five reviewed Storage policies');
+
+  await db.exec(`
+    CREATE POLICY bbk_unexpected_extra_policy ON storage.objects
+      FOR SELECT TO anon USING (true);
+    SET ROLE service_role;
+  `);
+  const extraPolicyReady = (await db.query('SELECT public.bbk_storage_policy_ready() AS ready')).rows[0].ready;
+  await db.exec('RESET ROLE');
+  assert.equal(extraPolicyReady, false, 'readiness must fail closed when an unreviewed sixth Storage policy exists');
+  await db.exec('DROP POLICY bbk_unexpected_extra_policy ON storage.objects');
+
   await db.exec(`
     INSERT INTO public.editorial_articles(id,slug,status,published_at,payload)
     VALUES ('prod-smoke','prod-smoke','published',pg_catalog.now(),
@@ -145,6 +170,7 @@ try {
   assert.equal(projected.reporterName, 'Meja Berita BBK');
   console.log('PASS production baseline installs current RBAC, public projection/byline, complaints and homepage schema');
   console.log('PASS production baseline enables RLS on all public tables and keeps Storage ACL/policies untouched');
+  console.log('PASS production baseline preserves future no-login BYPASSRLS backup-reader access to both private application schemas');
   console.log('PASS production baseline statically pins the audited RLS event-trigger preflight and excludes staging-only cleanup code');
 } finally {
   await db.close();
