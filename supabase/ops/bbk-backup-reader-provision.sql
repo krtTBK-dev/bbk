@@ -1,8 +1,9 @@
 -- BBK read-only logical-backup principal.
 -- Run manually in Supabase SQL Editor as the database administrator only
--- after CTO/DBA approval. Replace the password placeholder with a unique,
--- high-entropy value; store the matching Session Pooler URI only as a GitHub
--- Environment secret. Never commit the actual password.
+-- after CTO/DBA approval. This script creates the role as NOLOGIN and stores
+-- no password. Activate LOGIN and set its unique high-entropy password later
+-- in an approved interactive psql session using \password; never put a
+-- password in this SQL file, a query history, a shell argument, or GitHub.
 --
 -- This principal is intentionally BYPASSRLS so pg_dump cannot produce an
 -- incomplete snapshot from RLS-filtered rows. It is NOT a superuser and has
@@ -76,15 +77,14 @@ REVOKE ALL ON FUNCTION bbk_internal.bbk_backup_platform_inventory()
   FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE ROLE bbk_backup_reader
-  LOGIN
+  NOLOGIN
   NOINHERIT
   BYPASSRLS
   NOSUPERUSER
   NOCREATEDB
   NOCREATEROLE
   NOREPLICATION
-  CONNECTION LIMIT 2
-  PASSWORD 'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD';
+  CONNECTION LIMIT 2;
 
 GRANT CONNECT ON DATABASE postgres TO bbk_backup_reader;
 
@@ -147,9 +147,9 @@ BEGIN
   FROM pg_catalog.pg_roles
   WHERE rolname = 'bbk_backup_reader';
 
-  IF NOT r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
+  IF r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
      OR r.rolreplication OR NOT r.rolbypassrls OR r.rolinherit THEN
-    RAISE EXCEPTION 'backup-reader role flags differ from LOGIN NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION';
+    RAISE EXCEPTION 'backup-reader must remain NOLOGIN NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION until separately activated';
   END IF;
 
   IF pg_catalog.pg_has_role(r.oid, 'postgres'::regrole, 'MEMBER')
