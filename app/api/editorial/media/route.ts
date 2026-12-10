@@ -98,12 +98,12 @@ async function createOrReplaceEditorialMedia(request: Request) {
     const replacement = await replaceEditorialMedia({
       readOriginal: () => supabase.storage.from(mediaBucket).download(path),
       replaceObject: () => supabase.storage.from(mediaBucket).update(path, file, {
-        contentType: file.type, cacheControl: '31536000',
+        contentType: file.type, cacheControl: '3600',
       }),
       persistMetadata: async () => await supabase.from('editorial_media')
         .update({ payload: saved }).eq('id', replaceId).is('deleted_at', null).select('id').maybeSingle(),
       restoreObject: (original) => supabase.storage.from(mediaBucket).update(path, original, {
-        contentType: original.type || file.type, cacheControl: '31536000',
+        contentType: original.type || file.type, cacheControl: '3600',
       }),
       restoreMetadata: async () => {
         const result = await supabase.from('editorial_media')
@@ -127,7 +127,7 @@ async function createOrReplaceEditorialMedia(request: Request) {
 
   const path = `editorial/${crypto.randomUUID()}.${uploadTypes[file.type]}`;
   const { error: uploadError } = await supabase.storage.from(mediaBucket).upload(path, file, {
-    contentType: file.type, cacheControl: '31536000', upsert: false,
+    contentType: file.type, cacheControl: '3600', upsert: false,
   });
   if (uploadError) return NextResponse.json({ error: 'Storage tidak tersedia untuk memuat naik fail.' }, { status: 503 });
 
