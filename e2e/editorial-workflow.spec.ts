@@ -127,7 +127,14 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await displayNameField.fill(testDisplayName);
     const profileSave = page.waitForResponse((response) => response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Simpan profil' }).click();
-    expect((await profileSave).ok()).toBeTruthy();
+    const profileSaveResponse = await profileSave;
+    const profileSaveBody = await profileSaveResponse.json().catch(() => ({})) as { code?: string; error?: string; profile?: { displayName?: string } };
+    expect(
+      profileSaveResponse.ok(),
+      `Profile API returned HTTP ${profileSaveResponse.status()}: ${profileSaveBody.code ?? 'NO_CODE'} ${profileSaveBody.error ?? ''}`,
+    ).toBeTruthy();
+    expect(profileSaveBody.code).toBe('SAVED');
+    expect(profileSaveBody.profile?.displayName).toBe(testDisplayName);
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
     await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
     await displayNameField.fill(originalDisplayName);
@@ -282,8 +289,14 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const submitForReview = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Hantar untuk semakan' }).click();
     const submitted = await submitForReview;
-    expect(submitted.ok()).toBeTruthy();
-    expect((await submitted.json()).article.status).toBe('pending_review');
+    const submittedBody = await submitted.json().catch(() => ({})) as {
+      code?: string; error?: string; article?: { status?: string };
+    };
+    expect(
+      submitted.ok(),
+      `Article submission API returned HTTP ${submitted.status()}: ${submittedBody.code ?? 'NO_CODE'} ${submittedBody.error ?? ''}`,
+    ).toBeTruthy();
+    expect(submittedBody.article?.status).toBe('pending_review');
     await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
 
     await page.reload();
