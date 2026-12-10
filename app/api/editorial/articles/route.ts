@@ -19,7 +19,21 @@ export async function GET() {
       : supabase.from('public_editorial_articles').select(publicColumns).order('published_at', { ascending: false });
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: 'Tidak dapat memuat kandungan editorial.' }, { status: 503 });
-    const articles = (data ?? []).map((row: any) => ({ ...row.payload, id: row.id, slug: row.slug, status: row.status ?? 'published', publishedAt: row.published_at }));
+    const articles = (data ?? []).map((row: any) => {
+      // Postgres stores an unpublished article's timestamp as SQL NULL. Keep
+      // optional TypeScript date properties absent rather than emitting null,
+      // which the strict article-write validator correctly rejects.
+      const payload = { ...row.payload };
+      const publishedAt = row.published_at ?? (typeof payload.publishedAt === 'string' ? payload.publishedAt : undefined);
+      delete payload.publishedAt;
+      return {
+        ...payload,
+        id: row.id,
+        slug: row.slug,
+        status: row.status ?? 'published',
+        ...(typeof publishedAt === 'string' && publishedAt ? { publishedAt } : {}),
+      };
+    });
     return NextResponse.json({ articles, source: editor ? 'supabase-editorial' : 'supabase-public' }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'Supabase belum dikonfigurasi.' }, { status: 503 });
