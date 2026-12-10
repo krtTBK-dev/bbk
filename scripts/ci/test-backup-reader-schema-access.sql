@@ -49,7 +49,7 @@ BEGIN
     SELECT 1
     FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-    WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection','auth','storage')
+    WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
       AND p.prosecdef
       AND pg_catalog.has_function_privilege('bbk_backup_reader',p.oid,'EXECUTE')
   ) THEN
