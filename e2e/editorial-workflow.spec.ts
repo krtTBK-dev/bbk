@@ -76,7 +76,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/);
+    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
     await expect(page.getByText('Log masuk sebagai')).toBeVisible();
   }
 
@@ -139,7 +139,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
 
     // Re-authenticate and approve the submitted article.
     await page.getByRole('button', { name: 'Log keluar' }).click();
-    await expect(page).toHaveURL(/\\/login/);
+    await expect(page).toHaveURL(/\/login/);
     await signIn();
     await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
