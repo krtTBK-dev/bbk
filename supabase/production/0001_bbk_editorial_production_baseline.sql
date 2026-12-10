@@ -809,6 +809,13 @@ WHERE b.id = 'newsroom-media';
 CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
 REVOKE ALL ON SCHEMA bbk_public_projection FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA bbk_public_projection TO anon, authenticated;
+DO $backup_reader_projection_schema_access$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA bbk_public_projection TO bbk_backup_reader';
+  END IF;
+END;
+$backup_reader_projection_schema_access$;
 CREATE TABLE bbk_public_projection.articles (
   id text PRIMARY KEY,
   slug text NOT NULL,
@@ -2266,6 +2273,13 @@ GRANT EXECUTE ON FUNCTION public.bbk_set_chief_editor_status(uuid,text,text) TO 
 CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
 REVOKE ALL ON SCHEMA bbk_internal FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA bbk_internal TO authenticated, service_role;
+DO $backup_reader_internal_schema_access$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
+  END IF;
+END;
+$backup_reader_internal_schema_access$;
 DO $move_definers$
 DECLARE
   f record;
