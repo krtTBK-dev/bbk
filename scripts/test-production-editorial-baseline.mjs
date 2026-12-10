@@ -56,6 +56,8 @@ try {
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
     ALTER TABLE storage.objects OWNER TO supabase_storage_admin;
     GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, supabase_storage_admin;
+    CREATE FUNCTION storage.allow_only_operation(text) RETURNS boolean LANGUAGE sql STABLE AS $ SELECT true $;
+    GRANT EXECUTE ON FUNCTION storage.allow_only_operation(text) TO authenticated;
     SET ROLE supabase_storage_admin;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
   `);
@@ -133,12 +135,20 @@ try {
       WITH CHECK (bucket_id='newsroom-media' AND public.is_bbk_editor());
     CREATE POLICY bbk_newsroom_media_editor_delete ON storage.objects FOR DELETE TO authenticated
       USING (bucket_id='newsroom-media' AND public.is_bbk_editor());
+    CREATE POLICY bbk_newsroom_media_backup_list ON storage.objects FOR SELECT TO authenticated
+      USING (
+        bucket_id='newsroom-media'
+        AND storage.allow_only_operation('object.list')
+        AND (SELECT auth.uid()) IS NOT NULL
+        AND COALESCE((SELECT auth.jwt()->'app_metadata'->>'bbk_storage_backup'),'false')='true'
+        AND COALESCE((SELECT auth.jwt()->>'is_anonymous'),'true')='false'
+      );
     RESET ROLE;
   `);
   await db.exec('SET ROLE service_role');
   const storageReady = (await db.query('SELECT public.bbk_storage_policy_ready() AS ready')).rows[0].ready;
   await db.exec('RESET ROLE');
-  assert.equal(storageReady, true, 'production release readiness probe verifies all four reviewed Storage policies');
+  assert.equal(storageReady, true, 'production release readiness probe verifies all five reviewed Storage policies');
 
   await db.exec(`
     CREATE POLICY bbk_unexpected_extra_policy ON storage.objects
@@ -147,7 +157,7 @@ try {
   `);
   const extraPolicyReady = (await db.query('SELECT public.bbk_storage_policy_ready() AS ready')).rows[0].ready;
   await db.exec('RESET ROLE');
-  assert.equal(extraPolicyReady, false, 'readiness must fail closed when an unreviewed fifth Storage policy exists');
+  assert.equal(extraPolicyReady, false, 'readiness must fail closed when an unreviewed sixth Storage policy exists');
   await db.exec('DROP POLICY bbk_unexpected_extra_policy ON storage.objects');
 
   await db.exec(`
