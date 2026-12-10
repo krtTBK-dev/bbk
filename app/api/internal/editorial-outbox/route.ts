@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 import { createEmailSender, getEmailProviderConfiguration, EmailProviderConfigurationError } from '@/lib/editorial/email-provider';
-import { getOutboxFailure, performEditorialOutboxOperation, type EditorialInvitation, type EditorialOutboxRow, type InvitationDeliveryPayload } from '@/lib/editorial/auth-outbox-operation';
+import { getOutboxFailure, isConfirmedProviderRejection, performEditorialOutboxOperation, type EditorialInvitation, type EditorialOutboxRow, type InvitationDeliveryPayload } from '@/lib/editorial/auth-outbox-operation';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { getPublicSiteUrl } from '@/lib/site-url';
 import { applyOutboxInvitationScope, parseOutboxInvitationScope } from '@/lib/editorial/outbox-scope.mjs';
@@ -194,12 +194,12 @@ export async function POST(request: Request) {
       const failedAt = new Date();
       const update = {
         state: willRetry ? 'pending' : 'failed',
-        failure_code: !willRetry && emailDeliveryStarted && !failure.code.startsWith('provider_rejected_') ? 'delivery_ambiguous' : failure.code,
+        failure_code: !willRetry && emailDeliveryStarted && !isConfirmedProviderRejection(failure.code) ? 'delivery_ambiguous' : failure.code,
         next_attempt_at: willRetry ? new Date(failedAt.getTime() + retryDelayMs(row.attempts)).toISOString() : null,
         updated_at: failedAt.toISOString(),
         ...(willRetry ? {} : {
           delivery_payload: null,
-          ...(failure.code.startsWith('provider_rejected_') ? { delivery_started_at: null } : {}),
+          ...(isConfirmedProviderRejection(failure.code) ? { delivery_started_at: null } : {}),
         }),
       };
       const { data: transitioned, error: transitionError } = await admin.from('editorial_auth_outbox').update(update)
@@ -211,6 +211,125 @@ export async function POST(request: Request) {
       }
     }
   }
+  // A scoped invitation dispatch must not drain the unrelated complaint inbox.
+  if (scopedInvitationId === null) {
+    // Drain complaint notification work from the transactional database outbox.
+  const complaintNow = new Date();
+  const complaintStaleBefore = new Date(complaintNow.getTime() - LEASE_MS).toISOString();
+  const [complaintPendingResult, complaintStaleResult] = await Promise.all([
+    admin.from('editorial_complaint_notification_outbox')
+      .select('id,complaint_id,state,attempts,next_attempt_at,updated_at,delivery_started_at')
+      .eq('state', 'pending').lte('next_attempt_at', complaintNow.toISOString())
+      .order('id', { ascending: true }).limit(10),
+    admin.from('editorial_complaint_notification_outbox')
+      .select('id,complaint_id,state,attempts,next_attempt_at,updated_at,delivery_started_at')
+      .eq('state', 'processing').lt('updated_at', complaintStaleBefore)
+      .order('id', { ascending: true }).limit(10),
+  ]);
+  if (complaintPendingResult.error || complaintStaleResult.error) {
+    return NextResponse.json({ error: 'Antrean notifikasi aduan tidak dapat dibaca.' }, { status: 503 });
+  }
+
+  for (const candidate of [...(complaintPendingResult.data ?? []), ...(complaintStaleResult.data ?? [])]) {
+    const { data: claimResult, error: claimError } = await admin.rpc(
+      'claim_editorial_complaint_notification_outbox', { p_id: candidate.id },
+    );
+    if (claimError) {
+      return NextResponse.json({ error: 'Antrean notifikasi aduan tidak dapat dituntut dengan selamat.' }, { status: 503 });
+    }
+    if (!claimResult) continue;
+    const claim = claimResult as {
+      outcome?: string;
+      reclaimed?: boolean;
+      row?: {
+        id: number;
+        complaint_id: string;
+        state: string;
+        attempts: number;
+        updated_at: string;
+        delivery_started_at: string | null;
+      };
+    };
+    if (claim.outcome === 'failed_attempt_limit' || claim.outcome === 'failed_ambiguous_delivery') {
+      failed += 1;
+      continue;
+    }
+    if (claim.outcome !== 'claimed' || !claim.row || claim.row.state !== 'processing'
+        || typeof claim.row.updated_at !== 'string' || typeof claim.row.complaint_id !== 'string') {
+      return NextResponse.json({ error: 'Antrean notifikasi aduan memberikan tuntutan kerja tidak sah.' }, { status: 503 });
+    }
+
+    const row = claim.row;
+    const leaseToken = row.updated_at;
+    let emailDeliveryStarted = Boolean(row.delivery_started_at);
+    claimed += 1;
+    if (claim.reclaimed) reclaimed += 1;
+
+    try {
+      const { data: complaint, error: complaintError } = await admin.from('editorial_complaints')
+        .select('reference_number,name,contact,subject,message,created_at')
+        .eq('id', row.complaint_id).maybeSingle();
+      if (complaintError) throw { code: 'complaint_notification_source_transient', retryable: true };
+      if (!complaint) throw { code: 'complaint_notification_source_missing', retryable: false };
+
+      if (!row.delivery_started_at) {
+        const { data: started, error: startError } = await admin.from('editorial_complaint_notification_outbox')
+          .update({ delivery_started_at: new Date().toISOString() })
+          .eq('id', row.id).eq('state', 'processing').eq('updated_at', leaseToken)
+          .is('delivery_started_at', null).select('id').maybeSingle();
+        if (startError) throw { code: 'complaint_notification_start_transient', retryable: true };
+        emailDeliveryStarted = Boolean(started);
+        if (!emailDeliveryStarted) throw { code: 'complaint_notification_lease_lost', retryable: true };
+      }
+
+      await emailSender.sendComplaintNotification({
+        idempotencyKey: `bbk-complaint-notification-${row.id}`,
+        complaint: {
+          id: complaint.reference_number,
+          name: complaint.name,
+          contact: complaint.contact,
+          subject: complaint.subject,
+          message: complaint.message,
+          createdAt: complaint.created_at,
+        },
+      });
+
+      const completedAt = new Date().toISOString();
+      const { data: finished, error: finishError } = await admin.from('editorial_complaint_notification_outbox').update({
+        state: 'completed', completed_at: completedAt, updated_at: completedAt,
+        failure_code: null, next_attempt_at: null, delivery_started_at: null,
+      }).eq('id', row.id).eq('state', 'processing').eq('updated_at', leaseToken)
+        .select('id').maybeSingle();
+      if (finishError || !finished) throw { code: 'complaint_notification_finalize_transient', retryable: true };
+      completed += 1;
+    } catch (error) {
+      const failure = getOutboxFailure(error);
+      const willRetry = failure.retryable && row.attempts < MAX_ATTEMPTS;
+      const failedAt = new Date();
+      const update = {
+        state: willRetry ? 'pending' : 'failed',
+        failure_code: !willRetry && emailDeliveryStarted && !isConfirmedProviderRejection(failure.code)
+          ? 'delivery_ambiguous' : failure.code,
+        next_attempt_at: willRetry
+          ? new Date(failedAt.getTime() + retryDelayMs(row.attempts)).toISOString() : null,
+        updated_at: failedAt.toISOString(),
+        ...(willRetry ? {} : {
+          ...(isConfirmedProviderRejection(failure.code) ? { delivery_started_at: null } : {}),
+        }),
+      };
+      const { data: transitioned, error: transitionError } =
+        await admin.from('editorial_complaint_notification_outbox').update(update)
+          .eq('id', row.id).eq('state', 'processing').eq('updated_at', leaseToken)
+          .select('id').maybeSingle();
+      if (!transitionError && transitioned) {
+        if (willRetry) retryScheduled += 1;
+        else failed += 1;
+      }
+    }
+  }
+
+  }
+
   return NextResponse.json({
     claimed, reclaimed, completed, retryScheduled, failed,
   }, { headers: { 'Cache-Control': 'no-store' } });
