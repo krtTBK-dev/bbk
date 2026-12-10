@@ -121,21 +121,21 @@ psql "$READER_URL" -X -U bbk_backup_reader -v ON_ERROR_STOP=1 \
   --file "$ROOT/scripts/ci/assert-bbk-backup-reader.sql" \
   >"$LOG_ROOT/backup-role-guard.log" 2>&1
 
-reader_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
+reader_count="$(psql "$READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
 [[ "$reader_count" == '2' ]] || {
   printf 'Read-only backup principal did not export all RLS-protected rows.\n' >&2
   exit 22
 }
-future_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
+future_count="$(psql "$READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_future_probe')"
 [[ "$future_count" == '1' ]] || {
   printf 'Read-only backup principal did not receive default SELECT on future postgres-owned tables.\n' >&2
   exit 26
 }
-private_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
+private_count="$(psql "$READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM bbk_internal.backup_private_probe')"
-projection_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
+projection_count="$(psql "$READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM bbk_public_projection.backup_projection_probe')"
 [[ "$private_count" == '1' && "$projection_count" == '1' ]] || {
   printf 'Read-only backup principal did not receive SELECT on existing private BBK schemas.\n' >&2
