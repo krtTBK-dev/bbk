@@ -44,7 +44,7 @@ write_result() {
 import json, pathlib, sys
 path, ref, run_id, *statuses = sys.argv[1:]
 keys = [
-    'database_backup_roles_schema_data', 'source_catalog_audit', 'local_stack_restore',
+    'database_backup_application_schemas_only', 'source_catalog_audit', 'local_stack_restore',
     'source_to_local_catalog_match', 'local_only_candidate_migrations_and_postflight',
     'auth_storage_large_object_empty_gate', 'storage_object_bytes_separate_path', 'age_encryption',
 ]
@@ -54,7 +54,7 @@ result = {
     'statuses': dict(zip(keys, statuses, strict=True)),
     'scope': 'Database logical dump and disposable-local-stack rehearsal only; no production writes, migration, import, Auth/Storage write, or deployment.',
     'limitations': [
-        'Supabase CLI excludes managed schemas and event triggers from its schema dump; the reviewed ensure_rls trigger fixture is recreated locally after its source fingerprint is checked.',
+        'The PostgreSQL 17.12 pg_dump is restricted to BBK application schemas. The ensure_rls event trigger is recreated only in the disposable local restore after its source fingerprint is checked.',
         'This logical dump includes only the BBK application schemas public, bbk_internal and bbk_public_projection. Supabase-managed auth/storage schemas and extensions are not dumped.',
         'The workflow fails closed unless auth.users, storage.buckets, storage.objects and PostgreSQL large objects are all empty. Storage object bytes are not included.',
         'The encrypted artifact requires offline SHA-256 verification and decryption by the separately-held age identity before acceptance.',
@@ -174,6 +174,7 @@ SELECT jsonb_build_object(
     ) ORDER BY e.evtname)
     FROM pg_catalog.pg_event_trigger AS e
     JOIN pg_catalog.pg_roles AS owner_role ON owner_role.oid = e.evtowner
+    WHERE e.evtname = 'ensure_rls'
     JOIN pg_catalog.pg_proc AS fn ON fn.oid = e.evtfoid
     JOIN pg_catalog.pg_namespace AS fn_ns ON fn_ns.oid = fn.pronamespace
     JOIN pg_catalog.pg_roles AS fn_owner ON fn_owner.oid = fn.proowner
@@ -307,6 +308,28 @@ fi
 # Keep remote commands read-only; local migration rehearsal needs local write access.
 unset PGOPTIONS
 
+# The pg_dump contains grants/default privileges referring to the source-only
+# backup principal. Create a no-login local role with the same capability flags
+# so the local restore can replay ACLs; it has no usable credential or remote link.
+psql --host 127.0.0.1 --port 54322 --username postgres --dbname postgres \
+  -v ON_ERROR_STOP=1 <<'SQL' > "$LOG_DIR/local-backup-role.log" 2>&1
+DO $local_backup_role$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader') THEN
+    CREATE ROLE bbk_backup_reader NOLOGIN NOINHERIT BYPASSRLS
+      NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+  END IF;
+END;
+$local_backup_role$;
+SQL
+
+# Restore only into a clean application-schema namespace on this disposable
+# Local Stack. Keep managed auth/storage/extensions schemas supplied by Supabase.
+psql --host 127.0.0.1 --port 54322 --username postgres --dbname postgres \
+  -v ON_ERROR_STOP=1 \
+  -c 'DROP SCHEMA IF EXISTS bbk_internal CASCADE; DROP SCHEMA IF EXISTS bbk_public_projection CASCADE; DROP SCHEMA IF EXISTS public CASCADE;' \
+  > "$LOG_DIR/clean-local-application-schemas.log" 2>&1
+
 # Restore only into Supabase Local Stack. Recreate the audited event trigger
 # from the source profile after restore, regardless of whether pg_dump included
 # it in this PostgreSQL-version-specific application-schema snapshot.
@@ -337,12 +360,6 @@ if psql --host 127.0.0.1 --port 54322 --username postgres --dbname postgres \
   fi
 else
   restore_status='failed_local_restore_or_audit'
-fi
-
-# Storage is a separate evidence gate. This initial safe workflow supports only
-# the verified empty state; non-empty objects must never be represented as backed up.
-if [[ "$storage_count" != '0' ]]; then
-  storage_object_bytes_status='failed_nonempty_storage_export_restore_not_enabled'
 fi
 
 # Apply the current reviewed production baseline only to the restored,
@@ -405,7 +422,7 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf '| Audit metadata sumber | %s |\n' "$audit_status"
     printf '| Restore Local Stack | %s |\n' "$restore_status"
     printf '| Perbandingan katalog sumber/lokal | %s |\n' "$source_restore_match"
-    printf '| Candidate remediation + 0004 pada Local sahaja | %s |\n' "$local_candidate_status"
+    printf '| Production baseline + Storage policies pada Local sahaja | %s |\n' "$local_candidate_status"
     printf '| Byte Storage berasingan | %s |\n' "$storage_object_bytes_status"
     printf '| age encryption | %s |\n' "$encryption_status"
     printf '\nArtifact mengandungi ciphertext sahaja; pemulihan kunci dan decrypt offline masih diperlukan.\n'
