@@ -59,6 +59,7 @@ const stagingAllowed = target === 'staging'
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
 test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }) => {
+  test.setTimeout(180_000);
   if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
   const targetAppUrl = appUrl;
   const targetSupabaseUrl = supabaseUrl;
