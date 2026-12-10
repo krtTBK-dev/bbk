@@ -24,6 +24,10 @@ function parseHttpsUrl(name, value) {
   return parsed;
 }
 
+function headersForService(serviceKey) {
+  return { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
+}
+
 async function requestJson(url, options = {}) {
   let response;
   try { response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000), ...options }); }
@@ -60,7 +64,7 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
-  const serviceHeaders = { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` };
+  const serviceHeaders = headersForService(recoveryServiceKey);
   const fail = (message, status) => {
     failed = true;
     console.error(`RECOVERY FAILURE: ${message}${status ? ` (HTTP ${status})` : ''}.`);
@@ -264,10 +268,20 @@ async function main() {
     if (!roleResult.response.ok || !Array.isArray(roleResult.body) || !roleResult.body.some((row) => row.role === 'chief_editor')) {
       throw new Error('The authenticated E2E identity is not a Chief Editor in the selected non-production project.');
     }
-    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_media?select=id&limit=0`, {
-      headers: { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` },
+    // Verify the recovery credential against the exact service_role-only cleanup RPC.
+    // Its invalid-run-id guard raises SQLSTATE 22023 before any DELETE can execute.
+    // Do not probe editorial_media directly: service_role bypasses RLS, but still needs
+    // explicit table grants, and this workflow intentionally does not grant it table SELECT.
+    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/rpc/cleanup_editorial_staging_test_media`, {
+      method: 'POST',
+      headers: { ...headersForService(recoveryServiceKey), 'content-type': 'application/json' },
+      body: JSON.stringify({ p_run_id: 'bbk-e2e-preflight-invalid' }),
     });
-    if (!recoveryProbe.response.ok) throw new Error('The staging-only recovery key is not valid for the selected non-production project.');
+    if (recoveryProbe.response.status !== 400
+        || recoveryProbe.body?.code !== '22023'
+        || recoveryProbe.body?.message !== 'Staging E2E run id is invalid') {
+      throw new Error('The staging-only recovery credential could not reach the guarded cleanup RPC; no E2E writes were started.');
+    }
 
     if (recoveryOnly) {
       originalSiteContent = pendingRecovery.siteContent;
