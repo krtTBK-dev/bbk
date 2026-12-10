@@ -6,14 +6,14 @@
 
 **Branch operasi semasa:** `ops/bbk-native-production-rehearsal-20261210`
 
-**Commit rehearsal lulus:** `b2df03f403499aac7f22939e55955a4ec8a32664`
+**Commit rehearsal lulus:** `349f6e00ade3b7534ff297e8c4c952913d607f37`
 
 **Keputusan operasi:** **NO-GO buat masa ini.** Semakan live production dalam laporan ini hanya menggunakan query baca sahaja. Tiada DDL/SQL penulisan, provisioning role, perubahan Auth/Storage, Worker atau deployment production dijalankan.
 
 ## Ringkasan untuk keputusan CTO
 
 - Projek berada pada pelan Supabase Free; backup harian automatik/PITR tiada. Supabase mengesahkan manual CLI export masih tersedia. Backup custom BBK kini direka menggunakan PostgreSQL 17.12 `pg_dump` tanpa `SET ROLE postgres`, dengan principal baca terhad dan restore portable.
-- Ujian native CI penuh lulus pada [run 48507030613](https://github.com/krtTBK-dev/bbk/actions/runs/48507030613), termasuk dump/restore PostgreSQL 17.12 setempat, baseline native Supabase, PGlite, importer 14/2/11, outbox dan TypeScript.
+- Ujian native CI penuh lulus pada [run 48509910654](https://github.com/krtTBK-dev/bbk/actions/runs/48509910654), termasuk dump/restore PostgreSQL 17.12 setempat, baseline native Supabase, PGlite, importer 14/2/11, outbox dan TypeScript.
 - Restore tempatan ini menggunakan fixture sintetik, bukan backup production. Tiada production dump/restore, decrypt offline atau SQL production berlaku; projek production kekal tidak berubah.
 - Candidate 0004, rollback dan remediation RLS diuji secara simulasi PGlite; hash fail sama dengan nilai yang direkodkan dalam runbook. Keputusan itu bukan kelulusan atau bukti keserasian produksi.
 - Snapshot mempunyai 14 artikel, 2 pengumuman, 45 fail imej JPEG unik dan 52 penggunaan imej. Semua 45 fail ditemui dan berjaya dinyahkod secara setempat. Tujuh penggunaan tiada caption. Terdapat atribusi berbeza bagi sesetengah fail yang digunakan semula dan beberapa foto yang sumbernya memberi amaran supaya tidak digambarkan sebagai foto acara.
@@ -99,7 +99,7 @@ Runbook mempunyai preflight read-only, hash check, langkah remediation RLS, inst
 ## D. Kerja yang hanya disemak statik/simulasi dan perkara belum terbukti
 
 1. **Backup produksi:** tiada dump production diambil. Tiada production checksum/off-site artifact atau decrypt offline.
-2. **Restore:** PostgreSQL 17.12 dump/restore setempat menggunakan fixture sintetik lulus di GitHub Actions run 48507030613. Ia bukan restore daripada production-origin backup.
+2. **Restore:** PostgreSQL 17.12 dump/restore setempat menggunakan fixture sintetik lulus di GitHub Actions run 48509910654. Ia bukan restore daripada production-origin backup.
 3. **Kemampuan backup pelan Free:** organisasi disahkan Free pada 10 Disember 2026. Supabase FAQ menyatakan tiada daily automatic backup di Free; manual CLI export masih tersedia. Tiada PITR diandaikan.
 4. **DB hidup:** semakan read-only baharu 10 Disember 2026 mendapati 0 public app relations, 0 Auth users, 0 Storage buckets/objects, 0 migration history; `ensure_rls` kekal aktif dan hash `public.rls_auto_enable()` tidak berubah.
 5. **ACL trigger live:** `public.rls_auto_enable()` kekal SECURITY DEFINER milik postgres, `search_path=pg_catalog`, dan EXECUTE berkesan untuk anon/authenticated/service_role ialah false. Backup-reader belum wujud.
@@ -150,7 +150,7 @@ Pada pemeriksaan read-only 10 Disember 2026, bucket dan objek masih sifar; oleh 
 
 ### E5. Bukti ujian restore tempatan terkini
 
-GitHub Actions run [48507030613](https://github.com/krtTBK-dev/bbk/actions/runs/48507030613), commit `b2df03f403499aac7f22939e55955a4ec8a32664`, lulus sepenuhnya pada 10 Disember 2026. Ujian native Supabase Local Stack menerima baseline production dan empat policy Storage setempat; ujian PostgreSQL 17.12 membina dump melalui principal NOLOGIN→LOGIN yang diaktifkan setempat, membuktikan RLS-protected rows terbaca, INSERT dan SET ROLE ditolak, ACL/trigger/data dipulihkan, dan default grants masa depan kekal. Ujian PGlite, importer 14 artikel/2 pengumuman/11 kategori, outbox dan TypeScript juga lulus.
+GitHub Actions run [48509910654](https://github.com/krtTBK-dev/bbk/actions/runs/48509910654), commit `349f6e00ade3b7534ff297e8c4c952913d607f37`, lulus sepenuhnya pada 10 Disember 2026. Ujian native Supabase Local Stack menerima baseline production dan empat policy Storage setempat; ujian PostgreSQL 17.12 membina dump melalui principal NOLOGIN→LOGIN yang diaktifkan setempat, membuktikan RLS-protected rows terbaca, INSERT dan SET ROLE ditolak, ACL/trigger/data dipulihkan, dan default grants masa depan kekal. Ujian tambahan mengesahkan non-superuser CREATEROLE+BYPASSRLS boleh mencipta role BYPASSRLS, tetapi CREATEROLE tanpa BYPASSRLS tidak boleh. Ujian PGlite, importer 14 artikel/2 pengumuman/11 kategori, outbox dan TypeScript juga lulus.
 
 **Had bukti:** fixture PostgreSQL 17.12 mengandungi data sintetik. Ia membuktikan skrip dump/restore yang dibina dan bukan dump daripada database BBK production. Tiada backup produksi, artifact production, decrypt offline atau restore daripada snapshot production dilakukan. Tiada deployment atau SQL production dilakukan.
 
