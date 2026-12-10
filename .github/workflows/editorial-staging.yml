@@ -160,7 +160,6 @@ jobs:
 
   apply-followup-migrations:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
-    needs: apply-rbac-schema
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 30
