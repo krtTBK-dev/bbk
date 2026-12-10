@@ -369,7 +369,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const publicArticlesResponse = await anonymousPage.request.get('/api/editorial/articles');
     const publicArticlesPayload = await publicArticlesResponse.json().catch(() => ({})) as {
       source?: string;
-      articles?: Array<{ id: string; slug: string; title: string; status: string; publishedAt?: string; body?: string }>;
+      articles?: Array<{ id: string; slug: string; title: string; status: string; publishedAt?: string; body?: string; reporterName?: string }>;
     };
     const publicProbe = publicArticlesPayload.articles?.find((item) => item.slug === articleSlug);
     console.log('E2E PUBLIC PROJECTION:', JSON.stringify({
@@ -385,6 +385,9 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     }));
     expect(publicArticlesResponse.ok()).toBeTruthy();
     expect(publicProbe?.status).toBe('published');
+    expect(typeof publicProbe?.body).toBe('string');
+    expect(publicProbe?.body?.length ?? 0).toBeGreaterThan(0);
+    expect(publicProbe?.reporterName).toBeTruthy();
     expect(publicProbe?.publishedAt).toBeTruthy();
     expect(new Date(publicProbe!.publishedAt!).getTime()).toBeLessThanOrEqual(Date.now());
     const pageErrors: string[] = [];
