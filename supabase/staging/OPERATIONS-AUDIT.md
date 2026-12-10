@@ -51,3 +51,44 @@ The GitHub directory `supabase/staging/` currently contains five numbered migrat
 Do **not** use `supabase migration repair` merely to silence this discrepancy: it changes migration tracking metadata, not database schema. Do not delete remote migration records, replay the five historical files, or reset the staging project to manufacture parity. The live project remains `ACTIVE_HEALTHY`; this addendum records a source-control/migration-history reproducibility issue, not proof that current staging tables are damaged.
 
 This finding is separate from production activation. Production project `mplzoqudbzrevhehghbc` remains at zero reported public tables and zero reported migration versions; production activation remains **NO-GO** pending independently verifiable database and Storage recovery evidence, final reviewed SQL hashes, and explicit CTO approval.
+
+## Addendum — restoration of all 14 staging migration sources (2026-12-11)
+
+The source-control gap recorded above has been addressed in branch `bbk-mvp-staging`. The directory `supabase/staging/` now contains a timestamped source file for every one of the 14 versions returned by the live staging migration ledger.
+
+**Four early sources are explicit reconstructions, not byte-for-byte recovery of the original historical files:**
+
+| Version | File | Provenance |
+|---|---|---|
+| `20261208051151` | `20261208051151_bbk_newsroom_media_editor_policies.sql` | Reconstructed as a fail-closed verification-only marker from the live four `storage.objects` policies. It does not create or modify Storage policies or ACLs. |
+| `20261208060000` | `20261208060000_bbk_public_complaint_portal.sql` | Reconstructed from the live complaint table/sequence/constraint/index/trigger/RLS catalog and the corresponding reviewed production baseline DDL. |
+| `20261208070000` | `20261208070000_bbk_manage_editorial_complaint_acl.sql` | Reconstructed from the live `manage_editorial_complaint` function definition, owner, fixed search path and service-role-only EXECUTE ACL. |
+| `20261208080000` | `20261208080000_bbk_staging_recovery_cleanup_acl.sql` | Reconstructed as an ACL reassertion from live public/private cleanup wrapper privileges and the existing RBAC migration function signatures. |
+
+Each of these four files contains the literal provenance warning `RECONSTRUCTED SOURCE`. They restore a reproducible schema source for isolated rebuilds, but must not be described as original historical bytes.
+
+**Five later sources were recovered directly from prior branch history:**
+
+| Version | File |
+|---|---|
+| `20261209212120` | `20261209212120_editorial_homepage_visual_layout.sql` |
+| `20261209213418` | `20261209213418_restore_orphaned_chief_acceptance_fixture.sql` |
+| `20261210004416` | `20261210004416_public_article_byline_projection.sql` |
+| `20261210044143` | `20261210044143_service_role_article_source_count.sql` |
+| `20261210115159` | `20261210115159_editorial_complaint_notification_outbox.sql` |
+
+The first five migration sources (`20261206130000` through `20261208010000`) remain the established bootstrap/RBAC prefix. The unused `0003_editorial_rbac_onboarding_succession_DRAFT.sql` is not part of the migration chain and is not copied by the workflow.
+
+### Workflow reconciliation
+
+`.github/workflows/editorial-staging.yml` now exposes a separate manual operation `apply-followup-migrations`. That job creates a complete timestamped migration workdir containing all 14 files, runs the static source/workflow mapping check, performs `supabase db push --dry-run`, and only then performs the staging `db push`. `deploy-and-e2e` depends on this full-chain reconciliation.
+
+The separate `apply-rbac-schema` operation remains a prefix-only operation for a **newly bootstrapped staging project whose remote ledger is still at version 1**. Do not run that prefix-only operation against the existing staging project after later versions are recorded; use `apply-followup-migrations` so the CLI sees the complete migration chain.
+
+Migration `20261208051151` verifies the four exact Dashboard-managed policies after RBAC has installed `public.is_bbk_editor()`. Therefore the four Storage policies must be installed through Supabase Dashboard before `apply-followup-migrations`; the SQL migration does not create them.
+
+A static test, `scripts/test-staging-migration-chain.mjs`, and package command `npm run test:staging:migration-chain` now verify file presence, all 14 timestamp mappings, ordering, operation boundaries, explicit reconstruction warnings, and the Storage policy ownership boundary.
+
+**Verification status at time of this addendum:** all 14 source files and workflow mappings have been committed to GitHub. The static test has been added but has not yet been executed in a GitHub Actions run. The remote migration ledger was not changed by these commits; no `db push`, `migration repair`, staging deployment, or production SQL operation was run in this continuation. A green CI/static result and a live staging dry-run are still required before calling the chain verified.
+
+Production activation remains separately **NO-GO**. Restoration of the staging migration source chain does not provide production backup/PITR proof, Storage-byte recovery proof, independent SQL approval, or CTO release approval.
