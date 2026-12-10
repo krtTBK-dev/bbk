@@ -76,12 +76,25 @@ BEGIN
 END;
 $private_backup_reader_access$;
 
--- Future objects created by postgres in the application schemas remain
--- readable, but the role still cannot CREATE or mutate any object.
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+-- Future objects created by postgres in the public application schema
+-- remain readable. Keep these defaults schema-scoped; do not grant automatic
+-- visibility into future Supabase-managed Auth or Storage tables.
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   GRANT SELECT ON TABLES TO bbk_backup_reader;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
   GRANT SELECT ON SEQUENCES TO bbk_backup_reader;
+DO $private_backup_reader_default_access$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='bbk_internal') THEN
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_internal GRANT SELECT ON TABLES TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_internal GRANT SELECT ON SEQUENCES TO bbk_backup_reader';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='bbk_public_projection') THEN
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_public_projection GRANT SELECT ON TABLES TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_public_projection GRANT SELECT ON SEQUENCES TO bbk_backup_reader';
+  END IF;
+END;
+$private_backup_reader_default_access$;
 
 -- Defensive postflight: stop if any capability beyond the intended read-only
 -- backup shape was accidentally inherited or granted.
