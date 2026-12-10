@@ -226,6 +226,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect((await homepageLayoutReload).ok()).toBeTruthy();
     await expect(page.getByRole('heading', { name: 'Pengurus visual muka hadapan' })).toBeVisible();
     console.log('E2E CHECKPOINT: homepage visual layout load/save/reload passed');
+    await page.getByRole('button', { name: 'Portal', exact: true }).click();
 
     const announcementText = `BBK E2E Announcement ${runId}`;
     await page.getByLabel('Teks pengumuman').fill(announcementText);
