@@ -40,11 +40,16 @@ export function EditorialProfileManager({
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const submittedDisplayName = String(new FormData(event.currentTarget).get('displayName') ?? '').trim();
+    if (!submittedDisplayName) {
+      setError('Nama paparan wajib diisi.');
+      return;
+    }
     setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch('/api/editorial/profile', {
         method: 'PUT', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ displayName }),
+        body: JSON.stringify({ displayName: submittedDisplayName }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(formatEditorialApiError(response.status, result.error, 'Profil tidak dapat disimpan.'));
@@ -64,7 +69,7 @@ export function EditorialProfileManager({
       <div className="admin-panel-head"><div><h2>Profil editorial</h2><p>Nama paparan disimpan pada profil akaun Supabase Auth yang sedang disahkan.</p></div><ShieldCheck size={21} /></div>
       {loading && <p role="status">Memuatkan profil…</p>}
       <form className="settings-page" onSubmit={save}>
-        <label>Nama paparan<input required minLength={1} maxLength={120} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
+        <label>Nama paparan<input name="displayName" required minLength={1} maxLength={120} value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
         <label>E-mel akaun (disahkan)<input value={profile.email} readOnly /></label>
         <label>Role editorial<input value={profile.role === 'chief_editor' ? 'Ketua Editor' : 'Penolong Ketua Editor'} readOnly /></label>
         <p className="settings-footnote">Role editor disahkan di server melalui Supabase Auth dan jadual editorial_roles. Ia tidak boleh ditukar daripada profil sendiri; perubahan hierarchy hanya melalui RPC berkuasa pangkalan data.</p>
