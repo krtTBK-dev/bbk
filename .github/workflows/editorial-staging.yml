@@ -350,7 +350,7 @@ jobs:
           BBK_E2E_PROJECT_REF: xoilwpfffnhzemvftwxs
           BBK_E2E_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
           BBK_E2E_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
-          BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY }}
+          BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           BBK_E2E_EDITOR_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
           BBK_E2E_EDITOR_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
         run: npm run test:e2e:staging-editor
