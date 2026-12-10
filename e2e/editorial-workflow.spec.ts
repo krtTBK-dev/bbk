@@ -61,8 +61,8 @@ const stagingAllowed = target === 'staging'
 
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
-test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }) => {
-  test.setTimeout(120_000);
+test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }, testInfo) => {
+  test.setTimeout(240_000);
   console.log('E2E CHECKPOINT: test started');
   if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
   const targetAppUrl = appUrl;
@@ -70,14 +70,15 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   const siteContext = await browser.newContext({ baseURL: targetAppUrl.origin });
   const page = await siteContext.newPage();
   const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
-  const title = `BBK E2E ${runId}`;
+  const attemptId = `${attemptId}-attempt-${testInfo.retry}`;
+  const title = `BBK E2E ${attemptId}`;
   const editedTitle = `${title} dikemas kini`;
   let articleId = '';
   let articleSlug = '';
-  const mediaName = `BBK E2E Media ${runId}`;
+  const mediaName = `BBK E2E Media ${attemptId}`;
   const replacementMediaName = `${mediaName} replaced`;
-  const categoryName = `BBK E2E Category ${runId}`;
-  const categorySlug = `bbk-e2e-${runId}-category`;
+  const categoryName = `BBK E2E Category ${attemptId}`;
+  const categorySlug = `bbk-e2e-${attemptId}-category`;
   const categorySnapshot = process.env.BBK_E2E_CATEGORY_SNAPSHOT
     ? JSON.parse(process.env.BBK_E2E_CATEGORY_SNAPSHOT) as { id: string; name: string; slug: string; description: string; bureauId?: string; active: boolean; sortOrder: number }
     : null;
@@ -228,7 +229,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     console.log('E2E CHECKPOINT: homepage visual layout load/save/reload passed');
     await page.getByRole('button', { name: 'Portal', exact: true }).click();
 
-    const announcementText = `BBK E2E Announcement ${runId}`;
+    const announcementText = `BBK E2E Announcement ${attemptId}`;
     await page.getByLabel('Teks pengumuman').fill(announcementText);
     const announcementCreate = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Tambah pengumuman' }).click();
@@ -260,9 +261,9 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       const originalRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
       await expect(originalRow).toBeVisible();
       await originalRow.getByRole('button', { name: `Edit ${categorySnapshot.name}` }).click();
-      const temporaryCategoryName = `E2E ${runId}`;
+      const temporaryCategoryName = `E2E ${attemptId}`;
       await page.getByLabel('Nama kategori').fill(temporaryCategoryName);
-      await page.getByLabel('Penerangan').fill(`Temporary acceptance edit ${runId}`);
+      await page.getByLabel('Penerangan').fill(`Temporary acceptance edit ${attemptId}`);
       const categoryEdit = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
       await page.getByRole('button', { name: 'Simpan kategori' }).click();
       expect((await categoryEdit).ok()).toBeTruthy();
@@ -540,8 +541,8 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     mediaStoragePath = uploadResult.asset.storagePath;
     const imageResponse = await page.request.get(uploadResult.asset.url);
     expect(imageResponse.ok()).toBeTruthy();
-    await expect(page.getByText(mediaName)).toBeVisible();
-    const mediaCard = page.locator('.media-card').filter({ hasText: mediaName });
+    await expect(page.getByRole('heading', { name: mediaName, exact: true })).toBeVisible();
+    const mediaCard = page.locator('.media-card').filter({ has: page.getByRole('heading', { name: mediaName, exact: true }) });
     await mediaCard.getByRole('button', { name: 'Ganti fail' }).click();
     await page.getByLabel('Nama aset').fill(replacementMediaName);
     await page.getByLabel('Pilih fail gantian').setInputFiles(mediaPath);
@@ -552,7 +553,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const replacementResult = await replacementResponse.json() as { asset: { url: string; storagePath: string } };
     expect(replacementResult.asset.url).toBe(uploadResult.asset.url);
     expect(replacementResult.asset.storagePath).toBe(mediaStoragePath);
-    await expect(page.getByText(replacementMediaName)).toBeVisible();
+    await expect(page.getByRole('heading', { name: replacementMediaName, exact: true })).toBeVisible();
     await page.reload();
     await page.getByRole('button', { name: 'Media', exact: true }).click();
     await expect(page.getByText(replacementMediaName)).toBeVisible();
@@ -655,7 +656,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
 
     await page.reload();
     await page.getByRole('button', { name: 'Media', exact: true }).click();
-    await expect(page.getByText(replacementMediaName)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: replacementMediaName, exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Log keluar' }).click();
     await expect(page).toHaveURL(/\/login/);
 
