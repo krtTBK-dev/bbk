@@ -25,10 +25,10 @@ function RichText({ text }: { text: string }) {
   );
 }
 
-export function ArticleView({ slug }: { slug: string }) {
+export function ArticleView({ slug, initialArticle = null, initialResolved = false }: { slug: string; initialArticle?: Article | null; initialResolved?: boolean }) {
   const { articles, publishedArticles, categories, trackEvent, hydrated } = useNewsroom();
   const trackedArticle = useRef('');
-  const article = articles.find((item) => item.slug === slug);
+  const article = initialResolved ? initialArticle : articles.find((item) => item.slug === slug);
 
   useEffect(() => {
     if (article && isPublicArticle(article) && trackedArticle.current !== article.id) {
@@ -37,7 +37,7 @@ export function ArticleView({ slug }: { slug: string }) {
     }
   }, [article, trackEvent]);
 
-  if (!hydrated) return <div className="page-loading"><span /><p>Membuka laporan…</p></div>;
+  if (!initialResolved && !hydrated) return <div className="page-loading"><span /><p>Membuka laporan…</p></div>;
 
   if (!article || !isPublicArticle(article)) {
     return (
