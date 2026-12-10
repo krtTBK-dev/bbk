@@ -1,334 +1,142 @@
-# BBK Editorial — runbook keputusan dan aktivasi produksi
+# BBK — runbook pelepasan production
 
-**Untuk operator/CTO sahaja.** Ini ialah urutan operasi untuk projek Supabase `mplzoqudbzrevhehghbc`. Tiada arahan di dalamnya telah dilaksanakan oleh penyedia runbook. Ia tidak menganggap staging mesti diwujudkan: CTO boleh memilih aktivasi terus di produksi jika risiko diterima, keadaan awal disahkan semula, backup boleh dipulihkan, semua hash sepadan dan setiap gate di bawah lulus. PGlite tidak menggantikan backup atau bukti operasi produksi.
+**Status semasa: NO-GO.** Runbook ini ialah urutan release untuk portal editorial semasa. Ia tidak memberi kebenaran automatik untuk mengubah production.
 
-## 0. Keadaan sebenar dan keputusan go/no-go
+## 1. Sasaran dan sempadan
 
-Snapshot baca sahaja terkini yang direkodkan pada 2026-12-05: projek `mplzoqudbzrevhehghbc` aktif/sihat; migration list kosong; schema `public` tiada relasi aplikasi; `auth.users` kosong; bucket Storage BBK tiada; signup disabled; email provider enabled; auto-confirm disabled; Site URL `http://localhost:3000`; redirect allow-list kosong; minimum password 6. Audit SQL baca sahaja mendapati `public.rls_auto_enable()` masih terikat pada event trigger `ensure_rls`. Perkara ini ialah **snapshot**, bukan jaminan keadaan pada hari aktivasi.
+| Komponen | Production | Staging |
+|---|---|---|
+| Repository | `krtTBK-dev/bbk` | `krtTBK-dev/bbk` |
+| Branch release | `main` selepas PR #4 diluluskan | `integration/bbk-editorial-staging-20261210` |
+| Supabase | `mplzoqudbzrevhehghbc` | `xoilwpfffnhzemvftwxs` |
+| Cloudflare Worker | `bbk` | `bbk-editorial-staging` |
+| Host yang dipin | `bbk.krtbukitkepayang.workers.dev` | `bbk-editorial-staging.krtbukitkepayang.workers.dev` |
 
-Domain produksi yang dikenal pasti oleh aplikasi ialah `bbk.krtbukitkepayang.workers.dev` (skrip penerimaan menolak hostname ini sebagai produksi). Operator Cloudflare mesti mengesahkan hostname kanonik dan deployment yang sedang melayaninya sebelum memasukkan URL Auth; jangan andaikan alias/custom domain lain.
+Production tidak boleh disentuh melalui workflow staging. Jangan merge PR #4, jalankan production workflow atau apply SQL tanpa change approval dan bukti backup/restore.
 
-**GO** hanya jika CTO menerima aktivasi langsung tanpa staging, named operator dan maintenance window direkod, backup + pemulihan benar-benar tersedia, hash SQL tepat, semua preflight menunjukkan baseline fresh yang dijangka, finding RLS difahami/ditutup, dan akaun/editorial release diluluskan. **NO-GO** jika keadaan drift, bucket `newsroom-media` atau objek bernama sama wujud, migration/objek editorial sedia ada, function/event trigger tak sepadan, backup tiada/tidak boleh dipulihkan, hash salah, atau Security Advisor menunjukkan finding baharu/tidak difahami. Jangan cuba “sesuaikan” baseline pada data sedia ada.
+## 2. Keadaan sebenar yang telah disahkan
 
-## 0A. Preflight baca sahaja dan keserasian aplikasi — 10 Disember 2026
+Pemeriksaan read-only pada 10 Disember 2026 terhadap Supabase production `mplzoqudbzrevhehghbc`:
 
-Pemeriksaan read-only pada project production tepat `mplzoqudbzrevhehghbc` mengesahkan:
-- Project `ACTIVE_HEALTHY`, PostgreSQL 17; schema `public` mempunyai 0 relasi aplikasi; migration history 0 rekod.
-- `auth.users` mempunyai 0 akaun; bucket `newsroom-media` tidak wujud dan objeknya 0.
-- `storage.objects` RLS enabled, tiada policy sedia ada, dan grants platform standard masih wujud.
+- Project aktif/sihat, PostgreSQL 17.
+- Schema `public`: 0 relasi aplikasi. Migration history: 0 rekod.
+- `auth.users`: 0 akaun.
+- Bucket `newsroom-media`: belum wujud; objek Storage berkaitan: 0.
+- `storage.objects`: RLS enabled, tiada policy sedia ada, grants platform standard masih wujud.
 - Event trigger `ensure_rls` enabled, owner `postgres`, tags `CREATE TABLE`, `CREATE TABLE AS`, `SELECT INTO`, menunjuk `public.rls_auto_enable()`.
-- Fungsi itu `SECURITY DEFINER`, owner `postgres`, `search_path=pg_catalog`, strict, dan EXECUTE hanya untuk `postgres`; hash `prosrc` semasa `23eb07c247315e6487a266866af55de5`.
-- Hash ini **tidak sepadan** dengan precondition lama `c44fb229ea8a6b0afd04a0a33261c16c` dalam `candidates/rls_auto_enable_fail_closed.sql`. Jangan jalankan remediation lama itu.
-- Supabase Security Advisor API memulangkan `lints: []` pada pemeriksaan. Ini bukan pengganti pengesahan Security Advisor UI.
+- Fungsi RLS: `SECURITY DEFINER`, owner `postgres`, `search_path=pg_catalog`, strict, EXECUTE hanya untuk `postgres`. Hash `prosrc`: `23eb07c247315e6487a266866af55de5`.
+- Hash tersebut tidak sepadan dengan precondition lama `c44fb229ea8a6b0afd04a0a33261c16c`. **Jangan jalankan** `supabase/candidates/rls_auto_enable_fail_closed.sql`.
+- Security Advisor API memulangkan `lints: []` pada pemeriksaan; Security Advisor UI masih perlu disahkan.
 
-Pemeriksaan ini SELECT/read-only sahaja. Tiada migration, Auth setting, bucket, role, Worker atau deployment production diubah.
+Semua di atas pemeriksaan baca sahaja. Tiada migration, Auth setting, bucket, role, Worker atau deployment production diubah.
 
-### Candidate schema production semasa
+Staging telah mempunyai 14 artikel awam, 11 kategori, 2 pengumuman, RBAC, workflow editorial dan pengurus visual muka hadapan. Pengguna Ketua Editor staging yang sah telah disahkan. Browser acceptance penuh masih dalam ujian.
 
-Fail baharu: `supabase/production/0001_bbk_editorial_production_baseline.sql`. Ia merangkumi RBAC tiga peranan, profil/jemputan/kapasiti/audit/Auth outbox, public projection allowlisted dengan byline, aduan dan komunikasi, susun atur muka hadapan, serta preflight hash/owner/search_path/ACL event trigger RLS production. Fixture ujian, recovery RPC dan cleanup staging dikecualikan.
+## 3. Candidate aplikasi dan ujian
 
-Storage object policies sengaja tidak dimasukkan dalam migration. Empat policy mesti dipasang melalui Dashboard selepas helper `is_bbk_editor()` wujud; rujuk `supabase/production/0001_storage_policies_dashboard.sql`. RPC `bbk_storage_policy_ready()` mesti memulangkan `true`; production workflow akan menolak deploy jika policy tidak sepadan.
+Candidate branch: `release/bbk-editorial-production-candidate`.
 
-**Ujian yang sudah lulus:** PGlite production schema rehearsal, public snapshot importer guards (14 artikel / 2 pengumuman / 11 kategori), dan outbox scheduler guards untuk staging serta production. PGlite tidak melaksanakan katalog event-trigger PostgreSQL; ujian memeriksa preflight itu secara statik, sementara migration live memeriksa hash sebenar sebelum membuat objek.
+Draft PR: [PR #4 — BBK editorial production candidate](https://github.com/krtTBK-dev/bbk/pull/4).
 
-**Ujian yang masih berjalan:** type-check selepas pembetulan newline dalam E2E dan browser acceptance staging penuh. Candidate belum diluluskan untuk apply; semakan SQL manual dan rollback/restore tetap wajib. Tiada SQL candidate ini telah dijalankan pada production.
+Artefak utama:
+- Schema fresh-install semasa: `supabase/production/0001_bbk_editorial_production_baseline.sql`.
+- Empat Storage policies untuk Dashboard: `supabase/production/0001_storage_policies_dashboard.sql`.
+- Deploy manual: `.github/workflows/bbk-production-deploy.yml`.
+- Import snapshot berasingan: `.github/workflows/bbk-production-snapshot-import.yml`.
 
-Manifest baseline importer: `bbk_editorial_production_baseline`.
+Schema candidate meliputi RBAC tiga peranan, profil/jemputan/kapasiti/audit/Auth outbox, public projection allowlisted dengan byline, inbox aduan/komunikasi dan susun atur muka hadapan. Ia tidak membawa fixture akaun ujian, recovery RPC atau cleanup staging.
 
-### Kandungan awam dan onboarding
+**Ujian yang telah lulus:**
+- `npm run test:production:migration` — PGlite schema rehearsal: jadual RBAC/projection/aduan/homepage wujud, RLS enabled, byline diproyeksikan, Storage ACL tidak disentuh, readiness RPC berfungsi.
+- `npm run test:public-snapshot-import` — guard import dan manifest 14 artikel / 2 pengumuman / 11 kategori.
+- `npm run test:editorial:outbox-cron` — scheduler dipin kepada project staging/production dan fail-closed jika host/project/secret tidak sepadan.
 
-- API awam memaparkan snapshot disemak (14 artikel, 2 pengumuman) hanya jika public projection database kosong. Selepas import, database menjadi sumber utama.
-- Production deployment workflow memasang Worker secrets sebelum deploy, mengesahkan schema/content/Storage policy, menjalankan smoke test dan menghantar jemputan Ketua Editor melalui outbox production yang dipin.
-- Jemputan memerlukan Apps Script Gmail URL/secret, Supabase service-role secret dan outbox/bootstrap secrets.
-- Selepas Ketua Editor menerima jemputan dan menetapkan kata laluan, `.github/workflows/bbk-production-snapshot-import.yml` mengimport snapshot melalui sesi Auth Ketua Editor. Ia memerlukan `BBK_PRODUCTION_IMPORT_EDITOR_PASSWORD`, write freeze, backup/restore proof dan kelulusan eksplisit; importer tidak menulis kandungan menggunakan service-role key.
+PGlite tidak menjalankan katalog event-trigger PostgreSQL. Ujian mengesahkan kandungan preflight secara statik; migration live akan memeriksa hash, owner, search_path dan ACL event trigger sebelum mencipta objek.
 
-**Keputusan semasa: NO-GO untuk production migration/deploy.** Bukti backup database yang boleh dipulihkan, backup bytes Storage, Auth URL/redirect, hostname kanonik, Storage policies Dashboard dan Security Advisor UI belum disahkan.
+**Belum lulus:** browser acceptance staging penuh dan semakan manual SQL. Tiada SQL candidate ini dijalankan pada production.
 
-## Artefak dan hash yang mesti disemak semula pada hari perubahan
+## 4. Gate wajib sebelum migration
 
-Semua laluan relatif kepada root repo dan byte tepat mesti disalin ke change record yang dilindungi:
+1. Namakan operator DB, operator Auth/Cloudflare, reviewer, change reference, tarikh/UTC window, had masa dan saluran eskalasi.
+2. Freeze editorial writes dan perubahan Auth/Cloudflare semasa window.
+3. Sediakan backup database yang benar-benar boleh dipulihkan. Rekod project ref, jenis backup/PITR, snapshot ID dan masa UTC, retention/restore window, target restore dan bukti restore rehearsal pada target berasingan. Jangan uji restore dengan menimpa production.
+4. Backup bytes Storage secara berasingan. Walaupun bucket BBK belum wujud pada pemeriksaan semasa, rekod inventori dan checksum; jangan anggap PITR database memulihkan bytes object-storage.
+5. Sahkan Security Advisor UI, Auth settings, hostname kanonik dan Cloudflare Worker semasa. Jika backup/restore atau mana-mana keadaan tidak sepadan, **NO-GO**.
 
-- Migration editorial: `supabase/candidates/0004_editorial_baseline_hardened.sql` — SHA-256 `1de446aceadf9bc63c9109977298db28e1fad0fb8850498daa6bf41c4ca25dc4` (current checkout; candidate only, not approved).
-- Rollback schema empty-baseline sahaja: `supabase/candidates/0004_rollback_empty_baseline.sql` — SHA-256 `3129c41b7196162b98d445963093539900e09c5c6e56abbc19469175f0867317` (current checkout; schema-only empty-baseline rollback, not approved).
-- Remediation `rls_auto_enable`: `supabase/candidates/rls_auto_enable_fail_closed.sql` — SHA-256 `63243cbcf2cda933ea08800d3e2a14a6d8d73472a6008d17fbafec095a25f493` (current checkout; includes audited function-body and normalized ACL preconditions). Remediation belum dijalankan.
+## 5. Apply schema production
 
-Kira semula menggunakan `sha256sum` pada checkout/tag release yang diluluskan. Jika hash berbeza satu aksara, hentikan dan minta semakan baharu. Candidate migration **tidak** berada dalam `supabase/migrations`; jangan `db push` candidate yang tidak diluluskan atau salin candidate lain.
+Hanya selepas Gate 4 diluluskan:
 
-## 1. Freeze, backup dan rekod keadaan sebelum perubahan
+1. Sahkan project ref tepat `mplzoqudbzrevhehghbc` dalam Supabase Dashboard.
+2. Semak semula hash release artifact untuk `supabase/production/0001_bbk_editorial_production_baseline.sql`. Simpan hash dan byte tepat dalam change record.
+3. Jalankan keseluruhan fail itu sekali sebagai satu transaksi melalui SQL Editor. Jangan ubah, pecahkan atau jalankan fail lama berikut:
+   - `supabase/candidates/0004_editorial_baseline_hardened.sql` — schema lama, tidak serasi dengan aplikasi semasa.
+   - `supabase/candidates/0004_rollback_empty_baseline.sql` — rollback lama, tidak serasi dengan baseline baharu.
+   - `supabase/candidates/rls_auto_enable_fail_closed.sql` — precondition hash salah untuk production semasa.
+4. Jika sambungan terputus atau error, jangan rerun buta. Semak migration history dan semua objek dahulu.
+5. Postflight: manifest `bbk_editorial_production_baseline`, jadual yang dijangka, RLS, kategori 11, site content row dan bucket `newsroom-media` mesti sepadan.
 
-1. CTO menamakan operator DB, operator Auth/Cloudflare, reviewer, tarikh/UTC window, had masa, saluran eskalasi, dan menyatakan keputusan eksplisit sama ada menerima aktivasi terus ke production tanpa staging.
-2. Bekukan semua editorial writes dan perubahan Auth/Cloudflare semasa window. Simpan hash/byte tepat tiga fail di atas, versi app yang akan digunakan, project ref, tarikh, operator, dan output setiap langkah dalam change record—bukan di Git/chat.
-3. **Bukti pemulihan database (bukan Storage):** di Dashboard project `mplzoqudbzrevhehghbc`, buka `Database → Backups` (dan `Point in Time Recovery` jika dipaparkan). Simpan dalam change record yang dilindungi: project ref; plan/feature availability; backup type; timestamp/UTC timezone dan ID bagi snapshot terkini yang mendahului perubahan; retention/earliest/latest restorable time; status/job result; restore target/region; siapa yang berhak menjalankan restore; serta bukti UI bahawa restore action/restore point tersedia. Sahkan dengan operator bahawa prosedur, downtime, DNS/app cutover dan kesan restore telah difahami. Jika restore target boleh disediakan tanpa menyentuh produksi, laksanakan rehearsal restore berasingan dan rekod hasilnya; jangan buat ujian restore yang menimpa DB produksi. Jika Dashboard tiada restore option yang boleh digunakan, jangan GO. **Status setakat review ini: tiada bukti Dashboard/snapshot ID atau restore rehearsal diterima; capability dan masa snapshot belum disahkan.** Connector baca sahaja tidak menyediakan pemeriksaan backup/PITR.
-4. **Bukti pemulihan Storage (asing daripada DB):** melalui Dashboard Storage, inventori semua bucket/object dan metadata; eksport/muat turun bytes objek yang perlu dipulihkan ke lokasi diluluskan di luar project, kekalkan path/bucket dan metadata ACL/content-type, kira checksum manifest dan sahkan fail boleh dibaca serta siapa boleh memulihkannya. Rekod tarikh/UTC, jumlah objek/bytes, destination/retention, checksum dan hasil semakan. Snapshot DB/PITR boleh memulihkan metadata rekod tetapi tidak boleh dianggap sebagai backup bytes object-storage. Jika belum ada eksport bytes yang boleh disahkan, nyatakan secara jelas sebagai gap dan jangan GO untuk kandungan/media sedia ada.
-5. Catat Auth settings dan jumlah/identiti akaun melalui Dashboard tanpa menyimpan password, token, invite/recovery URL, atau secrets. Snapshot DB dan SQL/Git exports hanya bukti tambahan, bukan pengganti restore path.
-6. Sebelum perubahan, jalankan SELECT berikut melalui SQL Editor read-only dan simpan hasilnya dalam change record. Query ini merekod state, bukan backup.
+## 6. Storage policies — langkah Dashboard sahaja
 
-```sql
-SELECT pg_catalog.current_timestamp AS captured_at,
-       pg_catalog.current_database() AS database_name,
-       current_user AS operator_db_role,
-       pg_catalog.version() AS postgres_version;
+SQL migration tidak mengubah owner, ACL atau policies platform-owned `storage.objects`.
 
-SELECT n.nspname AS schema_name, c.relname AS relation_name, c.relkind
-FROM pg_catalog.pg_class AS c
-JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public'
-  AND c.relkind IN ('r','p','v','m','S','f')
-ORDER BY c.relname;
+Selepas helper `public.is_bbk_editor()` wujud, operator pasang empat policy tepat daripada `supabase/production/0001_storage_policies_dashboard.sql` melalui **Supabase Dashboard → Storage → Policies**. Jangan gunakan `SET ROLE`, jangan impersonate platform owner dan jangan masukkan policy tersebut ke migration biasa.
 
-SELECT count(*) AS auth_user_count FROM auth.users;
-SELECT id, name, public, file_size_limit, allowed_mime_types, created_at
-FROM storage.buckets ORDER BY id;
-SELECT bucket_id, count(*) AS object_count
-FROM storage.objects GROUP BY bucket_id ORDER BY bucket_id;
+Panggil RPC service-role-only `public.bbk_storage_policy_ready()`. Ia mesti memulangkan `true`. Production deploy workflow akan berhenti jika empat policy, role, command atau predicate editor/owner tidak lengkap.
 
-SELECT e.evtname, e.evtevent, e.evtowner::regrole AS owner,
-       e.evtenabled, e.evttags, e.evtfoid::regprocedure AS function
-FROM pg_catalog.pg_event_trigger AS e
-WHERE e.evtname = 'ensure_rls';
+## 7. Auth, secrets dan email
 
-SELECT p.oid::regprocedure AS signature, r.rolname AS owner,
-       p.prosecdef, p.proconfig, p.proacl,
-       pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_execute,
-       pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_execute,
-       pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_execute,
-       pg_catalog.pg_get_functiondef(p.oid) AS definition
-FROM pg_catalog.pg_proc AS p
-JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
-JOIN pg_catalog.pg_roles AS r ON r.oid = p.proowner
-WHERE n.nspname = 'public' AND p.proname = 'rls_auto_enable';
-```
+Sahkan Auth Site URL dan redirect allow-list menggunakan hostname production yang diluluskan. Jangan andaikan alias atau custom domain sebelum Cloudflare mengesahkannya. Signup kekal ditutup; akaun editorial melalui jemputan sahaja.
 
-**Jangkaan sebelum migration**: project/ref tepat; migration list tiada migration 0004/legacy 0001–0003; tiada relasi aplikasi `public`; tiada `auth.users` kecuali jika CTO mengesahkan secara berasingan; tiada bucket `newsroom-media` dan tiada objek dalam bucket itu; `ensure_rls` masih enabled dan menunjuk satu overload `public.rls_auto_enable()` dengan owner `postgres`, `SECURITY DEFINER`, `search_path=pg_catalog`. Jika apa-apa berbeza, hentikan. `pg_catalog.version()` bukan pengganti project-ref check dalam Dashboard.
+GitHub Environment `bbk-production` perlu dilindungi dan mengandungi:
+- `BBK_PRODUCTION_CLOUDFLARE_API_TOKEN`
+- `BBK_PRODUCTION_CLOUDFLARE_ACCOUNT_ID`
+- `BBK_PRODUCTION_SUPABASE_ANON_KEY`
+- `BBK_PRODUCTION_SUPABASE_SERVICE_ROLE_KEY`
+- `BBK_PRODUCTION_EDITORIAL_OUTBOX_SECRET` (minimum 32 aksara)
+- `BBK_PRODUCTION_INITIAL_CHIEF_BOOTSTRAP_SECRET` (minimum 32 aksara)
+- `BBK_PRODUCTION_GMAIL_APPS_SCRIPT_URL`
+- `BBK_PRODUCTION_GMAIL_APPS_SCRIPT_SECRET` (minimum 32 aksara)
 
-## 2. Remediasi event trigger dan ACL fungsi — satu perubahan terkawal
+Deploy workflow memasang Worker secrets sebelum mengaktifkan build baharu. Worker cron setiap lima minit menggunakan binding self-service dan menolak sebarang Supabase origin/hostname selain production yang dipin.
 
-Fungsi masih diperlukan oleh event trigger. Jangan `DROP FUNCTION`, jangan `DROP EVENT TRIGGER`, dan jangan beri semula EXECUTE kepada API roles. Candidate berikut membuat kegagalan `ALTER TABLE`/pengesahan RLS **menggagalkan DDL penciptaan jadual** (tiada `WHEN OTHERS` yang menelan ralat), kemudian membuang EXECUTE daripada `PUBLIC`, `anon`, `authenticated`, `service_role`. Owner `postgres` dan `ensure_rls` dikekalkan. Ini mencadangkan behavior yang lebih ketat daripada fungsi semasa; sebab itu semakan kesan dan approval CTO diperlukan.
+## 8. Deploy portal dan jemput Ketua Editor
 
-### 2a. Ujian sebelum window (lokal sahaja)
+Selepas schema, Storage policies, Auth, secrets dan browser acceptance lulus:
 
-Pada checkout dengan dependencies tersedia, jalankan `npm run test:migration`. Ujian membaca fail candidate remediation sebenar, memasang fungsi/event trigger tiruan dalam PGlite, mengesahkan DDL public berjaya + RLS enabled, kemudian memasukkan fault injection lokal yang sengaja melempar exception untuk satu nama probe dan membuktikan DDL itu abort / jadual tiada. Fault injection **bukan** code produksi; ia membuktikan error tidak ditelan. Rekodkan bahawa ini simulasi lokal, bukan ujian Supabase.
+1. Reviewer meluluskan PR #4 dan merge ke `main`.
+2. Jalankan `BBK editorial production deploy` secara manual pada `main`. Input confirmation mesti tepat `BBK-PRODUCTION-DEPLOY` dan change reference mesti diisi.
+3. Workflow memeriksa schema, grants service-role yang diperlukan, 11 kategori, site content, status artikel (0 atau 14), bucket dan `bbk_storage_policy_ready() = true` sebelum deploy.
+4. Workflow build/deploy Worker `bbk`, pasang secrets, buat smoke checks awam dan menghantar jemputan Ketua Editor rasmi melalui outbox. Email dihantar hanya jika provider Gmail Apps Script dikonfigurasi dan outbox mengesahkan delivery.
+5. Jika public projection masih kosong, API awam memaparkan snapshot disemak (14 artikel, 2 pengumuman) sebagai fallback. Database menjadi sumber utama selepas import.
 
-### 2b. Pelaksanaan produksi selepas approval sahaja
+## 9. Import kandungan selepas Ketua Editor menerima jemputan
 
-Buka `supabase/candidates/rls_auto_enable_fail_closed.sql` yang hash-nya telah diluluskan dalam Supabase SQL Editor pada ref yang disahkan. Jalankan fail **sebagai satu transaksi lengkap**. SQL mengandungi preflight yang menolak jika role, overload, function-body MD5, normalized ACL, owner, security metadata atau event trigger telah berubah; `CREATE OR REPLACE`, ACL revocation dan postcondition semuanya rollback bersama jika mana-mana guard gagal. Jangan pecah kepada beberapa statement/transaksi.
+1. Ketua Editor rasmi `krtbukitkepayang@gmail.com` menerima jemputan dan menetapkan kata laluan.
+2. Simpan kata laluan itu dalam GitHub Environment secret `BBK_PRODUCTION_IMPORT_EDITOR_PASSWORD`; jangan hantar melalui chat atau log.
+3. Freeze editorial writes. Pastikan backup/restore proof, CTO approval dan change reference direkod.
+4. Jalankan workflow `BBK production public snapshot import` secara manual pada `main`. Semua input confirmation mesti tepat. Workflow dry-run dahulu, kemudian import 14 artikel dan 2 pengumuman melalui sesi Auth Ketua Editor, dan dry-run sekali lagi untuk mengesahkan idempotency.
+5. Sahkan 14 artikel, 11 kategori, 2 pengumuman, byline dan tiada artikel ujian E2E. Fallback statik hanya digunakan jika public projection database kosong.
 
-Kejayaan yang dijangka: transaksi commit tanpa error. Selepas commit, jalankan query verifikasi:
-
-```sql
-SELECT p.oid::regprocedure AS signature, r.rolname AS owner,
-       p.prosecdef, p.proconfig,
-       pg_catalog.has_function_privilege('postgres', p.oid, 'EXECUTE') AS postgres_execute,
-       pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_execute,
-       pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_execute,
-       pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_execute
-FROM pg_catalog.pg_proc AS p
-JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
-JOIN pg_catalog.pg_roles AS r ON r.oid = p.proowner
-WHERE n.nspname = 'public' AND p.proname = 'rls_auto_enable';
-
-SELECT e.evtname, e.evtevent, e.evtowner::regrole AS owner,
-       e.evtenabled, e.evttags, e.evtfoid::regprocedure AS function
-FROM pg_catalog.pg_event_trigger AS e
-WHERE e.evtname = 'ensure_rls';
-```
-
-Jangkaan: satu overload; owner `postgres`; `prosecdef=true`; `proconfig` menetapkan `search_path=pg_catalog`; EXECUTE `postgres=true`, `anon=false`, `authenticated=false`, `service_role=false`; `ensure_rls` masih enabled (`O`), owner `postgres`, tags `CREATE TABLE`, `CREATE TABLE AS`, `SELECT INTO`, target fungsi yang sama. Jika tidak sepadan, hentikan sebelum migration dan gunakan restore/forward repair yang diluluskan; jangan cuba GRANT sementara.
-
-## 3. Refresh dan sahkan Security Advisor
-
-Selepas transaksi ACL berjaya, buka Security Advisor projek yang sama dan refresh/run semula pemeriksaan. Rekod masa, nama finding, severity dan screenshot/export yang tidak mengandungi secrets.
-
-Jangkaan: finding `anon_security_definer_function_executable` dan `authenticated_security_definer_function_executable` untuk `public.rls_auto_enable()` tiada. Jika masih muncul, jangan abaikan dan jangan teruskan migration: baca detail finding, semak grants efektif/role inheritance, serta periksa sama ada finding merujuk fungsi lain/overload. Jika muncul finding lain yang belum difahami, no-go sehingga CTO menerima risiko atau ia dibaiki. Status Advisor mesti disahkan dalam UI; query ACL sahaja bukan bukti finding sudah tutup.
-
-## 4. Preflight migration 0004 (read-only)
-
-Sahkan migration list menggunakan Supabase CLI/Dashboard pada project ref yang sama. Jangan bergantung kepada table migration history jika nama schema/platform berbeza. Kemudian jalankan query ini:
-
-```sql
--- Semua relasi public yang akan bertindih atau menunjukkan state bukan fresh.
-SELECT n.nspname AS schema_name, c.relname AS relation_name, c.relkind
-FROM pg_catalog.pg_class AS c
-JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public'
-  AND c.relkind IN ('r','p','v','m','S','f')
-ORDER BY c.relname;
-
--- Nama objek yang migration/rollback khususnya jangkakan.
-SELECT x.object_name, pg_catalog.to_regclass('public.' || x.object_name) AS existing_object
-FROM (VALUES
- ('editorial_roles'), ('editorial_categories'), ('editorial_articles'), ('editorial_media'),
- ('editorial_reviews'), ('editorial_site_content'), ('editorial_install_manifest'),
- ('public_editorial_articles'), ('public_editorial_categories'), ('public_site_content')
-) AS x(object_name)
-ORDER BY x.object_name;
-
-SELECT id, name, public, file_size_limit, allowed_mime_types, created_at
-FROM storage.buckets WHERE id = 'newsroom-media';
-SELECT count(*) AS newsroom_object_count
-FROM storage.objects WHERE bucket_id = 'newsroom-media';
-SELECT count(*) AS auth_user_count FROM auth.users;
-```
-
-Jangkaan: semua relasi public kosong; semua `existing_object` NULL; bucket query tiada baris; `newsroom_object_count=0`; Auth user count sama dengan keadaan yang sudah direkod dan diluluskan (snapshot semasa kosong). Migration list kosong dan tiada chain legacy 0001/0002. Semak sekali lagi hash migration daripada release artifact. Jangan teruskan kalau bucket telah wujud walaupun konfigurasi sepadan—candidate menolak adoption.
-
-## 5. Pasang migration editorial
-
-Selepas Gate 1–4 diluluskan, buka fail migration hash-tepat `supabase/candidates/0004_editorial_baseline_hardened.sql` dalam SQL Editor projek `mplzoqudbzrevhehghbc` yang ref-nya sudah disahkan. Jalankan **keseluruhan fail tepat sekali sebagai transaksi**; jangan salin bahagian tertentu, jangan ubah SQL, dan jangan gunakan `db push` pada fail candidate ini. Fail itu sendiri mengandungi `BEGIN/COMMIT`; jika mana-mana statement gagal, transaksi mesti rollback. Simpan output penuh dan masa commit.
-
-Jika execution error/connection terputus, jangan ulang buta: periksa migration history dan objek dengan Gate 4/postflight dahulu. Transaksi yang abort sepatutnya meninggalkan tiada objek migration; jika commit telah berlaku, elakkan rerun dan jangan jalankan rollback sebelum menilai data.
-
-### Pengesahan schema/Storage selepas commit
-
-```sql
-SELECT x.object_name, pg_catalog.to_regclass('public.' || x.object_name) AS installed_object
-FROM (VALUES
- ('editorial_roles'), ('editorial_categories'), ('editorial_articles'), ('editorial_media'),
- ('editorial_reviews'), ('editorial_site_content'), ('editorial_install_manifest'),
- ('public_editorial_articles'), ('public_editorial_categories'), ('public_site_content')
-) AS x(object_name)
-ORDER BY x.object_name;
-
-SELECT c.relname, c.relrowsecurity
-FROM pg_catalog.pg_class AS c
-JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public'
-  AND c.relname IN ('editorial_roles','editorial_categories','editorial_articles','editorial_media',
-                    'editorial_reviews','editorial_site_content','editorial_install_manifest')
-ORDER BY c.relname;
-
-SELECT policyname, schemaname, tablename, permissive, roles, cmd, qual, with_check
-FROM pg_catalog.pg_policies
-WHERE schemaname = 'public'
-  AND tablename IN (
-    'editorial_roles','editorial_categories','editorial_articles','editorial_media',
-    'editorial_reviews','editorial_site_content','editorial_install_manifest'
-  )
-ORDER BY tablename, policyname;
-
-SELECT expected.signature, p.oid::regprocedure AS installed_function,
-       owner_role.rolname AS owner, p.prosecdef, p.proconfig,
-       pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_execute,
-       pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_execute,
-       pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_execute
-FROM (VALUES
-  ('public.is_bbk_chief_editor()'),
-  ('public.save_editorial_category(jsonb)'),
-  ('public.deactivate_editorial_category(text)'),
-  ('public.save_editorial_change(jsonb,jsonb)'),
-  ('public.delete_editorial_article(text,text)'),
-  ('public.save_editorial_site_content(jsonb)')
-) AS expected(signature)
-LEFT JOIN pg_catalog.pg_proc AS p ON p.oid = pg_catalog.to_regprocedure(expected.signature)
-LEFT JOIN pg_catalog.pg_roles AS owner_role ON owner_role.oid = p.proowner
-ORDER BY expected.signature;
-
-SELECT policyname, schemaname, tablename, permissive, roles, cmd, qual, with_check
-FROM pg_catalog.pg_policies
-WHERE schemaname = 'storage' AND tablename = 'objects'
-  AND policyname LIKE 'newsroom_media_%'
-ORDER BY policyname;
-
-SELECT m.id, m.storage_bucket_created_at, m.storage_policy_oids,
-       b.created_at AS bucket_created_at, b.name, b.public,
-       b.file_size_limit, b.allowed_mime_types,
-       ARRAY(
-         SELECT p.oid FROM pg_catalog.pg_policy AS p
-         WHERE p.polrelid = 'storage.objects'::regclass
-           AND p.polname::text = ANY (ARRAY[
-             'newsroom_media_public_read','newsroom_media_chief_editor_insert',
-             'newsroom_media_chief_editor_update','newsroom_media_chief_editor_delete'
-           ]) ORDER BY p.polname
-       ) AS current_policy_oids
-FROM public.editorial_install_manifest AS m
-JOIN storage.buckets AS b ON b.id = 'newsroom-media'
-WHERE m.id = '0004_editorial_baseline_hardened';
-```
-
-Jangkaan: kesemua 10 nama relasi wujud (7 jadual dan 3 view); ketujuh-tujuh jadual mempunyai `relrowsecurity=true`; tepat 6 policy `public` yang disenaraikan dan 4 policy Storage dengan definition/roles yang disemak dalam migration; manifest mempunyai satu row; `storage_policy_oids` sama dengan `current_policy_oids`; bucket public `true`, limit `10485760`, MIME `image/jpeg,image/png,image/webp,image/gif`. Keenam-enam fungsi RPC/helper wujud, owner `postgres`, `SECURITY DEFINER`, `search_path=pg_catalog`; `anon` dan `service_role` tiada EXECUTE, dan `authenticated` hanya EXECUTE fungsi yang memang diberi grant oleh migration. `ensure_rls` kekal enabled dan menunjuk `public.rls_auto_enable()` selepas remediation. Jika tak tepat: freeze writes dan pilih diagnosis/forward repair, jangan grant policy tambahan secara spontan.
-
-## 6. Provision satu akaun Ketua Editor sahaja
-
-1. Di Supabase Auth → Users, cari `krtbukitkepayang@gmail.com`. Jika sudah wujud, **jangan invite duplicate**: operator sahkan identiti melalui proses organisasi dan status e-mel, kemudian teruskan role grant hanya selepas approval. Jika belum wujud, pastikan signup kekal disabled, email provider enabled dan auto-confirm disabled; gunakan Dashboard **Invite user** untuk alamat tepat itu sahaja. Jangan cipta akaun melalui SQL atau buka signup. Penerima menyelesaikan invite/password sendiri. Minimum password dalam app ialah 12 aksara; jangan rekod password/recovery link.
-2. Selepas invite diterima, jalankan query pengesahan di bawah. Ia tidak mengeluarkan password/token.
-
-```sql
-SELECT id, email, email_confirmed_at, created_at, last_sign_in_at
-FROM auth.users
-WHERE pg_catalog.lower(pg_catalog.btrim(email)) = 'krtbukitkepayang@gmail.com';
-SELECT count(*) AS editorial_role_rows FROM public.editorial_roles;
-```
-
-Perlu satu user sahaja, email confirmed, dan role rows kosong sebelum grant. Jika ada user lain atau role sedia ada yang tidak dijangka, stop untuk keputusan CTO.
-
-3. Selepas migration lulus dan e-mel rasmi disahkan, berikan tepat satu role. SQL guarded ini fail jika akaun belum verified, duplicate, atau role sudah ada:
-
-```sql
-BEGIN;
-DO $grant_chief_editor$
-DECLARE
-  v_user_id uuid;
-BEGIN
-  IF (SELECT count(*) FROM public.editorial_roles) <> 0 THEN
-    RAISE EXCEPTION 'Editorial role row already exists; stop and inspect';
-  END IF;
-  SELECT u.id INTO STRICT v_user_id
-  FROM auth.users AS u
-  WHERE pg_catalog.lower(pg_catalog.btrim(u.email)) = 'krtbukitkepayang@gmail.com'
-    AND u.email_confirmed_at IS NOT NULL;
-  IF (SELECT count(*) FROM auth.users AS u
-      WHERE pg_catalog.lower(pg_catalog.btrim(u.email)) = 'krtbukitkepayang@gmail.com'
-        AND u.email_confirmed_at IS NOT NULL) <> 1 THEN
-    RAISE EXCEPTION 'Expected exactly one verified official user';
-  END IF;
-  INSERT INTO public.editorial_roles(user_id, role)
-  VALUES (v_user_id, 'chief_editor');
-END;
-$grant_chief_editor$;
-COMMIT;
-
-SELECT r.user_id, u.email, u.email_confirmed_at, r.role, r.granted_at
-FROM public.editorial_roles AS r
-JOIN auth.users AS u ON u.id = r.user_id;
-```
-
-Jangkaan satu row sahaja, e-mel rasmi tepat dan `role='chief_editor'`. Jangan masukkan atau simpan data akaun lain.
-
-## 7. Auth URL, redirect dan Worker environment
-
-Konfigurasi dibuat oleh operator dengan kebenaran Cloudflare/Auth—bukan melalui SQL:
-
-1. Sahkan di Cloudflare bahawa hostname kanonik yang benar-benar melayan BBK ialah `bbk.krtbukitkepayang.workers.dev` atau rekod alias production yang diluluskan. Runbook ini tidak menganggap DNS/Worker aktif telah disahkan. Gunakan satu hostname sahaja, HTTPS, tiada trailing slash untuk site origin.
-2. Supabase Dashboard → Authentication → URL Configuration:
-   - Site URL: `https://<HOSTNAME-KANONIKAL>`.
-   - Redirect URL allow-list: tambah hanya `https://<HOSTNAME-KANONIKAL>/auth/callback` dan `https://<HOSTNAME-KANONIKAL>/auth/callback?next=/reset-password`.
-   - Tiada wildcard, localhost, hostname preview atau domain yang tidak dimiliki. Code `app/auth/actions.ts` menggunakan callback ini untuk pemulihan password dan `NEXT_PUBLIC_SITE_URL`.
-3. Pada Cloudflare Worker env/release yang akan diluluskan, tetapkan nilai runtime/build yang sepadan: `NEXT_PUBLIC_SITE_URL=https://<HOSTNAME-KANONIKAL>`, `NEXT_PUBLIC_SUPABASE_URL=https://mplzoqudbzrevhehghbc.supabase.co`, `NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon/publishable project key>`, `SUPABASE_MEDIA_BUCKET=newsroom-media`. Nama key mengikuti `lib/supabase/server.ts` dan `.env.example`. **Jangan** letak service-role key di browser/Worker app; code ini tidak menggunakannya. Semak bahawa build/release menerima env baru sebelum ujian. Deploy Cloudflare ialah perubahan berasingan yang memerlukan approval eksplisit dan berada di luar tindakan pakej ini.
-4. Di Auth URL Configuration, sahkan nilai tersimpan; kemudian uji callback sebenar pada hostname HTTPS kanonik. Jangan letak token, anon key rahsia (jika key lama), invite/recovery URL atau password dalam Git/log.
-
-## 8. Ujian operasi sebenar dan kriteria lulus
-
-Gunakan hanya akaun Ketua Editor rasmi dan kandungan/media ujian yang CTO benarkan. Catat masa, hostname, build ID, langkah dan hasil; bukti tidak boleh mengandungi token atau data peribadi tak perlu.
-
-1. **Login**: buka `https://<HOSTNAME-KANONIKAL>/login`, login dengan akaun rasmi. Jangkaan redirect `/admin`, session sah dan tiada akses editor untuk anonymous.
-2. **Simpan artikel**: cipta draft dengan judul/kandungan ujian yang jelas dilabel; simpan, refresh, sahkan semua medan kekal.
-3. **Terbit**: terbit artikel ujian; sahkan ia muncul di halaman awam hanya selepas publish dan content public tidak membocorkan fields dalaman.
-4. **Tarik balik penerbitan**: gunakan tindakan UI unpublish/ubah kembali ke draft; sahkan artikel hilang daripada public list/API tetapi kekal boleh dilihat oleh editor sebagai draft. Jangan delete kandungan sebenar.
-5. **Media**: upload satu imej ujian JPEG/PNG/WebP/GIF <=10 MiB; sahkan metadata/preview dan URL awam boleh dibaca; sahkan anon tidak boleh upload/update/delete. Padam hanya media ujian melalui UI dan sahkan objek tiada.
-6. **Logout**: log keluar; buka semula `/admin` atau API editorial tanpa session. Jangkaan ditolak/redirect login.
-7. **Login semula**: login semula, sahkan artikel draft ujian masih ada, capability editor berfungsi, dan tiada session lama yang bocor selepas logout.
-8. Jika mana-mana langkah gagal, hentikan penerbitan awam, jangan jemput akaun tambahan, simpan diagnostik redacted dan pilih forward repair. Jangan jalankan rollback empty-baseline selepas kandungan/media ujian diwujudkan tanpa membersihkannya melalui workflow aplikasi dan menyemak semula state.
-
-## 9. Rollback schema berbanding pemulihan data
-
-Ini dua tindakan berbeza:
-
-**A. Rollback schema empty-baseline** — hanya jika baseline baru dipasang, belum ada kandungan editorial, reviews, media rows atau object Storage, site-content masih nilai awal, role state dijangka, dan rollback preflight menerima bucket timestamp + manifest OID polisi + definition penuh empat polisi. Gunakan hanya fail tepat `supabase/candidates/0004_rollback_empty_baseline.sql` selepas approval khusus. Fail itu transaksional, fail-closed, drop objek/bucket baseline, dan **tidak** memadam `auth.users`. Ia bukan alat undo kandungan atau Auth configuration. Jika preflight menolak, jangan edit guard/data agar lepas.
-
-**B. Selepas kandungan sebenar diwujudkan** — jangan jalankan rollback schema empty-baseline. Utamakan migration forward-fix/release aplikasi yang mengekalkan data. Jika perlu restore, CTO/DBA pilih PITR atau backup yang sesuai dengan masa insiden dan memahami bahawa restore DB boleh membuang transaksi selepas titik restore (artikel, role rows, migration metadata dan kemungkinan data Auth DB). Pulihkan objek Storage bytes daripada backup object-storage secara berasingan; DB restore sahaja tidak menjamin fail media kembali. Rekonsiliasi Auth settings/akun dan hostname Cloudflare berasingan; jangan rollback/delete akaun melalui SQL. Simpan salinan kandungan/media yang berjaya dieksport sebelum restore jika polisi membenarkan.
-
-Jika migration gagal sebelum commit, ia sepatutnya atomic: jangan jalankan rollback; sahkan tiada objek/rekod migration tertinggal. Jika commit selesai tetapi belum ada data, pilih sama ada forward repair atau rollback schema berdasarkan approval dan guard. Jika kandungan sebenar sudah wujud, laluan ialah forward repair atau restore terancang—bukan down migration.
-
-## 10. Rekod keputusan dan penutupan window
-
-Sebelum buka operasi, CTO/operator menandatangani satu ringkasan: ref projek; hash tiga fail; backup/snapshot ID dan bukti restore path; masa/hasil ACL remediation; dua finding Advisor; hasil preflight; output migration/postflight; ID (bukan rahsia) akaun rasmi dan role; hostname + env/build ID; setiap ujian operasi PASS/FAIL; kandungan/media ujian dibersihkan atau dikekalkan dengan sebab; keputusan GO/NO-GO. Kembalikan write access hanya selepas keputusan GO. Runbook ini tidak memberi kebenaran automatik untuk perubahan produksi.
+## 10. Smoke test dan penerimaan operasi
+
+- Halaman utama, arkib, galeri, polisi editorial, aduan, login dan halaman artikel boleh dibuka tanpa login.
+- API awam memulangkan 14 artikel, kategori dan site content; artikel detail memaparkan tajuk, isi dan byline.
+- Ketua Editor boleh log masuk, mengurus muka hadapan, mencipta draf, submit, approve, publish dan retract.
+- Jemputan email, media upload/replace, complaint workflow, RBAC dan outbox diuji dengan akaun sebenar yang dibenarkan.
+- Semak Cloudflare Worker errors, Supabase logs, RLS/Storage policies dan Security Advisor selepas smoke test.
+
+## 11. Rollback dan pemulihan
+
+**Tiada down-migration yang diluluskan untuk baseline baharu ini.** Jangan gunakan `0004_rollback_empty_baseline.sql` atau drop schema secara manual.
+
+- Jika migration gagal sebelum commit: sahkan transaksi abort dan tiada objek/rekod migration tertinggal; jangan jalankan rollback.
+- Jika commit berjaya tetapi portal belum menerima data: hentikan deploy dan gunakan forward repair atau restore daripada backup yang telah diuji mengikut keputusan DBA/CTO.
+- Selepas kandungan/Auth/media wujud: jangan buat destructive rollback. Utamakan forward fix; jika perlu PITR, fahami kehilangan transaksi selepas titik restore. Pulihkan bytes Storage secara berasingan. Rekonsiliasi Auth dan Cloudflare berasingan.
+- Simpan backup/export kandungan dan media yang dibenarkan sebelum restore. Jangan padam Auth users melalui SQL.
+
+## 12. Keputusan semasa
+
+<badge>NO-GO</badge>
+
+PGlite, importer dan outbox unit gates lulus. Namun bukti backup database/restore, backup Storage, Auth URL/redirect, hostname kanonik, empat Storage policies Dashboard, Security Advisor UI dan browser acceptance staging penuh belum disahkan. **Production DB, Auth, Worker dan main tree belum diubah oleh release ini.**
