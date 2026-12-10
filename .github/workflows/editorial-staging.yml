@@ -134,6 +134,10 @@ jobs:
       - run: npm ci
       - name: Rehearse the consolidated production schema in isolated PGlite
         run: npm run test:production:migration
+      - name: Test authenticated outbox retry and complaint notification delivery
+        run: |
+          npm run test:editorial:auth-outbox
+          npm run test:editorial:outbox-cron
 
   apply-rbac-schema:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
