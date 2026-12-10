@@ -795,8 +795,8 @@ WHERE b.id = 'newsroom-media';
 
 
 
--- Narrow MVP hardening migration for the already-installed staging 0001/0002 schema.
--- Does NOT apply the Phase 2/RBAC 0003 draft. Public API views become SECURITY INVOKER
+-- Public projection schema for the BBK editorial production baseline.
+-- Reader-facing data is allowlisted in bbk_public_projection; public API views are SECURITY INVOKER
 -- over sanitized, non-exposed projection tables. SECURITY DEFINER trigger handlers
 -- have fixed search_path, postgres ownership, and no direct EXECUTE for API roles.
 -- The six existing MVP security-definer RPCs remain as-is: five mutations call the
