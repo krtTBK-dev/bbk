@@ -17,17 +17,18 @@ function profilePayload(user: { email?: string; user_metadata?: Record<string, u
   };
 }
 
+function authUserFromResult(result: { ok: boolean; data?: unknown }) {
+  if (!result.ok || !result.data || typeof result.data !== 'object' || !('user' in result.data)) return null;
+  const user = (result.data as { user?: unknown }).user;
+  return user && typeof user === 'object' ? user as { id?: string; email?: string; user_metadata?: Record<string, unknown> } : null;
+}
+
 export async function GET() {
   const auth = await requireEditorialApiEditor('profil editorial');
   if (auth.response) return auth.response;
 
-  // The session JWT can carry stale user_metadata immediately after an Auth
-  // update. Read the canonical Auth row using the server-only Admin client,
-  // scoped to the already verified current user id.
   const lookup = await runEditorialRpc(() => createSupabaseAdminClient().auth.admin.getUserById(auth.editor.user.id));
-  const user = lookup.ok && lookup.data && typeof lookup.data === 'object' && 'user' in lookup.data
-    ? (lookup.data as { user?: Parameters<typeof profilePayload>[0] | null }).user ?? null
-    : null;
+  const user = authUserFromResult(lookup);
   if (!user) {
     return NextResponse.json({ error: 'Profil Auth tidak dapat disahkan daripada rekod pengguna.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
@@ -53,25 +54,30 @@ export async function PUT(request: Request) {
   }
 
   const displayName = input.displayName.trim();
-  const outcome = await runEditorialRpc(() => auth.editor.supabase.auth.updateUser({
-    data: { ...auth.editor.user.user_metadata, display_name: displayName },
-  }));
-  const savedUser = outcome.ok && outcome.data && typeof outcome.data === 'object' && 'user' in outcome.data
-    ? outcome.data.user as Parameters<typeof profilePayload>[0] | null
-    : null;
-  if (!savedUser) {
-    return NextResponse.json({ error: 'Pangkalan data profil Supabase gagal menyimpan perubahan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  const admin = createSupabaseAdminClient();
+
+  // Read the current canonical metadata, then update only this already-verified
+  // editor's own Auth user. The user id comes from the authenticated session,
+  // never from request input.
+  const currentResult = await runEditorialRpc(() => admin.auth.admin.getUserById(auth.editor.user.id));
+  const currentUser = authUserFromResult(currentResult);
+  if (!currentUser || currentUser.id !== auth.editor.user.id) {
+    return NextResponse.json({ error: 'Rekod akaun editor tidak dapat disahkan sebelum simpanan.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
 
-  // Auth's update response is not the final acceptance condition. Read the
-  // account back from Auth and return success only when the new name is visible.
-  // Verify against the canonical Auth user row, not a possibly stale session
-  // snapshot returned by getUser() on the same request-scoped client.
-  const verification = await runEditorialRpc(() => createSupabaseAdminClient().auth.admin.getUserById(auth.editor.user.id));
-  const verifiedUser = verification.ok && verification.data && typeof verification.data === 'object' && 'user' in verification.data
-    ? (verification.data as { user?: Parameters<typeof profilePayload>[0] | null }).user ?? null
-    : null;
-  if (!verifiedUser || verifiedUser.user_metadata?.display_name !== displayName) {
+  const update = await runEditorialRpc(() => admin.auth.admin.updateUserById(auth.editor.user.id, {
+    user_metadata: { ...(currentUser.user_metadata ?? {}), display_name: displayName },
+  }));
+  const updatedUser = authUserFromResult(update);
+  if (!updatedUser || updatedUser.id !== auth.editor.user.id) {
+    return NextResponse.json({ error: 'Supabase Auth gagal menyimpan nama paparan.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  // Verify the canonical Auth record after the update before returning SAVED.
+  const verification = await runEditorialRpc(() => admin.auth.admin.getUserById(auth.editor.user.id));
+  const verifiedUser = authUserFromResult(verification);
+  if (!verifiedUser || verifiedUser.id !== auth.editor.user.id
+      || verifiedUser.user_metadata?.display_name !== displayName) {
     return NextResponse.json({
       error: 'Supabase Auth belum mengesahkan nama paparan baharu selepas simpanan.',
       code: 'PROFILE_NOT_CONFIRMED',
