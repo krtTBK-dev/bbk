@@ -73,6 +73,22 @@ try {
   assert.ifError(bucketError, 'the reviewed newsroom-media bucket must exist');
   assert.equal(bucketData.public, true, 'the reviewed newsroom-media bucket remains public');
 
+  // Exercise the same target setup used by the manual workflow: remove the
+  // empty local bucket and recreate it through the Storage API.
+  const { error: deleteBucketError } = await admin.storage.deleteBucket(bucket);
+  assert.ifError(deleteBucketError, 'local test can remove an empty temporary bucket');
+  const prepareRun = spawnSync(process.execPath, [
+    new URL('./ci/prepare-local-bbk-storage-restore-target.mjs', import.meta.url).pathname,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      BBK_LOCAL_SUPABASE_URL: url,
+      BBK_LOCAL_SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey,
+    },
+  });
+  assert.equal(prepareRun.status, 0, `restore target setup should create the reviewed bucket: ${prepareRun.stderr}`);
+
   backupUserId = await createIdentity(backupEmail, password, { bbk_storage_backup: true });
   ordinaryUserId = await createIdentity(ordinaryEmail, ordinaryPassword, {});
   const backup = createClient(url, anonKey, options);
