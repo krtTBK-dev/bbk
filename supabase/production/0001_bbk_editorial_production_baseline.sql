@@ -813,6 +813,8 @@ DO $backup_reader_projection_schema_access$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader') THEN
     EXECUTE 'GRANT USAGE ON SCHEMA bbk_public_projection TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_public_projection GRANT SELECT ON TABLES TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_public_projection GRANT SELECT ON SEQUENCES TO bbk_backup_reader';
   END IF;
 END;
 $backup_reader_projection_schema_access$;
@@ -2277,6 +2279,8 @@ DO $backup_reader_internal_schema_access$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader') THEN
     EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_internal GRANT SELECT ON TABLES TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_internal GRANT SELECT ON SEQUENCES TO bbk_backup_reader';
   END IF;
 END;
 $backup_reader_internal_schema_access$;
