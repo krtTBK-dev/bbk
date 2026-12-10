@@ -12,6 +12,13 @@ WORK_ROOT="$TMP_ROOT/bbk-native-supabase-$RUN_ID"
 LOG_ROOT="$TMP_ROOT/bbk-native-supabase-logs-$RUN_ID"
 DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 
+show_sql_diagnostic() {
+  local log_file="$1"
+  if [[ -s "$log_file" ]]; then
+    grep -E '(^|[[:space:]])(ERROR|FATAL|DETAIL|HINT|CONTEXT):' "$log_file" | tail -n 60 || true
+  fi
+}
+
 cleanup() {
   local status=$?
   set +e
@@ -49,14 +56,16 @@ fi
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   --file "$ROOT/scripts/ci/bbk-production-local-platform-fixture.sql" \
   >"$LOG_ROOT/platform-fixture.log" 2>&1 || {
-    printf 'Local production RLS fixture failed; output withheld.\n' >&2
+    printf 'Local production RLS fixture failed; safe PostgreSQL diagnostics follow.\n' >&2
+    show_sql_diagnostic "$LOG_ROOT/platform-fixture.log" >&2
     exit 23
   }
 
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   --file "$ROOT/supabase/production/0001_bbk_editorial_production_baseline.sql" \
   >"$LOG_ROOT/production-baseline.log" 2>&1 || {
-    printf 'Current production baseline failed on native Supabase PostgreSQL; output withheld.\n' >&2
+    printf 'Current production baseline failed on native Supabase PostgreSQL; safe PostgreSQL diagnostics follow.\n' >&2
+    show_sql_diagnostic "$LOG_ROOT/production-baseline.log" >&2
     exit 24
   }
 
@@ -65,14 +74,16 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   --file "$ROOT/supabase/production/0001_storage_policies_dashboard.sql" \
   >"$LOG_ROOT/storage-policies-local-only.log" 2>&1 || {
-    printf 'Current production Storage policy definitions failed on local Storage; output withheld.\n' >&2
+    printf 'Current production Storage policy definitions failed on local Storage; safe PostgreSQL diagnostics follow.\n' >&2
+    show_sql_diagnostic "$LOG_ROOT/storage-policies-local-only.log" >&2
     exit 25
   }
 
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   --file "$ROOT/scripts/ci/assert-bbk-production-local-postflight.sql" \
   >"$LOG_ROOT/postflight.log" 2>&1 || {
-    printf 'Native Supabase postflight failed; output withheld.\n' >&2
+    printf 'Native Supabase postflight failed; safe PostgreSQL diagnostics follow.\n' >&2
+    show_sql_diagnostic "$LOG_ROOT/postflight.log" >&2
     exit 26
   }
 
