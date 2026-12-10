@@ -33,7 +33,8 @@
     "test:editorial:supabase-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs",
     "test:acceptance:local": "npm run test:migration && npm run test:e2e:public",
     "test:staging:migration-chain": "node scripts/test-staging-migration-chain.mjs",
-    "test:staging:fk-index-migration": "node scripts/test-staging-fk-index-migration.mjs"
+    "test:staging:fk-index-migration": "node scripts/test-staging-fk-index-migration.mjs",
+    "typecheck:e2e": "tsc -p tsconfig.e2e.json --noEmit"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
