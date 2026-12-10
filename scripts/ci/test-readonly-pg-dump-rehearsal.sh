@@ -27,8 +27,8 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf "$WORK_ROOT" "$LOG_ROOT"
-mkdir -p "$RAW_DIR" "$LOCAL_DIR" "$LOG_ROOT"
-chmod 700 "$WORK_ROOT" "$RAW_DIR" "$LOCAL_DIR" "$LOG_ROOT"
+mkdir -p "$WORK_ROOT" "$LOG_ROOT"
+chmod 700 "$WORK_ROOT" "$LOG_ROOT"
 unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_SERVICE_ROLE_KEY BBK_SUPABASE_DB_URL 2>/dev/null || true
 
 command -v docker >/dev/null
@@ -37,6 +37,8 @@ npx supabase --version
 docker run --rm postgres:17.12-bookworm pg_dump --version | grep -F 'PostgreSQL) 17.12'
 
 npx supabase --workdir "$WORK_ROOT" init >"$LOG_ROOT/init.log" 2>&1
+mkdir -p "$RAW_DIR" "$LOCAL_DIR"
+chmod 700 "$RAW_DIR" "$LOCAL_DIR"
 npx supabase --workdir "$WORK_ROOT" start >"$LOG_ROOT/start.log" 2>&1 || {
   printf 'Disposable Supabase Local Stack failed to start.\n' >&2
   exit 21
