@@ -8,9 +8,10 @@
 -- This principal is intentionally BYPASSRLS so pg_dump cannot produce an
 -- incomplete snapshot from RLS-filtered rows. It is NOT a superuser and has
 -- no write, schema-create, role-create, replication, or role-membership rights.
--- Its SELECT grants are limited to application schemas plus the exact Auth and
--- Storage metadata tables needed for fail-closed preflight. Auth users, Storage
--- buckets/objects, and large objects must be empty for this workflow to proceed.
+-- Direct SELECT grants are limited to BBK application schemas. No direct
+-- USAGE or SELECT is granted on Supabase-managed Auth/Storage schemas.
+-- A narrowly scoped SECURITY DEFINER inventory function returns only exact
+-- counts; Auth users, Storage buckets/objects and large objects must be empty.
 
 DO $guard$
 DECLARE
@@ -54,7 +55,15 @@ BEGIN
 END;
 $inventory_schema_guard$;
 
-CREATE OR REPLACE FUNCTION bbk_internal.bbk_backup_platform_inventory()
+DO $inventory_function_collision_guard$
+BEGIN
+  IF pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()') IS NOT NULL THEN
+    RAISE EXCEPTION 'bbk_internal.bbk_backup_platform_inventory() already exists; inspect and reconcile it manually instead of replacing it';
+  END IF;
+END;
+$inventory_function_collision_guard$;
+
+CREATE FUNCTION bbk_internal.bbk_backup_platform_inventory()
 RETURNS TABLE (
   auth_user_count bigint,
   storage_bucket_count bigint,
@@ -163,6 +172,14 @@ BEGIN
      OR pg_catalog.has_schema_privilege(r.oid, 'auth', 'CREATE')
      OR pg_catalog.has_schema_privilege(r.oid, 'storage', 'CREATE') THEN
     RAISE EXCEPTION 'backup-reader unexpectedly has database/schema CREATE';
+  END IF;
+
+  IF pg_catalog.has_schema_privilege(r.oid, 'auth', 'USAGE')
+     OR pg_catalog.has_schema_privilege(r.oid, 'storage', 'USAGE')
+     OR pg_catalog.has_table_privilege(r.oid, 'auth.users', 'SELECT')
+     OR pg_catalog.has_table_privilege(r.oid, 'storage.buckets', 'SELECT')
+     OR pg_catalog.has_table_privilege(r.oid, 'storage.objects', 'SELECT') THEN
+    RAISE EXCEPTION 'backup-reader must use only the approved count-only helper, not direct Auth/Storage access';
   END IF;
 
   IF EXISTS (
