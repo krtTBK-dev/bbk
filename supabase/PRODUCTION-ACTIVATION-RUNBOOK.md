@@ -27,6 +27,21 @@ Pemeriksaan ini ialah SELECT/read-only sahaja. Tiada migration, Auth setting, bu
 
 **Keputusan semasa: NO-GO untuk migration/deployment production.** Bukti backup database yang boleh dipulihkan, backup bytes Storage, Auth configuration, hostname kanonik dan Security Advisor UI belum disahkan. Ketiadaan jadual dan akaun tidak menghapuskan keperluan backup/restore proof.
 
+### Audit keserasian schema dengan aplikasi editorial semasa — 10 Disember 2026
+
+**Candidate lama `0004_editorial_baseline_hardened.sql` tidak lagi mencukupi untuk aplikasi editorial pada branch release ini. Jangan apply fail tersebut sebagai schema production.** Perbandingan baca sahaja menunjukkan candidate itu membina model Ketua Editor tunggal yang lebih lama. Aplikasi semasa/staging memerlukan sekurang-kurangnya:
+
+- `editorial_roles.status` dan role `assistant_chief_editor` / `journalist`;
+- `editorial_profiles`, `editorial_invitations`, `editorial_journalist_slots`, `editorial_auth_outbox`, `editorial_role_audit`;
+- `editorial_articles.author_user_id`;
+- schema projection `bbk_public_projection` dan view public berasaskan projection;
+- `editorial_complaints` serta `editorial_complaint_communications`;
+- `editorial_homepage_layout`.
+
+Objek ini wujud dalam staging semasa, tetapi tidak dicipta oleh candidate lama. Aplikasi juga menggunakan route yang memerlukan service-role server secret; kunci tersebut tidak boleh dimasukkan ke bundle browser. Beberapa migration staging mengandungi fungsi pemulihan/fixture ujian yang **tidak boleh disalin terus** ke production.
+
+**Gate baharu wajib:** sediakan satu migration production yang disatukan dan disemak untuk schema aplikasi semasa, keluarkan semua test fixture/recovery staging, jalankan rehearsal migration dan rollback pada pangkalan data ujian kosong, kemudian ulang audit RLS/RPC/Storage. Sehingga itu, tiada migration candidate sedia ada diluluskan untuk production.
+
 ## Artefak dan hash yang mesti disemak semula pada hari perubahan
 
 Semua laluan relatif kepada root repo dan byte tepat mesti disalin ke change record yang dilindungi:
