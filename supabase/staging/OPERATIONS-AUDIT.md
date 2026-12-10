@@ -240,3 +240,34 @@ CI run `48638944337` completed with conclusion **success** on commit `0adbf5896c
 **Next release gate:** an operator must reconcile the existing active Chief identity with the dedicated acceptance fixture without violating the one-Chief rule. Once the staging identity state has been explicitly resolved through the approved RBAC process, re-dispatch `deploy-and-e2e` to rerun provisioning, browser-to-API acceptance, and live Auth/RBAC/RLS/Storage tests. Until those tests pass, staging remains **deployed, not release-accepted**.
 
 Production remains **NO-GO** and was not modified by this run.
+
+
+## Addendum — final staging source checks and live Worker deployment cross-check (2026-12-11)
+
+After the provisioner/CI correction and audit update, the latest push-triggered workflows on branch `bbk-mvp-staging`, commit `5dd72f2f8c3bc6be58f395044adb602ef767e2d7`, completed successfully:
+
+- Static and local PostgreSQL rehearsal run **48639197747** — `success`.
+- Remote staging migration dry-run run **48639197663** — `success`.
+- The static check includes `node --check scripts/provision-editorial-staging-acceptance.mjs`, migration-chain source/order checks, FK-index PGlite execution/coverage/idempotency, base migration rehearsal and RBAC/Storage local rehearsal.
+- The remote dry-run uses the fixed staging project `xoilwpfffnhzemvftwxs` and the complete 15-file migration chain. No follow-up migration is expected because the live ledger contains all 15 versions; this operation is read-only.
+
+A direct Cloudflare API read-only check independently confirmed the deployed Worker state:
+
+- Script: `bbk-editorial-staging`
+- Deployment ID: `1706e904-bbb1-4c3e-b07d-4d2447706265`
+- Created: `2026-12-10T20:16:46.198814Z`
+- Active version: `f4850ce6-1d71-47aa-9c65-87541def9800`
+- Traffic allocation: **100%** to that version.
+- Worker subdomain is enabled; URL: `https://bbk-editorial-staging.krtbukitkepayang.workers.dev`.
+
+### Safe route to complete editorial acceptance
+
+The currently configured `BBK_STAGING_CHIEF_TEST_EMAIL` points to the accepted orphaned fixture with no RBAC row. The separate active Chief account has a valid confirmed Auth identity and active `chief_editor` RBAC row, and is not the reserved production identity. The E2E app profile API reads/writes Auth `user_metadata` and role authority is read from `editorial_roles`; it does not require the separate `editorial_profiles` row for that profile screen.
+
+If the operator confirms that the existing active Chief identity is the approved **staging test identity** and is safe for temporary acceptance-test content changes, the least-mutating path is to update the GitHub Environment `editorial-staging` secrets `BBK_STAGING_CHIEF_TEST_EMAIL` and `BBK_STAGING_CHIEF_TEST_PASSWORD` to that existing account's own staging sign-in pair. The provisioner already recognizes an existing user with an active role and only signs in; it does not create, alter or replace the role. Do not post credentials in chat. Keep Assistant/Journalist test secrets unchanged if they still correspond to their active staging identities.
+
+Do not make this secret change until the account owner confirms the active Chief identity is a dedicated non-production test account. If that identity is a real staging operator whose account/data must not be used in acceptance tests, stop and design an explicit controlled staging-only Chief fixture transfer or an isolated E2E environment. The currently installed orphan-fixture recovery RPC must not be bypassed; it correctly refuses a second active Chief.
+
+After the approved account/secret alignment, manually dispatch `Editorial staging` → branch `bbk-mvp-staging` → operation `deploy-and-e2e`. Acceptance is complete only when both the guarded browser-to-API recovery/E2E job and the live Supabase Auth/RBAC/RLS/Storage acceptance step pass.
+
+**Release status remains:** Worker deployed and verified; migration and CI gates green; editorial E2E acceptance still **BLOCKED pending staging Chief identity confirmation**. Production remains **NO-GO** and was not modified.
