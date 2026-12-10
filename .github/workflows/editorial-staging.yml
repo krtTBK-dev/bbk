@@ -230,6 +230,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Type-check Playwright E2E separately from the Next.js application
+        run: npm run typecheck:e2e
       - name: Validate staging settings before build or deployment
         env:
           STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
