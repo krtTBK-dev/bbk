@@ -70,7 +70,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   const siteContext = await browser.newContext({ baseURL: targetAppUrl.origin });
   const page = await siteContext.newPage();
   const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
-  const attemptId = `${attemptId}-attempt-${testInfo.retry}`;
+  const attemptId = `${runId}-attempt-${testInfo.retry}`;
   const title = `BBK E2E ${attemptId}`;
   const editedTitle = `${title} dikemas kini`;
   let articleId = '';
