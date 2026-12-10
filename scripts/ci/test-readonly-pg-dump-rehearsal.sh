@@ -141,13 +141,13 @@ projection_count="$(psql "$READER_URL" -X -A -t -q -U bbk_backup_reader \
   printf 'Read-only backup principal did not receive SELECT on existing private BBK schemas.\n' >&2
   exit 27
 }
-if psql "$DB_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+if psql "$READER_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
     -c "INSERT INTO public.backup_probe(id,payload) VALUES (99,'must-fail')" \
     >"$LOG_ROOT/write-attempt.stdout" 2>"$LOG_ROOT/write-attempt.stderr"; then
   printf 'Read-only backup principal unexpectedly accepted INSERT.\n' >&2
   exit 23
 fi
-if psql "$DB_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+if psql "$READER_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
     -c 'SET ROLE postgres' >"$LOG_ROOT/set-role.stdout" 2>"$LOG_ROOT/set-role.stderr"; then
   printf 'Backup principal unexpectedly accepted SET ROLE postgres.\n' >&2
   exit 24
