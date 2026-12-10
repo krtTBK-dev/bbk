@@ -1,0 +1,105 @@
+-- BBK read-only logical-backup principal.
+-- Run manually in Supabase SQL Editor as the database administrator only
+-- after CTO/DBA approval. Replace the password placeholder with a unique,
+-- high-entropy value; store the matching Session Pooler URI only as a GitHub
+-- Environment secret. Never commit the actual password.
+--
+-- This principal is intentionally BYPASSRLS so pg_dump cannot produce an
+-- incomplete snapshot from RLS-filtered rows. It is NOT a superuser and has
+-- no write, schema-create, role-create, replication, or role-membership rights.
+-- Its SELECT grants are limited to application schemas plus the exact Auth and
+-- Storage metadata tables needed for fail-closed preflight. Auth users, Storage
+-- buckets/objects, and large objects must be empty for this workflow to proceed.
+
+DO $guard$
+BEGIN
+  IF pg_catalog.to_regrole('bbk_backup_reader') IS NOT NULL THEN
+    RAISE EXCEPTION 'bbk_backup_reader already exists; inspect and reconcile it manually instead of rerunning this provisioning script';
+  END IF;
+  IF current_user <> 'postgres' THEN
+    RAISE EXCEPTION 'Run this script as the Supabase postgres database administrator';
+  END IF;
+END;
+$guard$;
+
+CREATE ROLE bbk_backup_reader
+  LOGIN
+  NOINHERIT
+  BYPASSRLS
+  NOSUPERUSER
+  NOCREATEDB
+  NOCREATEROLE
+  NOREPLICATION
+  CONNECTION LIMIT 2
+  PASSWORD 'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD';
+
+GRANT CONNECT ON DATABASE postgres TO bbk_backup_reader;
+
+GRANT USAGE ON SCHEMA public, auth, storage TO bbk_backup_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO bbk_backup_reader;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO bbk_backup_reader;
+
+GRANT SELECT ON TABLE auth.users TO bbk_backup_reader;
+GRANT SELECT ON TABLE storage.buckets, storage.objects TO bbk_backup_reader;
+
+-- Future objects created by postgres in the application schemas remain
+-- readable, but the role still cannot CREATE or mutate any object.
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+  GRANT SELECT ON TABLES TO bbk_backup_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+  GRANT SELECT ON SEQUENCES TO bbk_backup_reader;
+
+-- Defensive postflight: stop if any capability beyond the intended read-only
+-- backup shape was accidentally inherited or granted.
+DO $assert$
+DECLARE
+  r pg_catalog.pg_roles%ROWTYPE;
+BEGIN
+  SELECT * INTO STRICT r
+  FROM pg_catalog.pg_roles
+  WHERE rolname = 'bbk_backup_reader';
+
+  IF NOT r.rolcanlogin
+     OR r.rolsuper
+     OR r.rolcreatedb
+     OR r.rolcreaterole
+     OR r.rolreplication
+     OR NOT r.rolbypassrls
+     OR r.rolinherit
+     OR pg_catalog.pg_has_role(r.oid, 'postgres'::regrole, 'MEMBER')
+     OR pg_catalog.pg_has_role(r.oid, 'service_role'::regrole, 'MEMBER')
+     OR pg_catalog.has_database_privilege(r.oid, 'postgres', 'CREATE')
+     OR pg_catalog.has_schema_privilege(r.oid, 'public', 'CREATE')
+     OR pg_catalog.has_schema_privilege(r.oid, 'auth', 'CREATE')
+     OR pg_catalog.has_schema_privilege(r.oid, 'storage', 'CREATE')
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_auth_members m
+       WHERE m.member = r.oid
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_class c
+       WHERE c.relkind IN ('r','p','S','v','m','f')
+         AND (
+           c.relowner = r.oid
+           OR (
+             c.relkind = 'S'
+             AND pg_catalog.has_sequence_privilege(r.oid, c.oid, 'UPDATE')
+           )
+           OR (
+             c.relkind <> 'S'
+             AND (
+               pg_catalog.has_table_privilege(r.oid, c.oid, 'INSERT')
+               OR pg_catalog.has_table_privilege(r.oid, c.oid, 'UPDATE')
+               OR pg_catalog.has_table_privilege(r.oid, c.oid, 'DELETE')
+               OR pg_catalog.has_table_privilege(r.oid, c.oid, 'TRUNCATE')
+               OR pg_catalog.has_table_privilege(r.oid, c.oid, 'TRIGGER')
+             )
+           )
+         )
+     ) THEN
+    RAISE EXCEPTION 'bbk_backup_reader failed the read-only capability assertion';
+  END IF;
+END;
+$assert$;
