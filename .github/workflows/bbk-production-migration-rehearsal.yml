@@ -1,4 +1,5 @@
 name: BBK production migration rehearsal
+# Production-candidate checks are stacked on the reviewed PR #4 branch.
 
 on:
   push:
