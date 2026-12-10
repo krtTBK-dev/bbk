@@ -125,9 +125,25 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(email);
     const testDisplayName = `Ketua Editor ${randomUUID().slice(0, 5)}`;
     await displayNameField.fill(testDisplayName);
+    const typedName = await displayNameField.inputValue();
+    const formName = await page.locator('form.settings-page').evaluate((form) => new FormData(form).get('displayName'));
+    console.info('[profile-acceptance] submitted field', JSON.stringify({
+      typedMatches: typedName === testDisplayName,
+      formMatches: formName === testDisplayName,
+      typedLength: typedName.length,
+      formLength: typeof formName === 'string' ? formName.length : null,
+    }));
+    expect(typedName).toBe(testDisplayName);
+    expect(formName).toBe(testDisplayName);
     const profileSave = page.waitForResponse((response) => response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Simpan profil' }).click();
     const profileSaveResponse = await profileSave;
+    const submittedPayload = profileSaveResponse.request().postDataJSON() as { displayName?: string };
+    console.info('[profile-acceptance] request payload', JSON.stringify({
+      matchesExpected: submittedPayload.displayName === testDisplayName,
+      submittedLength: submittedPayload.displayName?.length ?? null,
+    }));
+    expect(submittedPayload.displayName).toBe(testDisplayName);
     const profileSaveBody = await profileSaveResponse.json().catch(() => ({})) as { code?: string; error?: string; profile?: { displayName?: string } };
     expect(
       profileSaveResponse.ok(),
