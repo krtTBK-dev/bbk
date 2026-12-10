@@ -52,6 +52,14 @@ BEGIN
     RAISE EXCEPTION 'Approved platform inventory function EXECUTE ACL is not backup-reader-only';
   END IF;
 
+  IF pg_catalog.has_schema_privilege('bbk_backup_reader','auth','USAGE')
+     OR pg_catalog.has_schema_privilege('bbk_backup_reader','storage','USAGE')
+     OR pg_catalog.has_table_privilege('bbk_backup_reader','auth.users','SELECT')
+     OR pg_catalog.has_table_privilege('bbk_backup_reader','storage.buckets','SELECT')
+     OR pg_catalog.has_table_privilege('bbk_backup_reader','storage.objects','SELECT') THEN
+    RAISE EXCEPTION 'Backup reader has direct Auth/Storage access outside its narrow count-only helper';
+  END IF;
+
   IF EXISTS (
     SELECT 1
     FROM pg_catalog.pg_proc p
