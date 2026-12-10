@@ -183,5 +183,11 @@ SELECT pg_catalog.count(*) FROM public.public_site_content;
 RESET ROLE;
 
 SET ROLE service_role;
-SELECT CASE WHEN public.bbk_storage_policy_ready() IS TRUE THEN 1 ELSE 1/0 END;
+DO $assert_storage_readiness$
+BEGIN
+  IF public.bbk_storage_policy_ready() IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'Storage policy readiness RPC returned false as service_role';
+  END IF;
+END;
+$assert_storage_readiness$;
 RESET ROLE;
