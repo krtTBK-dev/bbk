@@ -195,3 +195,48 @@ GitHub Actions workflow run **48636730033** completed successfully on branch `bb
 **Current staging release state:** the database migration is applied and verified, but this run did **not** deploy the Cloudflare Worker or run browser/API E2E. The `deploy-and-e2e` job was skipped because the selected operation was `apply-followup-migrations`. The remaining staging release operation is a separate manual dispatch of `deploy-and-e2e` on branch `bbk-mvp-staging`. That operation must pass its isolated staging-host/secret checks, build, Worker deploy, and live E2E/acceptance sequence before staging can be called release-accepted.
 
 Production remains a separate **NO-GO** gate. No production migration, Auth setting, Storage change, or deployment was performed by this staging operation.
+
+
+## Addendum — staging Worker deployed; editorial E2E blocked by Chief-slot conflict (2026-12-11)
+
+GitHub Actions workflow run **48637665214** was dispatched on branch `bbk-mvp-staging`, commit `a72bf8b34c0877fd4b55f23d342fb008ce911a0c`, operation `deploy-and-e2e`.
+
+- Run: https://github.com/krtTBK-dev/bbk/actions/runs/48637665214
+- The full 15-migration reconciliation job succeeded; no additional database migration was pending.
+- Cloudflare Worker build succeeded.
+- Deployment of the isolated Worker `bbk-editorial-staging` succeeded.
+- Staging-only Worker secrets were installed successfully.
+- Deployed Worker URL: `https://bbk-editorial-staging.krtbukitkepayang.workers.dev`
+- Cloudflare reported version ID `f4850ce6-1d71-47aa-9c65-87541def9800`.
+- The job then failed at `Provision confirmed staging-only editorial acceptance identities`. Both subsequent live browser/API and Auth/RBAC/Storage acceptance jobs were skipped. Therefore the staging Worker is deployed, but editorial E2E acceptance is **not passed**.
+
+### Root cause confirmed by read-only staging queries
+
+The provisioning log reported: `No pending invitation found for chief_editor`. Read-only inspection established the actual state:
+
+- The dedicated Chief test identity's invitation is `accepted`, its confirmed Auth user exists, and its editorial profile exists.
+- That accepted test identity has **no** matching `editorial_roles` row.
+- A different Auth user currently holds the one active `chief_editor` role. That holder has no matching onboarding invitation, no editorial profile and no role-audit history in the current catalog.
+- The single-office constraint in RBAC intentionally permits only one non-terminated Chief Editor. The dedicated recovery RPC `bbk_restore_staging_orphaned_chief_fixture(text)` explicitly refuses recovery while a different active Chief exists.
+
+This is a genuine role-state conflict, not a Cloudflare or SQL migration failure. Do not delete, terminate, demote, or overwrite the existing Chief role or fabricate an audit event merely to get E2E green. The current identity's ownership and intended status require operator review. The protected recovery RPC is the only approved recovery route for the dedicated orphaned test fixture, and its single-Chief guard must remain in force.
+
+### Provisioner correction committed
+
+The acceptance provisioner previously treated an accepted-but-orphaned Chief invitation as though no pending invitation existed, and it did not call the already-installed guarded fixture-recovery RPC. The source has now been corrected:
+
+- `scripts/provision-editorial-staging-acceptance.mjs` detects the dedicated accepted Chief test fixture and calls only `bbk_restore_staging_orphaned_chief_fixture`.
+- It restricts the call to the fixed test identity `bbk_chief_test@gmail.com`.
+- The SQL function remains responsible for verifying the accepted invitation, confirmed Auth identity, profile, immutable onboarding audit and single-Chief invariant.
+- When another active Chief occupies the slot, the script now reports that conflict explicitly and confirms no role was changed; no direct role-table insert/update was added.
+- `.github/workflows/staging-sql-static-checks.yml` now triggers for this provisioner and includes `node --check scripts/provision-editorial-staging-acceptance.mjs`.
+
+Source commits:
+- Provisioner recovery guard: `5c3d0fbbf51b2211cd625ea2ad1dfba27e2ac758`
+- CI syntax-check workflow: `0adbf5896c3c570ef7b63f9e377de6939eaab21c`
+
+CI run `48638944337` was created for the latest commit and was still in progress when this addendum was written. Its final conclusion must be checked before treating the source correction as CI-verified.
+
+**Next release gate:** an operator must reconcile the existing active Chief identity with the dedicated acceptance fixture without violating the one-Chief rule. Once the staging identity state has been explicitly resolved through the approved RBAC process, re-dispatch `deploy-and-e2e` to rerun provisioning, browser-to-API acceptance, and live Auth/RBAC/RLS/Storage tests. Until those tests pass, staging remains **deployed, not release-accepted**.
+
+Production remains **NO-GO** and was not modified by this run.
