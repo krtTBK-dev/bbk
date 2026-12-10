@@ -211,7 +211,9 @@ export async function POST(request: Request) {
       }
     }
   }
-  // Drain complaint notification work from the transactional database outbox.
+  // A scoped invitation dispatch must not drain the unrelated complaint inbox.
+  if (scopedInvitationId === null) {
+    // Drain complaint notification work from the transactional database outbox.
   const complaintNow = new Date();
   const complaintStaleBefore = new Date(complaintNow.getTime() - LEASE_MS).toISOString();
   const [complaintPendingResult, complaintStaleResult] = await Promise.all([
@@ -324,6 +326,8 @@ export async function POST(request: Request) {
         else failed += 1;
       }
     }
+  }
+
   }
 
   return NextResponse.json({
