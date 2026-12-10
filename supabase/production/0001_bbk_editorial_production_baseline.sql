@@ -2614,6 +2614,7 @@ WHERE NOT EXISTS (
 CREATE FUNCTION public.bbk_storage_policy_ready()
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog
 AS $function$
+  SELECT
   (
     SELECT pg_catalog.count(*) = 4
     FROM pg_catalog.pg_policies AS all_policies
