@@ -136,6 +136,49 @@ jobs:
             if [ -z "$value" ]; then echo "Missing required Worker secret: $name" >&2; exit 1; fi
             printf '%s' "$value" | npx wrangler secret put "$name" --config cloudflare/wrangler.production.jsonc
           done
+      - name: Bootstrap the official Chief Editor invitation through the guarded outbox
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api="$BBK_PRODUCTION_SUPABASE_URL/rest/v1"
+          headers=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
+          roles="$(curl --fail --silent --show-error "${api}/editorial_roles?select=user_id,status&role=eq.chief_editor" "${headers[@]}")"
+          pending="$(curl --fail --silent --show-error "${api}/editorial_invitations?select=id,status&target_role=eq.chief_editor&status=eq.pending" "${headers[@]}")"
+          if printf '%s' "$roles" | jq -e 'any(.[]; .status == "active")' >/dev/null; then
+            echo 'An active Chief Editor already exists; no invitation created.'
+          elif printf '%s' "$pending" | jq -e 'length > 0' >/dev/null; then
+            echo 'A Chief Editor invitation already exists; no duplicate invitation created.'
+          else
+            response="$(curl --silent --show-error --output /tmp/bbk-bootstrap-response.json --write-out '%{http_code}' \
+              -X POST "$BBK_PRODUCTION_SITE_URL/api/internal/editorial-bootstrap" \
+              -H "Authorization: Bearer $BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET" \
+              -H 'Content-Type: application/json' \
+              -H "Origin: $BBK_PRODUCTION_SITE_URL" \
+              --data '{"email":"krtbukitkepayang@gmail.com"}')"
+            if [ "$response" != '202' ]; then
+              echo "Chief Editor bootstrap returned HTTP $response; inspect the protected server response." >&2
+              exit 1
+            fi
+          fi
+          delivered=false
+          for attempt in $(seq 1 24); do
+            outbox="$(curl --fail --silent --show-error "${api}/editorial_auth_outbox?select=id,state,operation&operation=eq.send_invitation&order=created_at.desc&limit=1" "${headers[@]}")"
+            if printf '%s' "$outbox" | jq -e 'any(.[]; .state == "completed")' >/dev/null; then
+              delivered=true
+              break
+            fi
+            if printf '%s' "$outbox" | jq -e 'any(.[]; .state == "failed")' >/dev/null; then
+              echo 'Chief Editor invitation delivery entered failed state.' >&2
+              exit 1
+            fi
+            sleep 15
+          done
+          if [ "$delivered" != 'true' ]; then
+            echo 'Chief Editor invitation is queued but email delivery was not confirmed within six minutes.' >&2
+            exit 1
+          fi
+          echo 'Chief Editor invitation delivery confirmed by the editorial outbox.'
       - name: Anonymous production portal and API smoke checks
         shell: bash
         run: |
