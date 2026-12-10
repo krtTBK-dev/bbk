@@ -106,6 +106,16 @@ def main() -> int:
         if not (ROOT / relative).is_file():
             failures.append(f"referenced repository file does not exist: {relative}")
 
+    sanitizer = ROOT / "scripts/ci/prepare-local-restore-dump.py"
+    if not sanitizer.is_file() or sanitizer.stat().st_size == 0:
+        failures.append("portable restore-dump sanitizer is missing")
+    if "prepare-local-restore-dump.py" not in script:
+        failures.append("production backup workflow does not sanitize platform-owned default ACLs")
+    if "prepare-local-restore-dump.py" not in WORKFLOW_PATH.read_text(encoding="utf-8"):
+        failures.append("production rehearsal CI does not test/run restore-dump sanitizer")
+    if "database.raw.sql" not in script or '"$RAW_DIR/database.sql"' not in script:
+        failures.append("raw and portable database dump outputs are not kept separate")
+
     # Candidate SQL is executed and postflight-tested only in the disposable local
     # stack; content digests are audit metadata, not a migration eligibility gate.
     for relative in (
