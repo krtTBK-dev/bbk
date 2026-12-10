@@ -8,7 +8,7 @@
 
 **Commit rehearsal lulus:** `b2df03f403499aac7f22939e55955a4ec8a32664`
 
-**Keputusan operasi:** **NO-GO buat masa ini.** Laporan ini ialah persediaan teknikal sahaja. Tiada arahan dalam laporan ini telah dijalankan terhadap produksi.
+**Keputusan operasi:** **NO-GO buat masa ini.** Semakan live production dalam laporan ini hanya menggunakan query baca sahaja. Tiada DDL/SQL penulisan, provisioning role, perubahan Auth/Storage, Worker atau deployment production dijalankan.
 
 ## Ringkasan untuk keputusan CTO
 
