@@ -454,8 +454,13 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await retractDialog.getByRole('button', { name: 'Tarik balik' }).click();
     const anonymousAfterRetract = await browser.newContext({ baseURL: targetAppUrl.origin });
     const withdrawnPage = await anonymousAfterRetract.newPage();
+    const withdrawnArticlesPromise = withdrawnPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/articles',
+      { timeout: 30000 },
+    );
     await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    await expect(withdrawnPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible();
+    expect((await withdrawnArticlesPromise).ok()).toBeTruthy();
+    await expect(withdrawnPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible({ timeout: 30000 });
     await anonymousAfterRetract.close();
 
     await page.getByRole('button', { name: 'Media', exact: true }).click();
@@ -531,8 +536,16 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const archiveResponse = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('dialog').getByRole('button', { name: 'Arkibkan artikel' }).click();
     expect((await archiveResponse).ok()).toBeTruthy();
-    const archivedPage = await page.request.get(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    expect((await archivedPage.text()).includes('Laporan ini belum diterbitkan.')).toBeTruthy();
+    const anonymousArchiveContext = await browser.newContext({ baseURL: targetAppUrl.origin });
+    const archivedPage = await anonymousArchiveContext.newPage();
+    const archivedArticlesPromise = archivedPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/articles',
+      { timeout: 30000 },
+    );
+    await archivedPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    expect((await archivedArticlesPromise).ok()).toBeTruthy();
+    await expect(archivedPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible({ timeout: 30000 });
+    await anonymousArchiveContext.close();
     page.once('dialog', (dialog) => dialog.accept('Acceptance cleanup for the non-production test run.'));
     const articleDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'DELETE');
     await archiveRow.getByRole('button', { name: 'Padam' }).click();
