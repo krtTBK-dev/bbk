@@ -271,3 +271,15 @@ Do not make this secret change until the account owner confirms the active Chief
 After the approved account/secret alignment, manually dispatch `Editorial staging` → branch `bbk-mvp-staging` → operation `deploy-and-e2e`. Acceptance is complete only when both the guarded browser-to-API recovery/E2E job and the live Supabase Auth/RBAC/RLS/Storage acceptance step pass.
 
 **Release status remains:** Worker deployed and verified; migration and CI gates green; editorial E2E acceptance still **BLOCKED pending staging Chief identity confirmation**. Production remains **NO-GO** and was not modified.
+
+
+### Final CI confirmation for this addendum
+
+The final audit commit `11e1338a6735640c4137de2935f3014295549d93` triggered both staging source workflows and they have now completed:
+
+- Static/local source check: run **48639867303** — `success`.
+- Remote staging migration dry-run: run **48639867462** — `success`.
+
+The static job passed syntax validation of the staging identity provisioner, complete migration mapping, FK-index rehearsal/idempotency, base editorial rehearsal, and RBAC/Storage-policy rehearsal. The remote dry-run passed complete-chain construction and live read-only Supabase migration check against the fixed staging project. No database write command is used in that dry-run workflow.
+
+This confirms the latest audit commit itself leaves the staging source checks and remote migration dry-run green. It does not change the release status: the Worker remains deployed, while live editorial acceptance is still blocked pending confirmation of the approved staging Chief test identity and a subsequent successful `deploy-and-e2e` run.
