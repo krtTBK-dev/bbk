@@ -74,6 +74,8 @@ A separate Storage object backup/restore implementation is still required before
 
 The dump does not contain global role passwords or credentials. The no-login local role is only a restore-time placeholder for ACL/default-privilege statements; it has no password and cannot connect.
 
+The backup-reader EXECUTE guard applies to BBK application `SECURITY DEFINER` functions in `public`, `bbk_internal` and `bbk_public_projection`. It does not rewrite ACLs on Supabase-managed Auth/Storage functions. A production catalog inspection on 10 December 2026 found the Storage `SECURITY DEFINER` helpers owned by `supabase_storage_admin`; one helper is executable only by `service_role`, while the others are not executable by `anon` or `authenticated`. Because `bbk_backup_reader` has no role memberships and no direct platform-function grants, the application backup role does not acquire the `service_role` privilege. Supabase-managed function ACLs remain under platform ownership; the provisioning script does not change them.
+
 ## GitHub Environment configuration
 
 Repository Settings → Environments → create `bbk-backup-restore-approval`.
