@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 import { createEmailSender, getEmailProviderConfiguration, EmailProviderConfigurationError } from '@/lib/editorial/email-provider';
-import { getOutboxFailure, performEditorialOutboxOperation, type EditorialInvitation, type EditorialOutboxRow, type InvitationDeliveryPayload } from '@/lib/editorial/auth-outbox-operation';
+import { getOutboxFailure, isConfirmedProviderRejection, performEditorialOutboxOperation, type EditorialInvitation, type EditorialOutboxRow, type InvitationDeliveryPayload } from '@/lib/editorial/auth-outbox-operation';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { getPublicSiteUrl } from '@/lib/site-url';
 import { applyOutboxInvitationScope, parseOutboxInvitationScope } from '@/lib/editorial/outbox-scope.mjs';
@@ -194,12 +194,12 @@ export async function POST(request: Request) {
       const failedAt = new Date();
       const update = {
         state: willRetry ? 'pending' : 'failed',
-        failure_code: !willRetry && emailDeliveryStarted && !failure.code.startsWith('provider_rejected_') ? 'delivery_ambiguous' : failure.code,
+        failure_code: !willRetry && emailDeliveryStarted && !isConfirmedProviderRejection(failure.code) ? 'delivery_ambiguous' : failure.code,
         next_attempt_at: willRetry ? new Date(failedAt.getTime() + retryDelayMs(row.attempts)).toISOString() : null,
         updated_at: failedAt.toISOString(),
         ...(willRetry ? {} : {
           delivery_payload: null,
-          ...(failure.code.startsWith('provider_rejected_') ? { delivery_started_at: null } : {}),
+          ...(isConfirmedProviderRejection(failure.code) ? { delivery_started_at: null } : {}),
         }),
       };
       const { data: transitioned, error: transitionError } = await admin.from('editorial_auth_outbox').update(update)
