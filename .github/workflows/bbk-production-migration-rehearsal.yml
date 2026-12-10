@@ -17,6 +17,7 @@ on:
       - 'scripts/ci/test-readonly-pg-dump-rehearsal.sh'
       - 'scripts/ci/prepare-local-restore-dump.py'
       - 'scripts/ci/test_prepare_local_restore_dump.py'
+      - 'scripts/ci/test_backup_restore_static.py'
       - 'scripts/ci/supabase-backup-restore-rehearsal.sh'
       - 'supabase/ops/bbk-backup-reader-provision.sql'
       - 'supabase/GITHUB-ACTIONS-BACKUP-RESTORE-RUNBOOK.md'
@@ -43,6 +44,7 @@ on:
       - 'scripts/ci/test-readonly-pg-dump-rehearsal.sh'
       - 'scripts/ci/prepare-local-restore-dump.py'
       - 'scripts/ci/test_prepare_local_restore_dump.py'
+      - 'scripts/ci/test_backup_restore_static.py'
       - 'scripts/ci/supabase-backup-restore-rehearsal.sh'
       - 'supabase/ops/bbk-backup-reader-provision.sql'
       - 'supabase/GITHUB-ACTIONS-BACKUP-RESTORE-RUNBOOK.md'
@@ -87,6 +89,8 @@ jobs:
           DO_NOT_TRACK: "1"
           SUPABASE_TELEMETRY_DISABLED: "1"
         run: bash scripts/ci/run-production-native-rehearsal.sh
+      - name: Validate manual backup and restore workflow wiring
+        run: python3 scripts/ci/test_backup_restore_static.py
       - name: Test read-only PostgreSQL 17 logical dump and local restore
         run: |
           python3 scripts/ci/test_prepare_local_restore_dump.py
