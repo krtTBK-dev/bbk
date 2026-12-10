@@ -401,3 +401,14 @@ Additional staging-only source commits:
 - Static CI watches projection source: `6fac8aa18db97d40fcfce3f257b41a230ec34e96`
 
 No live database migration, SQL grant, RLS or Storage change was necessary. The final static rehearsal on the latest staging HEAD and the next deployment's production build must pass before browser E2E is retried. Production remains **NO-GO** and untouched.
+
+
+### Follow-up — publication timestamp projection uses the relational column as authority
+
+A final review tightened `lib/editorial/article-projection.ts`: the database column `published_at` is now the sole authority for the optional `publishedAt` value. Any same-named value in the JSON payload is removed first; the projection adds the field only when the relational column contains a timestamp. The regression test now covers both directions: SQL NULL suppresses even a stale timestamp in JSON, and a real relational timestamp overrides a null JSON value.
+
+Commits:
+- Authoritative relational-column projection: `c7fc52d99bd479c976ce82403431a93ea3b013ca`
+- Regression coverage for null/stale and real timestamps: `d34125d30e02b0ab9d32b8fd64a578414f9e3687`
+
+This remains a staging-only application/test change. No database write, migration or production resource change was made.
