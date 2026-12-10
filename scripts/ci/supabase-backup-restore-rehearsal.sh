@@ -122,51 +122,8 @@ fi
 # principal has no write/create/ownership/role-membership capability. Every
 # remote libpq transaction is forced read-only. pg_dump runs without --role.
 export PGOPTIONS='-c default_transaction_read_only=on'
-cat > "$LOCAL_DIR/readonly-role-guard.sql" <<'SQL'
-DO $readonly_guard$
-DECLARE
-  r pg_catalog.pg_roles%ROWTYPE;
-BEGIN
-  SELECT * INTO STRICT r FROM pg_catalog.pg_roles WHERE rolname = current_user;
-  IF current_user <> 'bbk_backup_reader'
-     OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication
-     OR NOT r.rolbypassrls OR r.rolinherit
-     OR pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE')
-     OR pg_catalog.pg_has_role(current_user, 'postgres', 'MEMBER')
-     OR pg_catalog.pg_has_role(current_user, 'service_role', 'MEMBER')
-     OR EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = r.oid)
-     OR EXISTS (
-       SELECT 1 FROM pg_catalog.pg_namespace n
-       WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema'
-         AND pg_catalog.has_schema_privilege(current_user, n.oid, 'CREATE')
-     )
-     OR EXISTS (
-       SELECT 1 FROM pg_catalog.pg_class c
-       WHERE c.relkind IN ('r','p','S','v','m','f')
-         AND (c.relowner = r.oid
-           OR (c.relkind = 'S' AND pg_catalog.has_sequence_privilege(current_user, c.oid, 'UPDATE'))
-           OR (c.relkind <> 'S' AND (
-             pg_catalog.has_table_privilege(current_user, c.oid, 'INSERT')
-             OR pg_catalog.has_table_privilege(current_user, c.oid, 'UPDATE')
-             OR pg_catalog.has_table_privilege(current_user, c.oid, 'DELETE')
-             OR pg_catalog.has_table_privilege(current_user, c.oid, 'TRUNCATE')
-             OR pg_catalog.has_table_privilege(current_user, c.oid, 'TRIGGER')
-           )))
-     )
-     OR EXISTS (
-       SELECT 1 FROM pg_catalog.pg_proc p
-       JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
-       WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
-         AND p.prosecdef
-         AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')
-     ) THEN
-    RAISE EXCEPTION 'BBK backup login failed the BYPASSRLS + read-only-only capability guard';
-  END IF;
-END;
-$readonly_guard$;
-SQL
 if ! psql "$BBK_SUPABASE_DB_URL" -X -q -v ON_ERROR_STOP=1 \
-    -f "$LOCAL_DIR/readonly-role-guard.sql" > /dev/null 2> "$LOG_DIR/readonly-role-guard.log"; then
+    -f "$GITHUB_WORKSPACE/scripts/ci/assert-bbk-backup-reader.sql" > /dev/null 2> "$LOG_DIR/readonly-role-guard.log"; then
   printf 'Database login failed the read-only role guard; raw database error was suppressed.\n' >&2
   exit 3
 fi
