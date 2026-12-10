@@ -112,6 +112,16 @@ try {
   assert.equal(storageReady, true, 'production release readiness probe verifies all four reviewed Storage policies');
 
   await db.exec(`
+    CREATE POLICY bbk_unexpected_extra_policy ON storage.objects
+      FOR SELECT TO anon USING (true);
+    SET ROLE service_role;
+  `);
+  const extraPolicyReady = (await db.query('SELECT public.bbk_storage_policy_ready() AS ready')).rows[0].ready;
+  await db.exec('RESET ROLE');
+  assert.equal(extraPolicyReady, false, 'readiness must fail closed when an unreviewed fifth Storage policy exists');
+  await db.exec('DROP POLICY bbk_unexpected_extra_policy ON storage.objects');
+
+  await db.exec(`
     INSERT INTO public.editorial_articles(id,slug,status,published_at,payload)
     VALUES ('prod-smoke','prod-smoke','published',pg_catalog.now(),
       '{"id":"prod-smoke","slug":"prod-smoke","title":"Smoke","summary":"Summary","body":"Public body","reporterName":"Meja Berita BBK","category":"berita-komuniti"}'::jsonb);
