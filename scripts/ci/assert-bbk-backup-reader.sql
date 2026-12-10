@@ -11,6 +11,7 @@ BEGIN
   WHERE rolname = current_user;
 
   IF current_user <> 'bbk_backup_reader'
+     OR NOT r.rolcanlogin
      OR pg_catalog.current_setting('default_transaction_read_only') <> 'on'
      OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication
      OR NOT r.rolbypassrls OR r.rolinherit
