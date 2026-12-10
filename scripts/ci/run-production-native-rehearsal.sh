@@ -61,6 +61,20 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
     exit 23
   }
 
+# Local-only role fixture that mirrors the approved provisioning shape.
+# It is NOLOGIN and exists only to verify grants created by the baseline.
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/backup-reader-role-local-only.log" 2>&1
+CREATE ROLE bbk_backup_reader NOLOGIN NOINHERIT BYPASSRLS
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+GRANT CONNECT ON DATABASE postgres TO bbk_backup_reader;
+GRANT USAGE ON SCHEMA public, auth, storage TO bbk_backup_reader;
+GRANT SELECT ON TABLE auth.users, storage.buckets, storage.objects TO bbk_backup_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  GRANT SELECT ON TABLES TO bbk_backup_reader;
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  GRANT SELECT ON SEQUENCES TO bbk_backup_reader;
+SQL
+
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   --file "$ROOT/supabase/production/0001_bbk_editorial_production_baseline.sql" \
   >"$LOG_ROOT/production-baseline.log" 2>&1 || {
@@ -77,6 +91,14 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
     printf 'Current production Storage policy definitions failed on local Storage; safe PostgreSQL diagnostics follow.\n' >&2
     show_sql_diagnostic "$LOG_ROOT/storage-policies-local-only.log" >&2
     exit 25
+  }
+
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  --file "$ROOT/scripts/ci/test-backup-reader-schema-access.sql" \
+  >"$LOG_ROOT/backup-reader-schema-access.log" 2>&1 || {
+    printf 'Backup-reader application-schema access test failed; safe PostgreSQL diagnostics follow.\n' >&2
+    show_sql_diagnostic "$LOG_ROOT/backup-reader-schema-access.log" >&2
+    exit 27
   }
 
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
