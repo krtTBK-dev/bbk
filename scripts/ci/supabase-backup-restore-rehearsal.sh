@@ -315,6 +315,7 @@ unset PGOPTIONS
 printf '127.0.0.1:54322:postgres:postgres:postgres\n' > "$LOCAL_PGPASS"
 chmod 600 "$LOCAL_PGPASS"
 export PGPASSFILE="$LOCAL_PGPASS"
+export PGSSLMODE=disable
 
 # The pg_dump contains grants/default privileges referring to the source-only
 # backup principal. Create a no-login local role with the same capability flags
