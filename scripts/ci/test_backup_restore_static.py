@@ -111,8 +111,8 @@ def main() -> int:
         failures.append("portable restore-dump sanitizer is missing")
     if "prepare-local-restore-dump.py" not in script:
         failures.append("production backup workflow does not sanitize platform-owned default ACLs")
-    if "prepare-local-restore-dump.py" not in WORKFLOW_PATH.read_text(encoding="utf-8"):
-        failures.append("production rehearsal CI does not test/run restore-dump sanitizer")
+    if "supabase-backup-restore-rehearsal.sh" not in WORKFLOW_PATH.read_text(encoding="utf-8"):
+        failures.append("production rehearsal CI does not invoke the backup/restore rehearsal script")
     if "database.raw.sql" not in script or '"$RAW_DIR/database.sql"' not in script:
         failures.append("raw and portable database dump outputs are not kept separate")
 
