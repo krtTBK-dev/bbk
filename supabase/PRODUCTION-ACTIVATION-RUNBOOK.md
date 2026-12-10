@@ -52,9 +52,9 @@ Schema candidate meliputi RBAC tiga peranan, profil/jemputan/kapasiti/audit/Auth
 - `npm run test:editorial:outbox-cron` — scheduler dipin kepada project staging/production dan fail-closed jika host/project/secret tidak sepadan.
 - `npm run typecheck` — lulus.
 
-PGlite tidak menjalankan katalog event-trigger PostgreSQL. Ujian mengesahkan kandungan preflight secara statik; migration live akan memeriksa hash, owner, search_path dan ACL event trigger sebelum mencipta objek.
+PGlite tidak menjalankan katalog event-trigger PostgreSQL; oleh itu rehearsal native Supabase Local Stack turut diwajibkan. Fixture local menggunakan definisi `public.rls_auto_enable()` dan `ensure_rls` yang disalin tepat daripada production dan mengesahkan hash, owner, `search_path`, ACL serta tag event trigger sebelum baseline dilaksanakan.
 
-**Telah lulus:** browser + live Supabase acceptance staging bagi integrasi PR #3 (rujuk PR #3 dan run `48402223321`). **Belum disahkan:** rehearsal native Supabase Local Stack bagi production baseline semasa dan semakan manual SQL. Tiada SQL candidate ini dijalankan pada production.
+**Telah lulus:** browser + live Supabase acceptance staging bagi integrasi PR #3 (rujuk PR #3 dan run `48402223321`). Rehearsal native Supabase Local Stack bagi production baseline semasa juga lulus pada 10 Disember 2026, commit `cd4422cf91f0e375089be34453535691069e3214`, GitHub Actions run `48480602260`. Run ini memasang fixture RLS production yang dipin, melaksanakan baseline dan empat polisi Storage pada Local Stack sahaja, mengesahkan RLS/ACL/projection/Storage readiness, serta membuktikan readiness gagal apabila polisi kelima yang tidak diluluskan ditambah. PGlite, snapshot-import guards 14/2/11, outbox project-pinning dan TypeScript juga lulus pada revision sama. **Ini bukti rehearsal local, bukan backup/restore production atau deployment production.** Tiada SQL candidate ini dijalankan pada production.
 
 ## 4. Gate wajib sebelum migration
 
@@ -140,4 +140,4 @@ Selepas schema, Storage policies, Auth, secrets dan browser acceptance lulus:
 
 **NO-GO**
 
-PGlite, importer dan outbox unit gates lulus. Browser + live Supabase acceptance staging PR #3 juga lulus, tetapi ujian itu bukan ujian production baseline semasa. Rehearsal native Supabase Local Stack masih memerlukan keputusan lulus. Bukti backup database/restore, backup Storage, Auth URL/redirect, hostname kanonik, empat Storage policies Dashboard dan Security Advisor UI belum disahkan. **Production DB, Auth, Worker dan main tree belum diubah oleh release ini.**
+Browser + live Supabase acceptance staging PR #3 lulus. Rehearsal native Supabase Local Stack bagi baseline production semasa juga lulus pada run `48480602260` (commit `cd4422c`): baseline, event-trigger RLS, projection, Storage policies setempat, negative policy test, PGlite, snapshot importer 14/2/11, outbox guards dan typecheck semuanya lulus. Walau bagaimanapun, keputusan itu bukan backup/restore daripada production sebenar dan bukan kelulusan release. **NO-GO kekal** sehingga backup database yang boleh dipulihkan dan salinan bytes Storage dibuktikan, Auth URL/redirect serta hostname kanonik disahkan, empat Storage policies dipasang oleh operator melalui Supabase Dashboard, Security Advisor UI diperiksa, secrets/environment production diverifikasi, branch candidate diselaraskan dengan `main` dan PR review/change approval diluluskan. **Production DB, Auth, Worker dan main tree belum diubah oleh release ini.**
