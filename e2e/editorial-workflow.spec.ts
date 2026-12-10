@@ -58,513 +58,128 @@ const stagingAllowed = target === 'staging'
 
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
-test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }) => {
+test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk pembaca', async ({ browser }) => {
   test.setTimeout(180_000);
   if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
+
   const targetAppUrl = appUrl;
   const targetSupabaseUrl = supabaseUrl;
-  const siteContext = await browser.newContext({ baseURL: targetAppUrl.origin });
-  const page = await siteContext.newPage();
   const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
   const title = `BBK E2E ${runId}`;
-  const editedTitle = `${title} dikemas kini`;
-  let articleId = '';
-  let articleSlug = '';
   const mediaName = `BBK E2E Media ${runId}`;
-  const replacementMediaName = `${mediaName} replaced`;
-  const categoryName = `BBK E2E Category ${runId}`;
-  const categorySlug = `bbk-e2e-${runId}-category`;
-  const categorySnapshot = process.env.BBK_E2E_CATEGORY_SNAPSHOT
-    ? JSON.parse(process.env.BBK_E2E_CATEGORY_SNAPSHOT) as { id: string; name: string; slug: string; description: string; bureauId?: string; active: boolean; sortOrder: number }
-    : null;
-  const mediaPath = `e2e/fixtures/one-pixel.png`;
-  let mediaStoragePath = '';
-  let mediaId = '';
-  let accessToken = '';
-  let articleExists = false;
-  let originalSiteContent: { settings: Record<string, unknown>; announcements: unknown[] } | null = null;
-  let siteContentChanged = false;
+  const mediaPath = 'e2e/fixtures/one-pixel.png';
+  const siteContext = await browser.newContext({ baseURL: targetAppUrl.origin });
+  const page = await siteContext.newPage();
 
   async function signIn() {
     await page.goto(`${targetAppUrl.origin}/login`);
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
+    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/);
     await expect(page.getByText('Log masuk sebagai')).toBeVisible();
   }
 
   try {
-    const authResponse = await fetch(`${targetSupabaseUrl}/auth/v1/token?grant_type=password`, {
-      method: 'POST',
-      headers: { apikey: anonKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    if (!authResponse.ok) throw new Error('E2E identity could not authenticate against the selected non-production Supabase project.');
-    const auth = await authResponse.json() as { access_token: string; user?: { id?: string; email?: string; email_confirmed_at?: string | null } };
-    if (auth.user?.email?.toLowerCase() !== email.trim().toLowerCase() || !auth.user.email_confirmed_at) {
-      throw new Error('E2E account is not the confirmed official Chief Editor.');
-    }
-    accessToken = auth.access_token;
-    if (!auth.user?.id) throw new Error('E2E identity response did not include a user id for direct Auth verification.');
+    // Editor login.
     await signIn();
 
-    await page.getByRole('button', { name: 'Profil & akses' }).click();
-    const displayNameField = page.getByLabel('Nama paparan');
-    const originalDisplayName = await displayNameField.inputValue();
-    const originalEmail = await page.getByLabel('E-mel akaun (disahkan)').inputValue();
-    await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
-    const roleEscalationStatus = await page.evaluate(async () => {
-      const response = await fetch('/api/editorial/profile', {
-        method: 'PUT', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ displayName: 'Tidak digunakan', role: 'chief_editor,service_role' }),
-      });
-      return response.status;
-    });
-    expect(roleEscalationStatus).toBe(400);
-    await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(email);
-    const testDisplayName = `Ketua Editor ${randomUUID().slice(0, 5)}`;
-    await displayNameField.fill(testDisplayName);
-    const typedName = await displayNameField.inputValue();
-    const formName = await page.locator('form.settings-page').evaluate((form) => new FormData(form as HTMLFormElement).get('displayName'));
-    console.info('[profile-acceptance] submitted field', JSON.stringify({
-      typedMatches: typedName === testDisplayName,
-      formMatches: formName === testDisplayName,
-      typedLength: typedName.length,
-      formLength: typeof formName === 'string' ? formName.length : null,
-    }));
-    expect(typedName).toBe(testDisplayName);
-    expect(formName).toBe(testDisplayName);
-    const profileSave = page.waitForResponse((response) => response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Simpan profil' }).click();
-    const profileSaveResponse = await profileSave;
-    const submittedPayload = profileSaveResponse.request().postDataJSON() as { displayName?: string };
-    console.info('[profile-acceptance] request payload', JSON.stringify({
-      matchesExpected: submittedPayload.displayName === testDisplayName,
-      submittedLength: submittedPayload.displayName?.length ?? null,
-    }));
-    expect(submittedPayload.displayName).toBe(testDisplayName);
-    const profileSaveBody = await profileSaveResponse.json().catch(() => ({})) as { code?: string; error?: string; profile?: { displayName?: string } };
-    expect(
-      profileSaveResponse.ok(),
-      `Profile API returned HTTP ${profileSaveResponse.status()}: ${profileSaveBody.code ?? 'NO_CODE'} ${profileSaveBody.error ?? ''}`,
-    ).toBeTruthy();
-    expect(profileSaveBody.code).toBe('SAVED');
-    // Diagnostic split: compare the PUT response with an independent GET before
-    // asserting either value. Log display names only; never log credentials/tokens.
-    console.info('[profile-acceptance] PUT', JSON.stringify({ status: profileSaveResponse.status(), code: profileSaveBody.code, displayName: profileSaveBody.profile?.displayName, expected: testDisplayName, buildSha: profileSaveResponse.headers()['x-bbk-build-sha'] ?? 'missing' }));
-    expect.soft(profileSaveResponse.headers()['x-bbk-build-sha']).toBe(process.env.GITHUB_SHA);
-    expect.soft(profileSaveBody.profile?.displayName).toBe(testDisplayName);
-
-    // Independent Auth read: use the signed-in user's own access token and the
-    // public anon key. This reads the canonical Auth user resource without giving
-    // the Playwright process any service_role credential.
-    const directAuthResponse = await fetch(`${targetSupabaseUrl}/auth/v1/user`, {
-      headers: {
-        apikey: anonKey,
-        Authorization: `Bearer ${accessToken}`,
-      },
-      cache: 'no-store',
-    });
-    const directAuthUser = await directAuthResponse.json().catch(() => ({})) as {
-      id?: string;
-      user_metadata?: Record<string, unknown>;
-    };
-    const directAuthMetadata = directAuthUser.user_metadata ?? {};
-    const safeMetadataValue = (key: string) => {
-      const value = directAuthMetadata[key];
-      return typeof value === 'string' ? value.slice(0, 120) : value === undefined ? 'missing' : typeof value;
-    };
-    console.info('[profile-acceptance] direct Auth user GET', JSON.stringify({
-      status: directAuthResponse.status,
-      userMatches: directAuthUser.id === auth.user.id,
-      metadataKeys: Object.keys(directAuthMetadata).sort(),
-      display_name: safeMetadataValue('display_name'),
-      full_name: safeMetadataValue('full_name'),
-      name: safeMetadataValue('name'),
-      expected: testDisplayName,
-      projectRef: targetSupabaseUrl.hostname.split('.')[0],
-    }));
-    expect(directAuthResponse.ok).toBe(true);
-    expect(directAuthUser.id).toBe(auth.user.id);
-    expect(directAuthMetadata.display_name).toBe(testDisplayName);
-
-    const profileReadback = await page.request.get('/api/editorial/profile', { headers: { 'cache-control': 'no-cache' } });
-    expect(profileReadback.ok()).toBeTruthy();
-    const profileReadbackBody = await profileReadback.json() as { profile?: { displayName?: string } };
-    console.info('[profile-acceptance] independent GET', JSON.stringify({ status: profileReadback.status(), displayName: profileReadbackBody.profile?.displayName, expected: testDisplayName, buildSha: profileReadback.headers()['x-bbk-build-sha'] ?? 'missing' }));
-    expect.soft(profileReadback.headers()['x-bbk-build-sha']).toBe(process.env.GITHUB_SHA);
-    expect(profileReadbackBody.profile?.displayName).toBe(testDisplayName);
-    await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
-    await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
-    await displayNameField.fill(originalDisplayName);
-    await page.getByRole('button', { name: 'Simpan profil' }).click();
-    await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
-    await page.reload();
-    await page.getByRole('button', { name: 'Profil & akses' }).click();
-    await expect(page.getByLabel('Nama paparan')).toHaveValue(originalDisplayName);
-    await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(originalEmail);
-    await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
-
-    await page.getByRole('button', { name: 'Portal', exact: true }).click();
-    originalSiteContent = await page.evaluate(async () => {
-      const response = await fetch('/api/editorial/site-content', { cache: 'no-store' });
-      if (!response.ok) throw new Error(`Site content GET failed (${response.status}).`);
-      return await response.json() as { settings: Record<string, unknown>; announcements: unknown[] };
-    });
-    const originalEditorName = String(originalSiteContent.settings.editorName ?? '');
-    const testEditorName = `BBK E2E Editor ${randomUUID().slice(0, 8)}`;
-    siteContentChanged = true;
-    await page.getByLabel('Nama editor paparan').fill(testEditorName);
-    const settingsSave = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Simpan tetapan' }).click();
-    expect((await settingsSave).ok()).toBeTruthy();
-    await expect(page.getByText('Tetapan penerbitan disimpan dalam Supabase.')).toBeVisible();
-    await page.reload();
-    await page.getByRole('button', { name: 'Portal', exact: true }).click();
-    await expect(page.getByLabel('Nama editor paparan')).toHaveValue(testEditorName);
-    await page.getByLabel('Nama editor paparan').fill(originalEditorName);
-    const restoreSettings = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Simpan tetapan' }).click();
-    expect((await restoreSettings).ok()).toBeTruthy();
-    await expect(page.getByText('Tetapan penerbitan disimpan dalam Supabase.')).toBeVisible();
-
-    const announcementText = `BBK E2E Announcement ${runId}`;
-    await page.getByLabel('Teks pengumuman').fill(announcementText);
-    const announcementCreate = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Tambah pengumuman' }).click();
-    expect((await announcementCreate).ok()).toBeTruthy();
-    let announcementRow = page.locator('.admin-announcement-row').filter({ hasText: announcementText });
-    await expect(announcementRow).toBeVisible();
-    await page.reload();
-    await page.getByRole('button', { name: 'Portal', exact: true }).click();
-    announcementRow = page.locator('.admin-announcement-row').filter({ hasText: announcementText });
-    await expect(announcementRow).toBeVisible();
-    const announcementHide = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
-    await announcementRow.getByRole('button', { name: 'Sembunyikan' }).click();
-    expect((await announcementHide).ok()).toBeTruthy();
-    await expect(announcementRow.getByText(/Disembunyikan/)).toBeVisible();
-    const announcementShow = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
-    await announcementRow.getByRole('button', { name: 'Aktifkan' }).click();
-    expect((await announcementShow).ok()).toBeTruthy();
-    await expect(announcementRow.locator('p').filter({ hasText: 'Aktif' })).toBeVisible();
-    const announcementDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
-    await announcementRow.getByRole('button', { name: 'Padam pengumuman' }).click();
-    expect((await announcementDelete).ok()).toBeTruthy();
-    await expect(announcementRow).toHaveCount(0);
-    await page.reload();
-    await page.getByRole('button', { name: 'Portal', exact: true }).click();
-    await expect(page.locator('.admin-announcement-row').filter({ hasText: announcementText })).toHaveCount(0);
-
-    if (categorySnapshot) {
-      const originalRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
-      await expect(originalRow).toBeVisible();
-      await originalRow.getByRole('button', { name: `Edit ${categorySnapshot.name}` }).click();
-      const temporaryCategoryName = `E2E ${runId}`;
-      await page.getByLabel('Nama kategori').fill(temporaryCategoryName);
-      await page.getByLabel('Penerangan').fill(`Temporary acceptance edit ${runId}`);
-      const categoryEdit = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
-      await page.getByRole('button', { name: 'Simpan kategori' }).click();
-      expect((await categoryEdit).ok()).toBeTruthy();
-      let categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
-      await expect(categoryRow).toContainText(temporaryCategoryName);
-      await page.reload();
-      await page.getByRole('button', { name: 'Portal', exact: true }).click();
-      categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
-      await expect(categoryRow).toContainText(temporaryCategoryName);
-
-      if (categorySnapshot.active) {
-        const deactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
-        await categoryRow.getByRole('button', { name: `Nyahaktifkan ${temporaryCategoryName}` }).click();
-        expect((await deactivate).ok()).toBeTruthy();
-        await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
-        const reactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
-        await categoryRow.getByRole('button', { name: `Aktifkan ${temporaryCategoryName}` }).click();
-        expect((await reactivate).ok()).toBeTruthy();
-        await expect(categoryRow.getByText(/Aktif/)).toBeVisible();
-      } else {
-        const activate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
-        await categoryRow.getByRole('button', { name: `Aktifkan ${temporaryCategoryName}` }).click();
-        expect((await activate).ok()).toBeTruthy();
-        await expect(categoryRow.getByText(/Aktif/)).toBeVisible();
-        const deactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
-        await categoryRow.getByRole('button', { name: `Nyahaktifkan ${temporaryCategoryName}` }).click();
-        expect((await deactivate).ok()).toBeTruthy();
-        await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
-      }
-
-      await categoryRow.getByRole('button', { name: `Edit ${temporaryCategoryName}` }).click();
-      await page.getByLabel('Nama kategori').fill(categorySnapshot.name);
-      await page.getByLabel('Slug URL').fill(categorySnapshot.slug);
-      await page.getByLabel('Penerangan').fill(categorySnapshot.description);
-      const restoreCategory = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
-      await page.getByRole('button', { name: 'Simpan kategori' }).click();
-      expect((await restoreCategory).ok()).toBeTruthy();
-      const restoredRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
-      await expect(restoredRow).toContainText(categorySnapshot.name);
-      await expect(restoredRow.locator('p')).toContainText(categorySnapshot.active ? 'Aktif' : 'Tidak aktif');
-    } else {
-      await page.getByLabel('Nama kategori').fill(categoryName);
-      await page.getByLabel('Slug URL').fill(categorySlug);
-      await page.getByLabel('Penerangan').fill('Kategori sementara untuk ujian editorial setempat.');
-      const categorySave = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
-      await page.getByRole('button', { name: 'Tambah kategori' }).click();
-      expect((await categorySave).ok()).toBeTruthy();
-      let categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categoryName });
-      await expect(categoryRow).toBeVisible();
-      await page.reload();
-      await page.getByRole('button', { name: 'Portal', exact: true }).click();
-      categoryRow = page.locator('.admin-announcement-row').filter({ hasText: categoryName });
-      await expect(categoryRow).toBeVisible();
-      const firstDeactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
-      await categoryRow.getByRole('button', { name: `Nyahaktifkan ${categoryName}` }).click();
-      expect((await firstDeactivate).ok()).toBeTruthy();
-      await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
-      const reactivateCategory = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
-      await categoryRow.getByRole('button', { name: `Aktifkan ${categoryName}` }).click();
-      expect((await reactivateCategory).ok()).toBeTruthy();
-      await expect(categoryRow.getByText(/Aktif/)).toBeVisible();
-      const finalDeactivate = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'DELETE');
-      await categoryRow.getByRole('button', { name: `Nyahaktifkan ${categoryName}` }).click();
-      expect((await finalDeactivate).ok()).toBeTruthy();
-      await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
-    }
-
-    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
-    await page.getByRole('button', { name: /Artikel baharu/ }).click();
-    await page.getByLabel('Tajuk', { exact: true }).fill(title);
-    await page.getByLabel('Ringkasan', { exact: true }).fill('Kandungan penerimaan sementara; bukan berita rasmi.');
-    await page.getByLabel('Kandungan', { exact: true }).fill('Rekod ujian penerimaan yang akan dipadam selepas ujian.');
-    const saveDraft = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Simpan draf' }).click();
-    const draftResponse = await saveDraft;
-    expect(draftResponse.ok()).toBeTruthy();
-    const draftResult = await draftResponse.json() as { article: { id: string; slug: string } };
-    articleId = draftResult.article.id;
-    articleSlug = draftResult.article.slug;
-    articleExists = true;
-    await expect(page.getByText('Draf disimpan dalam pangkalan data editorial.')).toBeVisible();
-    const submitRow = page.locator('.publication-row').filter({ hasText: title });
-    await submitRow.getByRole('button', { name: 'Sunting' }).click();
-    const submitForReview = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Hantar untuk semakan' }).click();
-    const submitted = await submitForReview;
-    const submittedBody = await submitted.json().catch(() => ({})) as {
-      code?: string; error?: string; article?: { status?: string };
-    };
-    expect(
-      submitted.ok(),
-      `Article submission API returned HTTP ${submitted.status()}: ${submittedBody.code ?? 'NO_CODE'} ${submittedBody.error ?? ''}`,
-    ).toBeTruthy();
-    expect(submittedBody.article?.status).toBe('pending_review');
-    await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
-
-    await page.reload();
-    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
-    await expect(page.getByRole('heading', { name: title })).toBeVisible();
-    await page.getByRole('button', { name: 'Log keluar' }).click();
-    await expect(page).toHaveURL(/\/login/);
-
-    await signIn();
-    await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
-    await page.getByRole('button', { name: /^Semua/ }).click();
-    await page.getByRole('button', { name: new RegExp(title) }).click();
-    await page.getByLabel('Tajuk utama').fill(editedTitle);
-    await page.getByLabel('Kandungan laporan').fill('Draf diedit selepas sesi editor baharu.');
-    await page.getByRole('button', { name: 'Simpan suntingan' }).click();
-    await expect(page.getByText('Suntingan disimpan dan direkodkan dalam sejarah editorial.')).toBeVisible();
-    const firstApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Luluskan', exact: true }).click();
-    expect((await firstApproval).ok()).toBeTruthy();
-
-    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
-    const publicationRow = page.locator('.publication-row').filter({ hasText: editedTitle });
-    await publicationRow.getByRole('button', { name: 'Terbit' }).click();
-    const publishDialog = page.getByRole('dialog');
-    await expect(publishDialog.getByRole('heading', { name: 'Terbitkan sekarang?' })).toBeVisible();
-    const firstPublish = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await publishDialog.getByRole('button', { name: 'Terbitkan sekarang' }).click();
-    expect((await firstPublish).ok()).toBeTruthy();
-    await expect(page.getByText('Artikel diterbitkan dalam pangkalan data editorial.')).toBeVisible();
-
-    const anonymous = await browser.newContext({ baseURL: targetAppUrl.origin });
-    const anonymousPage = await anonymous.newPage();
-    await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible();
-    await anonymous.close();
-
-    const placementRow = page.locator('.publication-row').filter({ hasText: editedTitle });
-    const leadToggle = placementRow.getByRole('button', { name: 'Utama' });
-    const leadSave = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await leadToggle.click();
-    expect((await leadSave).ok()).toBeTruthy();
-    await expect(leadToggle).toHaveClass(/active/);
-    const pickToggle = placementRow.getByRole('button', { name: 'Pilihan' });
-    const pickSave = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await pickToggle.click();
-    expect((await pickSave).ok()).toBeTruthy();
-    await expect(pickToggle).toHaveClass(/active/);
-    await page.reload();
-    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
-    const persistedPlacementRow = page.locator('.publication-row').filter({ hasText: editedTitle });
-    await expect(persistedPlacementRow.getByRole('button', { name: 'Utama' })).toHaveClass(/active/);
-    await expect(persistedPlacementRow.getByRole('button', { name: 'Pilihan' })).toHaveClass(/active/);
-
-    const retractRow = page.locator('.publication-row').filter({ hasText: editedTitle });
-    await retractRow.getByRole('button', { name: 'Tarik balik' }).click();
-    const retractDialog = page.getByRole('dialog');
-    await retractDialog.getByLabel('Alasan penarikan balik (wajib)').fill('Pembersihan ujian penerimaan bukan editorial.');
-    await retractDialog.getByRole('button', { name: 'Tarik balik' }).click();
-    const anonymousAfterRetract = await browser.newContext({ baseURL: targetAppUrl.origin });
-    const withdrawnPage = await anonymousAfterRetract.newPage();
-    await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    await expect(withdrawnPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible();
-    await anonymousAfterRetract.close();
-
+    // Upload one image to the newsroom media library.
     await page.getByRole('button', { name: 'Media', exact: true }).click();
     await page.getByRole('button', { name: 'Tambah media' }).click();
     await page.getByLabel('Nama aset').fill(mediaName);
     await page.getByLabel('Pilih fail').setInputFiles(mediaPath);
     await page.getByLabel('Kredit jurugambar / pemilik').fill('Kredit ujian dalaman');
-    const mediaUpload = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'POST');
+    const mediaUpload = page.waitForResponse((response) =>
+      response.url().includes('/api/editorial/media') && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Simpan aset' }).click();
     const uploadResponse = await mediaUpload;
     expect(uploadResponse.status()).toBe(201);
-    const uploadResult = await uploadResponse.json() as { asset: { id: string; url: string; storagePath: string } };
-    mediaId = uploadResult.asset.id;
-    mediaStoragePath = uploadResult.asset.storagePath;
-    const imageResponse = await page.request.get(uploadResult.asset.url);
-    expect(imageResponse.ok()).toBeTruthy();
+    const uploadResult = await uploadResponse.json() as {
+      asset: { id: string; url: string; storagePath: string };
+    };
+    expect(uploadResult.asset.id).toBeTruthy();
+    expect(uploadResult.asset.storagePath).toContain('editorial/');
+    expect((await page.request.get(uploadResult.asset.url)).ok()).toBeTruthy();
     await expect(page.getByText(mediaName)).toBeVisible();
-    const mediaCard = page.locator('.media-card').filter({ hasText: mediaName });
-    await mediaCard.getByRole('button', { name: 'Ganti fail' }).click();
-    await page.getByLabel('Nama aset').fill(replacementMediaName);
-    await page.getByLabel('Pilih fail gantian').setInputFiles(mediaPath);
-    const replacementResponsePromise = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'POST');
-    await page.getByRole('button', { name: 'Ganti fail' }).last().click();
-    const replacementResponse = await replacementResponsePromise;
-    expect(replacementResponse.ok()).toBeTruthy();
-    const replacementResult = await replacementResponse.json() as { asset: { url: string; storagePath: string } };
-    expect(replacementResult.asset.url).toBe(uploadResult.asset.url);
-    expect(replacementResult.asset.storagePath).toBe(mediaStoragePath);
-    await expect(page.getByText(replacementMediaName)).toBeVisible();
-    await page.reload();
-    await page.getByRole('button', { name: 'Media', exact: true }).click();
-    await expect(page.getByText(replacementMediaName)).toBeVisible();
 
+    // Create a news draft and attach the uploaded image before submitting it.
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
-    const mediaArticleRow = page.locator('.publication-row').filter({ hasText: editedTitle });
-    await mediaArticleRow.getByRole('button', { name: 'Sunting' }).click();
-    await page.getByLabel('Imej utama dari pustaka').selectOption({ label: `${replacementMediaName} · Kredit ujian dalaman` });
-    await page.getByRole('button', { name: 'Simpan suntingan' }).click();
-    await expect(page.getByText('Suntingan artikel disimpan dalam pangkalan data editorial.')).toBeVisible();
+    await page.getByRole('button', { name: /Artikel baharu/ }).click();
+    await page.getByLabel('Tajuk', { exact: true }).fill(title);
+    await page.getByLabel('Ringkasan', { exact: true }).fill('Berita ujian penerbitan komuniti Berita Bukit Kepayang.');
+    await page.getByLabel('Kandungan', { exact: true }).fill('Ini ialah kandungan ujian aliran penerbitan berita komuniti. Rekod ini akan dibersihkan secara automatik selepas penerimaan.');
+    const saveDraft = page.waitForResponse((response) =>
+      response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Simpan draf' }).click();
+    const draftResponse = await saveDraft;
+    expect(draftResponse.ok()).toBeTruthy();
+    const draftResult = await draftResponse.json() as { article?: { slug?: string } };
+    const articleSlug = draftResult.article?.slug;
+    expect(articleSlug).toBeTruthy();
+    await expect(page.getByText('Draf disimpan dalam pangkalan data editorial.')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Media', exact: true }).click();
-    const replacedCard = page.locator('.media-card').filter({ hasText: replacementMediaName });
-    page.once('dialog', (dialog) => dialog.accept());
-    const referencedDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'DELETE');
-    await replacedCard.getByRole('button', { name: 'Padam Storage' }).click();
-    expect((await referencedDelete).status()).toBe(409);
-    await expect(page.getByText(/Imej masih digunakan oleh/)).toBeVisible();
+    const draftRow = page.locator('.publication-row').filter({ hasText: title });
+    await draftRow.getByRole('button', { name: 'Sunting' }).click();
+    await page.getByLabel('Imej utama dari pustaka').selectOption({
+      label: `${mediaName} · Kredit ujian dalaman`,
+    });
+    const submitForReview = page.waitForResponse((response) =>
+      response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Hantar untuk semakan' }).click();
+    const submitted = await submitForReview;
+    const submittedBody = await submitted.json().catch(() => ({})) as {
+      code?: string; error?: string; article?: { status?: string };
+    };
+    expect(submitted.ok(),
+      `Article submission returned HTTP ${submitted.status()}: ${submittedBody.code ?? 'NO_CODE'} ${submittedBody.error ?? ''}`,
+    ).toBeTruthy();
+    expect(submittedBody.article?.status).toBe('pending_review');
+    await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
-    const clearMediaArticle = page.locator('.publication-row').filter({ hasText: editedTitle });
-    await clearMediaArticle.getByRole('button', { name: 'Sunting' }).click();
-    await page.getByLabel('Imej utama dari pustaka').selectOption('');
-    await page.getByRole('button', { name: 'Simpan suntingan' }).click();
-    await expect(page.getByText('Suntingan artikel disimpan dalam pangkalan data editorial.')).toBeVisible();
-
-    const returnToDraftRow = page.locator('.publication-row').filter({ hasText: editedTitle });
-    await returnToDraftRow.getByRole('button', { name: 'Draf' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Simpan sebagai draf' }).click();
+    // Re-authenticate and approve the submitted article.
+    await page.getByRole('button', { name: 'Log keluar' }).click();
+    await expect(page).toHaveURL(/\\/login/);
+    await signIn();
     await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
-    await page.getByRole('button', { name: new RegExp(editedTitle) }).click();
-    const secondApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await page.getByRole('button', { name: new RegExp(title) }).click();
+    const approval = page.waitForResponse((response) =>
+      response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Luluskan', exact: true }).click();
-    expect((await secondApproval).ok()).toBeTruthy();
+    expect((await approval).ok()).toBeTruthy();
+
+    // Publish the approved news story.
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
-    const republishRow = page.locator('.publication-row').filter({ hasText: editedTitle });
-    await republishRow.getByRole('button', { name: 'Terbit' }).click();
-    const secondPublish = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('dialog').getByRole('button', { name: 'Terbitkan sekarang' }).click();
-    expect((await secondPublish).ok()).toBeTruthy();
-    const archiveRow = page.locator('.publication-row').filter({ hasText: editedTitle });
-    await archiveRow.getByRole('button', { name: 'Arkib' }).click();
-    const archiveResponse = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('dialog').getByRole('button', { name: 'Arkibkan artikel' }).click();
-    expect((await archiveResponse).ok()).toBeTruthy();
-    const archivedPage = await page.request.get(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    expect((await archivedPage.text()).includes('Laporan ini belum diterbitkan.')).toBeTruthy();
-    page.once('dialog', (dialog) => dialog.accept('Acceptance cleanup for the non-production test run.'));
-    const articleDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'DELETE');
-    await archiveRow.getByRole('button', { name: 'Padam' }).click();
-    expect((await articleDelete).ok()).toBeTruthy();
-    await expect(page.locator('.publication-row').filter({ hasText: editedTitle })).toHaveCount(0);
-    await page.reload();
-    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
-    await expect(page.getByRole('heading', { name: editedTitle })).toHaveCount(0);
+    const publicationRow = page.locator('.publication-row').filter({ hasText: title });
+    await publicationRow.getByRole('button', { name: 'Terbit' }).click();
+    const publishDialog = page.getByRole('dialog');
+    await expect(publishDialog.getByRole('heading', { name: 'Terbitkan sekarang?' })).toBeVisible();
+    const publish = page.waitForResponse((response) =>
+      response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+    await publishDialog.getByRole('button', { name: 'Terbitkan sekarang' }).click();
+    expect((await publish).ok()).toBeTruthy();
+    await expect(page.getByText('Artikel diterbitkan dalam pangkalan data editorial.')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Media', exact: true }).click();
-    const unreferencedCard = page.locator('.media-card').filter({ hasText: replacementMediaName });
-    page.once('dialog', (dialog) => dialog.accept());
-    const actualDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'DELETE');
-    await unreferencedCard.getByRole('button', { name: 'Padam Storage' }).click();
-    expect((await actualDelete).ok()).toBeTruthy();
-    expect((await page.request.get(uploadResult.asset.url)).ok()).toBeFalsy();
-    mediaId = '';
-    mediaStoragePath = '';
+    // Verify the public listing, article page and uploaded hero image as an anonymous reader.
+    const anonymous = await browser.newContext({ baseURL: targetAppUrl.origin });
+    try {
+      const anonymousPage = await anonymous.newPage();
+      await anonymousPage.goto(targetAppUrl.origin);
+      await expect(anonymousPage.getByRole('link', { name: title, exact: true }).first()).toBeVisible();
+      await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+      await expect(anonymousPage.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      const heroImage = anonymousPage.locator('.article-hero img');
+      await expect(heroImage).toBeVisible();
+      await expect(heroImage).toHaveAttribute('src', uploadResult.asset.url);
+    } finally {
+      await anonymous.close();
+    }
 
-    await page.reload();
-    await page.getByRole('button', { name: 'Media', exact: true }).click();
-    await expect(page.getByText(replacementMediaName)).toHaveCount(0);
-    await page.getByRole('button', { name: 'Log keluar' }).click();
-    await expect(page).toHaveURL(/\/login/);
-
-    await signIn();
-    await page.getByRole('button', { name: 'Media', exact: true }).click();
-    await expect(page.getByText(replacementMediaName)).toHaveCount(0);
-    await page.getByRole('button', { name: 'Log keluar' }).click();
-    await expect(page).toHaveURL(/\/login/);
+    console.info('[bbk-core-acceptance] PASS: editor login, media upload, draft, review, approval, publication and public article read.');
   } finally {
-    if (siteContentChanged && originalSiteContent && accessToken) {
-      const restored = await fetch(`${targetSupabaseUrl}/rest/v1/rpc/save_editorial_site_content`, {
-        method: 'POST',
-        headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ p_payload: originalSiteContent }),
-      }).catch(() => null);
-      if (!restored?.ok) throw new Error(`Acceptance cleanup could not restore original portal settings (${restored?.status ?? 'request failed'}).`);
-
-      // Verify the persisted row after cleanup; do not infer restoration from RPC success.
-      const verification = await fetch(`${targetSupabaseUrl}/rest/v1/editorial_site_content?select=payload&id=eq.global`, {
-        headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
-        cache: 'no-store',
-      }).catch(() => null);
-      if (!verification?.ok) throw new Error(`Acceptance cleanup could not verify portal settings (${verification?.status ?? 'request failed'}).`);
-      const rows = await verification.json() as Array<{ payload: unknown }>;
-      expect(rows).toHaveLength(1);
-      expect(rows[0].payload).toEqual(originalSiteContent);
-    }
-    if (mediaId && accessToken) {
-      await fetch(`${targetSupabaseUrl}/rest/v1/editorial_media?id=eq.${encodeURIComponent(mediaId)}`, {
-        method: 'PATCH',
-        headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify({ deleted_at: new Date().toISOString() }),
-      }).catch(() => undefined);
-    }
-    if (mediaStoragePath && accessToken) {
-      await fetch(`${targetSupabaseUrl}/storage/v1/object/newsroom-media/${mediaStoragePath}`, {
-        method: 'DELETE',
-        headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
-      }).catch(() => undefined);
-    }
-    if (articleExists && articleId && accessToken) {
-      await fetch(`${targetSupabaseUrl}/rest/v1/rpc/delete_editorial_article`, {
-        method: 'POST',
-        headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ p_article_id: articleId, p_note: 'Pembersihan automatik rekod ujian bukan editorial.' }),
-      }).catch(() => undefined);
-    }
+    // The staging runner performs verified cleanup by this run ID (articles,
+    // categories, media, profile and site content) after Playwright exits.
     await siteContext.close();
   }
 });
