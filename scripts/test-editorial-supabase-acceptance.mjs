@@ -312,7 +312,7 @@ try {
 
   if (enableEphemeralNonEditor) {
     const nonEditorEmail = `bbk-non-editor-${randomUUID()}@example.invalid`;
-    const nonEditorPassword = `BBK-${randomUUID()}-${randomUUID()}!`;
+    const nonEditorPassword = `BBK-${randomUUID().replaceAll('-', '').slice(0, 16)}-${randomUUID().replaceAll('-', '').slice(0, 16)}!`;
     const created = await request('/auth/v1/admin/users', {
       token: serviceRoleKey,
       method: 'POST',
