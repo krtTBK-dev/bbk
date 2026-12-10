@@ -108,3 +108,17 @@ Additional checks were performed after the source restoration, without writing t
 - The live remote migration ledger still returned the same 14 applied versions. No database mutation, migration repair, `db push`, Worker deploy, or browser E2E was performed.
 
 These results increase confidence in the reconstructed SQL's intent and the workflow's file mapping. They do not replace a successful execution of `npm run test:staging:migration-chain` in CI or a live staging `db push --dry-run`. A dry-run validates migration applicability/order, not a byte-for-byte checksum of previously applied SQL or all runtime application behaviour.
+
+
+## Addendum — Supabase staging linter and FK-index remediation (2026-12-11)
+
+A fresh Supabase project issue scan on staging (xoilwpfffnhzemvftwxs) completed all Security, Performance and Health checks. It returned these findings:
+
+- **One warning:** leaked-password protection is disabled in Supabase Auth. This is an Auth configuration item, not a PostgreSQL migration. Enable it in Supabase Dashboard under Authentication / Security / Password protection and verify the setting before production onboarding.
+- **Ten missing FK-supporting indexes:** the live catalog confirmed the following child-side FK columns had no covering index: editorial_auth_outbox.invitation_id, editorial_auth_outbox.user_id, editorial_homepage_layout.updated_by, editorial_invitations.accepted_user_id, editorial_invitations.created_by, editorial_reviews.editor_user_id, editorial_role_audit.actor_user_id, editorial_role_audit.invitation_id, editorial_role_audit.subject_user_id, and editorial_site_content.updated_by. Existing editorial_reviews.article_id already has a composite index beginning with that column and was not part of the warning.
+- **Five RLS-enabled tables with no policies:** live privilege inspection confirmed these are internal/service-only tables, not tables exposed to anon or authenticated: editorial_auth_outbox, editorial_complaint_notification_outbox, and editorial_homepage_layout grant runtime access only to service_role; editorial_install_manifest and editorial_journalist_slots have no grants to client roles or service_role. Do not add permissive client policies merely to silence the linter.
+- **Two unused complaint-outbox indexes:** these are newly created queue indexes on tables with zero rows. Preserve them; the linter's usage counter is not evidence that the queue indexes are unnecessary.
+
+A new additive, staging-only source migration 20261211034500_bbk_fk_supporting_indexes.sql creates exactly the ten missing FK indexes with IF NOT EXISTS. The full migration-chain workflow and static migration-chain test have been extended to include this fifteenth file after the 14 already-applied versions.
+
+**Verification status:** this migration is committed as a pending staging change only. It has not been applied. The 14-version live ledger remains unchanged until the staging workflow is dispatched. The static test, remote dry-run, and post-migration linter scan remain outstanding. No production SQL, dashboard settings or deployment were changed by this addendum.

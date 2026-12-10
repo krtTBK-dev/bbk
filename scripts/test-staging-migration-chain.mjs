@@ -16,9 +16,10 @@ const migrations = [
   ['20261210004416_public_article_byline_projection.sql', '20261210004416_public_article_byline_projection.sql'],
   ['20261210044143_service_role_article_source_count.sql', '20261210044143_service_role_article_source_count.sql'],
   ['20261210115159_editorial_complaint_notification_outbox.sql', '20261210115159_editorial_complaint_notification_outbox.sql'],
+  ['20261211034500_bbk_fk_supporting_indexes.sql', '20261211034500_bbk_fk_supporting_indexes.sql'],
 ];
 
-assert.equal(migrations.length, 14, 'the staging source chain must contain all 14 applied versions');
+assert.equal(migrations.length, 15, 'the staging source chain must contain 14 applied versions plus the pending FK-index migration');
 assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 14,
   'migration timestamps must be unique and ordered');
 
@@ -103,7 +104,28 @@ assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_insert/
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_update/i);
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_delete/i);
 
-console.log('PASS: all 14 applied staging migration versions have source files and ordered workflow mappings');
+console.log('PASS: all 14 applied staging migration versions plus the pending FK-index migration have source files and ordered workflow mappings');
 console.log('PASS: new staging prefix and full follow-up chain are separate, manually gated operations');
 console.log('PASS: Storage policies remain Dashboard-owned and the migration only verifies the four exact policies');
+const fkIndexMigration = await readFile('supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql', 'utf8');
+for (const indexName of [
+  'editorial_auth_outbox_invitation_id_idx',
+  'editorial_auth_outbox_user_id_idx',
+  'editorial_homepage_layout_updated_by_idx',
+  'editorial_invitations_accepted_user_id_idx',
+  'editorial_invitations_created_by_idx',
+  'editorial_reviews_editor_user_id_idx',
+  'editorial_role_audit_actor_user_id_idx',
+  'editorial_role_audit_invitation_id_idx',
+  'editorial_role_audit_subject_user_id_idx',
+  'editorial_site_content_updated_by_idx',
+]) {
+  assert.match(fkIndexMigration, new RegExp('CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+' + indexName + '\\b', 'i'),
+    \`FK supporting index is present: \${indexName}\`);
+}
+assert.match(fkIndexMigration, /^BEGIN;/);
+assert.match(fkIndexMigration, /COMMIT;\s*$/);
+assert.doesNotMatch(fkIndexMigration, /\b(DROP|TRUNCATE|GRANT|REVOKE)\b/i,
+  'the FK-index migration must remain additive and must not change data or privileges');
+
 console.log('PASS: reconstructed migrations retain explicit provenance warnings');

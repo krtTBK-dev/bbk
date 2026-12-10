@@ -206,6 +206,7 @@ jobs:
           cp supabase/staging/20261210004416_public_article_byline_projection.sql "$workdir/supabase/migrations/20261210004416_public_article_byline_projection.sql"
           cp supabase/staging/20261210044143_service_role_article_source_count.sql "$workdir/supabase/migrations/20261210044143_service_role_article_source_count.sql"
           cp supabase/staging/20261210115159_editorial_complaint_notification_outbox.sql "$workdir/supabase/migrations/20261210115159_editorial_complaint_notification_outbox.sql"
+          cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
           # The Dashboard-owned four Storage policies must already exist.
           # Migration 20261208051151 is verification-only and fails closed otherwise.
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
