@@ -146,14 +146,36 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
       safeToRemoveMediaMetadata = false;
       continue;
     }
-    const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
+    const pathParts = storagePath.split('/');
+    const folder = pathParts.slice(0, -1).join('/');
+    const filename = pathParts.at(-1);
+    const encodedPath = pathParts.map(encodeURIComponent).join('/');
+    const listUrl = `${supabaseUrl.origin}/storage/v1/object/list/newsroom-media`;
+    const listOptions = {
+      method: 'POST',
+      headers: { ...serviceHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ prefix: folder, search: filename, limit: 100, offset: 0 }),
+    };
     try {
+      const listed = await requestJson(listUrl, listOptions);
+      if (!listed.response.ok || !Array.isArray(listed.body)) {
+        fail(`could not verify test Storage object ${storagePath} before cleanup`, listed.response.status);
+        safeToRemoveMediaMetadata = false;
+        continue;
+      }
+      const exists = listed.body.some((item) => item && item.name === filename);
+      if (!exists) continue; // Idempotent recovery: the browser test already removed it.
       const removed = await fetch(`${supabaseUrl.origin}/storage/v1/object/newsroom-media/${encodedPath}`, {
-        method: 'DELETE', headers: editorHeaders, signal: AbortSignal.timeout(15_000),
+        method: 'DELETE', headers: serviceHeaders, signal: AbortSignal.timeout(15_000),
       });
       if (!removed.ok && removed.status !== 404) {
-        fail(`could not remove test Storage object ${storagePath}`, removed.status);
-        safeToRemoveMediaMetadata = false;
+        const verified = await requestJson(listUrl, listOptions);
+        const stillExists = verified.response.ok && Array.isArray(verified.body)
+          && verified.body.some((item) => item && item.name === filename);
+        if (!verified.response.ok || stillExists) {
+          fail(`could not remove test Storage object ${storagePath}`, removed.status);
+          safeToRemoveMediaMetadata = false;
+        }
       }
     } catch {
       fail(`could not remove test Storage object ${storagePath}`);
