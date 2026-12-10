@@ -42,6 +42,12 @@ export type EditorialAuthProvider = {
 
 export type OutboxDeliveryState = 'pending' | 'processing' | 'completed' | 'failed';
 
+export function isConfirmedProviderRejection(code: string): boolean {
+  return code.startsWith('provider_rejected_')
+    || code.startsWith('gmail_apps_script_rejected_')
+    || code === 'gmail_apps_script_rejected';
+}
+
 export function getOutboxFailure(error: unknown): { code: string; retryable: boolean } {
   if (error && typeof error === 'object' && 'retryable' in error && 'code' in error
       && typeof error.retryable === 'boolean' && typeof error.code === 'string') {
