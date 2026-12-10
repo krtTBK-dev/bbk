@@ -107,9 +107,6 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     }
     accessToken = auth.access_token;
     if (!auth.user?.id) throw new Error('E2E identity response did not include a user id for direct Auth verification.');
-    const stagingServiceRoleKey = process.env.BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY ?? '';
-    if (!stagingServiceRoleKey) throw new Error('Direct Auth verification requires the staging-only service role key.');
-
     await signIn();
 
     await page.getByRole('button', { name: 'Profil & akses' }).click();
@@ -143,40 +140,38 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect.soft(profileSaveResponse.headers()['x-bbk-build-sha']).toBe(process.env.GITHUB_SHA);
     expect.soft(profileSaveBody.profile?.displayName).toBe(testDisplayName);
 
-    // Independent third read: query Supabase Auth Admin directly, bypassing the
-    // Worker application/session path. Never log the service-role key or user id.
-    const directAdminResponse = await fetch(
-      `${targetSupabaseUrl}/auth/v1/admin/users/${encodeURIComponent(auth.user.id)}`,
-      {
-        headers: {
-          apikey: stagingServiceRoleKey,
-          Authorization: `Bearer ${stagingServiceRoleKey}`,
-        },
-        cache: 'no-store',
+    // Independent Auth read: use the signed-in user's own access token and the
+    // public anon key. This reads the canonical Auth user resource without giving
+    // the Playwright process any service_role credential.
+    const directAuthResponse = await fetch(`${targetSupabaseUrl}/auth/v1/user`, {
+      headers: {
+        apikey: anonKey,
+        Authorization: `Bearer ${accessToken}`,
       },
-    );
-    const directAdminBody = await directAdminResponse.json().catch(() => ({})) as {
-      user?: { user_metadata?: Record<string, unknown> };
+      cache: 'no-store',
+    });
+    const directAuthUser = await directAuthResponse.json().catch(() => ({})) as {
+      id?: string;
       user_metadata?: Record<string, unknown>;
     };
-    const directAdminUser = directAdminBody.user ?? directAdminBody;
-    const directAdminMetadata = directAdminUser.user_metadata ?? {};
-    const directAdminName = directAdminMetadata.display_name;
+    const directAuthMetadata = directAuthUser.user_metadata ?? {};
     const safeMetadataValue = (key: string) => {
-      const value = directAdminMetadata[key];
+      const value = directAuthMetadata[key];
       return typeof value === 'string' ? value.slice(0, 120) : value === undefined ? 'missing' : typeof value;
     };
-    console.info('[profile-acceptance] direct Auth Admin GET', JSON.stringify({
-      status: directAdminResponse.status,
-      metadataKeys: Object.keys(directAdminMetadata).sort(),
+    console.info('[profile-acceptance] direct Auth user GET', JSON.stringify({
+      status: directAuthResponse.status,
+      userMatches: directAuthUser.id === auth.user.id,
+      metadataKeys: Object.keys(directAuthMetadata).sort(),
       display_name: safeMetadataValue('display_name'),
       full_name: safeMetadataValue('full_name'),
       name: safeMetadataValue('name'),
       expected: testDisplayName,
       projectRef: targetSupabaseUrl.hostname.split('.')[0],
     }));
-    expect(directAdminResponse.ok).toBe(true);
-    expect(directAdminName).toBe(testDisplayName);
+    expect(directAuthResponse.ok).toBe(true);
+    expect(directAuthUser.id).toBe(auth.user.id);
+    expect(directAuthMetadata.display_name).toBe(testDisplayName);
 
     const profileReadback = await page.request.get('/api/editorial/profile', { headers: { 'cache-control': 'no-cache' } });
     expect(profileReadback.ok()).toBeTruthy();
