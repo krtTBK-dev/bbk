@@ -35,7 +35,7 @@ Fail candidate baharu ialah `supabase/production/0001_bbk_editorial_production_b
 - susun atur visual muka hadapan;
 - preflight ketat terhadap event trigger RLS production, termasuk hash body, owner, search_path dan ACL.
 
-Fungsi pemulihan, fixture akaun ujian dan cleanup staging tidak disertakan. Storage object policies tidak dimasukkan dalam SQL migration; empat policy perlu dipasang melalui Supabase Dashboard selepas helper `is_bbk_editor()` wujud.
+Fungsi pemulihan, fixture akaun ujian dan cleanup staging tidak disertakan. Storage object policies tidak dimasukkan dalam SQL migration; empat policy perlu dipasang melalui Supabase Dashboard selepas helper `is_bbk_editor()` wujud. Rujuk `supabase/production/0001_storage_policies_dashboard.sql`. Selepas dipasang, RPC service-role-only `bbk_storage_policy_ready()` mesti memulangkan `true`; production workflow akan menolak deployment jika policy hilang, nama/role/command tidak sepadan atau predicate editor/owner tidak lengkap.
 
 **Candidate ini belum diluluskan untuk apply.** Ia mesti lulus `npm run test:production:migration` dalam PGlite, ujian staging penuh, semakan manual SQL dan semakan rollback/restore sebelum change window. Tiada SQL candidate ini telah dijalankan pada production.
 
