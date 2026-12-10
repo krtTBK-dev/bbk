@@ -11,6 +11,7 @@ const password = process.env.BBK_STORAGE_BACKUP_PASSWORD;
 const outputDir = process.env.BBK_STORAGE_OUTPUT_DIR;
 const bucket = process.env.BBK_STORAGE_BUCKET || 'newsroom-media';
 const expectedProjectRef = process.env.BBK_STORAGE_PROJECT_REF || '';
+const maxTotalBytes = Number(process.env.BBK_STORAGE_MAX_TOTAL_BYTES || 5368709120);
 
 function requireTarget() {
   if (bucket !== 'newsroom-media') throw new Error('Refusing unexpected Storage bucket.');
@@ -131,6 +132,11 @@ if (configuredExpected !== undefined && configuredExpected !== '') {
   }
 }
 
+if (!Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 || maxTotalBytes > 5368709120) {
+  throw new Error('Storage backup maximum byte limit must be an integer between 1 and 5 GiB.');
+}
+
+let downloadedBytes = 0;
 const manifestEntries = [];
 for (let i = 0; i < before.length; i++) {
   const item = before[i];
@@ -147,6 +153,8 @@ for (let i = 0; i < before.length; i++) {
     throw new Error('Downloaded object byte count differs from Storage metadata.');
   }
   if (bytes.length > 10 * 1024 * 1024) throw new Error('Storage object exceeds the reviewed newsroom-media 10 MiB limit.');
+  downloadedBytes += bytes.length;
+  if (downloadedBytes > maxTotalBytes) throw new Error('Storage backup exceeds the 5 GiB per-run safety limit.');
   const fileName = `object-${String(i + 1).padStart(8, '0')}.bin`;
   await writeFile(path.join(objectsDir, fileName), bytes, { mode: 0o600, flag: 'wx' });
   manifestEntries.push({
@@ -181,6 +189,7 @@ const manifest = {
     allowed_mime_types: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
   },
   object_count: manifestEntries.length,
+  total_bytes: downloadedBytes,
   objects: manifestEntries,
   limitations: [
     'Current live object bytes and Storage list metadata are captured; historical object versions are not included.',
