@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 
 const url = process.env.BBK_LOCAL_SUPABASE_URL;
@@ -30,6 +34,8 @@ const bytes = Buffer.from('89504e470d0a1a0a42424b', 'hex');
 let backupUserId = null;
 let ordinaryUserId = null;
 let objectCreated = false;
+let restoredObjectCreated = false;
+let backupDirectory = null;
 
 async function createIdentity(email, userPassword, appMetadata) {
   const { data, error } = await admin.auth.admin.createUser({
@@ -122,6 +128,52 @@ try {
   assert.ok(backupDeleteError || !backupDeleteData?.some((item) => item.name === objectPath.split('/').at(-1)),
     'backup identity must not delete objects');
 
+  // Exercise the exact backup and restore utilities used by the manual recovery workflow.
+  backupDirectory = await mkdtemp(path.join(tmpdir(), 'bbk-storage-backup-test-'));
+  const archiveDir = path.join(backupDirectory, 'snapshot');
+  const backupRun = spawnSync(process.execPath, [
+    new URL('./ci/backup-bbk-storage-objects.mjs', import.meta.url).pathname,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      BBK_STORAGE_TARGET: 'local',
+      BBK_STORAGE_PROJECT_REF: 'local-test',
+      BBK_STORAGE_SUPABASE_URL: url,
+      BBK_STORAGE_SUPABASE_ANON_KEY: anonKey,
+      BBK_STORAGE_BACKUP_EMAIL: backupEmail,
+      BBK_STORAGE_BACKUP_PASSWORD: password,
+      BBK_STORAGE_OUTPUT_DIR: archiveDir,
+      BBK_STORAGE_EXPECTED_OBJECT_COUNT: '1',
+    },
+  });
+  assert.equal(backupRun.status, 0, `read-only Storage backup utility should succeed: ${backupRun.stderr}`);
+  const manifest = JSON.parse(await readFile(path.join(archiveDir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.object_count, 1, 'local Storage backup must capture exactly the one isolated fixture object');
+  assert.equal(manifest.objects[0].path, objectPath);
+  assert.equal(manifest.objects[0].sha256, (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex'));
+
+  const { error: sourceRemoveError } = await admin.storage.from(bucket).remove([objectPath]);
+  assert.ifError(sourceRemoveError, 'local test may remove source object before the restore round-trip');
+  objectCreated = false;
+  const restoreRun = spawnSync(process.execPath, [
+    new URL('./ci/restore-bbk-storage-objects.mjs', import.meta.url).pathname,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      BBK_STORAGE_RESTORE_TARGET: 'local',
+      BBK_STORAGE_RESTORE_SUPABASE_URL: url,
+      BBK_STORAGE_RESTORE_SERVICE_ROLE_KEY: serviceRoleKey,
+      BBK_STORAGE_MANIFEST: path.join(archiveDir, 'manifest.json'),
+    },
+  });
+  assert.equal(restoreRun.status, 0, `isolated Storage restore utility should succeed: ${restoreRun.stderr}`);
+  restoredObjectCreated = true;
+  const { data: restoredBlob, error: restoredDownloadError } = await admin.storage.from(bucket).download(objectPath);
+  assert.ifError(restoredDownloadError, 'restored Storage object must be readable');
+  assert.deepEqual(Buffer.from(await restoredBlob.arrayBuffer()), bytes, 'restored object bytes must match the original source');
+
   const publicUrl = admin.storage.from(bucket).getPublicUrl(objectPath).data.publicUrl;
   const publicResponse = await fetch(publicUrl, { cache: 'no-store' });
   assert.equal(publicResponse.status, 200, 'public bucket object bytes remain readable by known URL');
@@ -137,9 +189,10 @@ try {
   assert.ifError(profileError);
   assert.equal(profiles.length, 0, 'backup identity must not receive an editorial profile');
 
-  console.log('PASS: dedicated Storage backup identity — can list newsroom-media metadata only; user_metadata spoof denied; no object writes/deletes; no editorial role/profile; public object bytes verified.');
+  console.log('PASS: dedicated Storage backup identity is list-only; user_metadata spoof denied; backup/restore round-trip preserved the object SHA-256; no editorial role/profile.');
 } finally {
-  if (objectCreated) await admin.storage.from(bucket).remove([objectPath]).catch(() => undefined);
+  if (objectCreated || restoredObjectCreated) await admin.storage.from(bucket).remove([objectPath]).catch(() => undefined);
+  if (backupDirectory) await rm(backupDirectory, { recursive: true, force: true }).catch(() => undefined);
   await Promise.all([
     backupUserId ? admin.auth.admin.deleteUser(backupUserId) : Promise.resolve(),
     ordinaryUserId ? admin.auth.admin.deleteUser(ordinaryUserId) : Promise.resolve(),
