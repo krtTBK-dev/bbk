@@ -174,11 +174,22 @@ BEGIN
     RAISE EXCEPTION 'backup-reader unexpectedly has database/schema CREATE';
   END IF;
 
-  IF pg_catalog.has_schema_privilege(r.oid, 'auth', 'USAGE')
-     OR pg_catalog.has_schema_privilege(r.oid, 'storage', 'USAGE')
-     OR pg_catalog.has_table_privilege(r.oid, 'auth.users', 'SELECT')
-     OR pg_catalog.has_table_privilege(r.oid, 'storage.buckets', 'SELECT')
-     OR pg_catalog.has_table_privilege(r.oid, 'storage.objects', 'SELECT') THEN
+  IF EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_namespace n
+       WHERE n.nspname IN ('auth','storage')
+         AND pg_catalog.has_schema_privilege(r.oid, n.oid, 'USAGE')
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_class c
+       JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+       WHERE (
+         (n.nspname='auth' AND c.relname='users')
+         OR (n.nspname='storage' AND c.relname IN ('buckets','objects'))
+       )
+         AND pg_catalog.has_table_privilege(r.oid, c.oid, 'SELECT')
+     ) THEN
     RAISE EXCEPTION 'backup-reader must use only the approved count-only helper, not direct Auth/Storage access';
   END IF;
 
