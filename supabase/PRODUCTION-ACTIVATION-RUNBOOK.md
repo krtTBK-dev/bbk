@@ -61,7 +61,7 @@ PGlite tidak menjalankan katalog event-trigger PostgreSQL; oleh itu rehearsal na
 1. Namakan operator DB, operator Auth/Cloudflare, reviewer, change reference, tarikh/UTC window, had masa dan saluran eskalasi.
 2. Freeze editorial writes dan perubahan Auth/Cloudflare semasa window.
 3. Sediakan backup database yang benar-benar boleh dipulihkan. Rekod project ref, jenis backup/PITR, snapshot ID dan masa UTC, retention/restore window, target restore dan bukti restore rehearsal pada target berasingan. Jangan uji restore dengan menimpa production.
-4. Backup bytes Storage secara berasingan. Walaupun bucket BBK belum wujud pada pemeriksaan semasa, rekod inventori dan checksum; jangan anggap PITR database memulihkan bytes object-storage.
+4. Backup bytes Storage secara berasingan. Jangan anggap `SELECT count(*) FROM storage.objects` melalui login DB baca-sahaja membuktikan bucket kosong: `storage.objects` mempunyai RLS dan kini tiada polisi, sementara guard backup melarang `BYPASSRLS`; query itu boleh memulangkan sifar kerana RLS menapis baris. Sahkan inventori bucket/objek melalui laluan Storage admin yang dilindungi dan hanya menggunakan operasi list/download, kemudian simpan manifest, checksum dan salinan bytes yang dienkripsi. Jangan anggap PITR database memulihkan bytes object-storage.
 5. Sahkan Security Advisor UI, Auth settings, hostname kanonik dan Cloudflare Worker semasa. Jika backup/restore atau mana-mana keadaan tidak sepadan, **NO-GO**.
 
 ## 5. Apply schema production
