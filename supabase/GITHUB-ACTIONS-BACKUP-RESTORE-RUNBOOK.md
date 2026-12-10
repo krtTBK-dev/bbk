@@ -69,7 +69,7 @@ A separate Storage object backup/restore implementation is still required before
 4. Stops before dump if any managed data count is nonzero.
 5. Uses Docker image `postgres:17.12-bookworm` to run `pg_dump` without `--role`, restricted to the three BBK application schemas. The test-only PostgreSQL rehearsal sets the role LOGIN in its disposable Local Stack; production activation remains a separate operator action.
 6. Repeats the catalog audit; any drift during the dump fails the run.
-7. Restores the SQL dump into the disposable Supabase Local Stack only. It clears only the temporary application's selected schemas, keeps the platform-managed local Auth/Storage/extension schemas, installs a no-login local role so ACL statements can be replayed, restores the dump, and re-establishes the reviewed `ensure_rls` event trigger locally.
+7. Prepares a portable restore dump before restore. Supabase's pg_dump output can include `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin` (and other managed owners). Those are platform-owned defaults, not BBK application ACLs, and a database operator must not join those platform roles just to replay them. `scripts/ci/prepare-local-restore-dump.py` keeps every `postgres`-owned default ACL, removes only the explicit platform owners `supabase_admin`, `supabase_auth_admin` and `supabase_storage_admin`, and rejects unknown or multiline owner statements. The original raw dump stays temporary; the portable SQL (plus its SHA-256) is what gets encrypted. It then restores that file into the disposable Supabase Local Stack, keeping the managed local Auth/Storage/extension schemas and re-establishing the reviewed `ensure_rls` event trigger locally.
 8. Compares the restored application catalog with the source fingerprint.
 9. Applies the current production baseline and the four Storage policy definitions to the local stack only, then runs the native postflight.
 10. Encrypts the logical dump and safe metadata with `age`; only ciphertext, ciphertext checksum and a status summary are uploaded.
@@ -118,7 +118,7 @@ This workflow does not apply production SQL, modify Auth/Storage, or deploy the 
 ## Current evidence and blockers
 
 - Native Supabase Local Stack rehearsal of the current production baseline passed on GitHub Actions run [48481074564](https://github.com/krtTBK-dev/bbk/actions/runs/48481074564). That was a schema rehearsal, not a backup/restore from production.
-- A dedicated local PostgreSQL 17.12 dump/restore regression test is now included in the production rehearsal CI. Its result must pass before this backup path is accepted.
+- A dedicated local PostgreSQL 17.12 dump/restore regression test is included in the production rehearsal CI. It checks the NOLOGIN-to-LOGIN split, RLS bypass only for reads, rejection of INSERT and SET ROLE, the portable-dump filter, restoration of schemas/data/ACLs/RLS trigger, and future public/private default grants. The sanitizer has independent positive and negative tests; unknown platform-default-ACL owners fail closed.
 - The production backup principal has **not** been created. No password or GitHub secret has been provisioned.
 - The manual backup workflow has **not** been dispatched against production. No production dump, restore, artifact or encryption has been performed.
 - Non-empty Auth/Storage/large-object data is intentionally unsupported by this workflow; it must fail before dumping.
