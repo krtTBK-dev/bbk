@@ -292,3 +292,24 @@ The operator confirmed in the conversation that the existing active, non-product
 The remaining configuration handoff is limited to aligning the two GitHub Environment secrets `BBK_STAGING_CHIEF_TEST_EMAIL` and `BBK_STAGING_CHIEF_TEST_PASSWORD` under repository Environment `editorial-staging` with the existing active staging account's own email and sign-in password. The connected GitHub integration used in this session does not expose Actions Environment Secrets read/write operations, and it cannot dispatch `workflow_dispatch`; therefore those two settings and the final E2E dispatch must be completed by the repository operator through GitHub's UI. Credentials must not be pasted into chat or committed.
 
 After the secrets are saved, dispatch `Editorial staging` on branch `bbk-mvp-staging`, operation `deploy-and-e2e`. The provisioner will sign in to the already-active identity and verify its role without changing it. The release is accepted only if provisioning, browser E2E/recovery, and live Auth/RBAC/RLS/Storage acceptance all pass.
+
+
+## Addendum — E2E recovery-key binding corrected (2026-12-11)
+
+GitHub Actions workflow run **48641617669** (run number 182) was dispatched on `bbk-mvp-staging`, commit `8a428a225cc04d425a6df99da44b45761c257d0d`, with operation `deploy-and-e2e`.
+
+- Follow-up migration reconciliation succeeded; the live staging migration chain required no further migration.
+- The isolated `bbk-editorial-staging` Worker build, deployment, and staging Worker-secret installation succeeded.
+- Provisioning succeeded for all three confirmed staging editorial identities, including Chief Editor, Assistant Editor and Journalist with their expected active roles.
+- Browser/API E2E then stopped at the recovery-service-key preflight with: `The staging-only recovery key is not valid for the selected non-production project.`
+- The failure occurred during a read-only PostgREST probe, before the browser test began, before a recovery snapshot was written, and before any E2E content mutation. The subsequent live Auth/RBAC/RLS/Storage acceptance step was skipped.
+
+### Workflow correction
+
+The E2E recovery key was previously sourced from a separate GitHub Environment secret, `BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY`, whose value did not validate against the fixed staging project `xoilwpfffnhzemvftwxs`. The workflow now sources `BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY` from the already-configured `BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY`. This is the same staging-only service-role credential that successfully provisioned the three staging identities and was installed into the staging Worker during this run.
+
+This removes a duplicate credential configuration point; no secret value was read, printed, or committed. No Supabase role, Auth user, SQL object, or Storage policy was changed to work around the failed probe. The single-Chief RBAC invariant remains intact.
+
+The workflow source correction is isolated to `.github/workflows/editorial-staging.yml` on `bbk-mvp-staging`. It does not change the production branch or production resources. The next `deploy-and-e2e` dispatch must run against the new commit; rerunning the previous attempt would reuse the old workflow source and repeat the same failure.
+
+Production remains **NO-GO** and was not modified.
