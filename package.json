@@ -32,7 +32,8 @@
     "test:editorial:outbox-cron": "node scripts/test-editorial-outbox-cron.mjs",
     "test:editorial:supabase-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs",
     "test:acceptance:local": "npm run test:migration && npm run test:e2e:public",
-    "test:staging:migration-chain": "node scripts/test-staging-migration-chain.mjs"
+    "test:staging:migration-chain": "node scripts/test-staging-migration-chain.mjs",
+    "test:staging:fk-index-migration": "node scripts/test-staging-fk-index-migration.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

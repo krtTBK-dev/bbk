@@ -12,6 +12,7 @@ on:
       - 'scripts/test-editorial-migration.mjs'
       - 'scripts/test-editorial-rbac-migration.mjs'
       - 'scripts/test-staging-migration-chain.mjs'
+      - 'scripts/test-staging-fk-index-migration.mjs'
       - 'supabase/staging/**'
   pull_request:
     paths:
@@ -22,6 +23,7 @@ on:
       - 'scripts/test-editorial-migration.mjs'
       - 'scripts/test-editorial-rbac-migration.mjs'
       - 'scripts/test-staging-migration-chain.mjs'
+      - 'scripts/test-staging-fk-index-migration.mjs'
       - 'supabase/staging/**'
 
 permissions:
@@ -48,6 +50,8 @@ jobs:
         run: npm ci
       - name: Verify all applied migration sources and the pending index migration
         run: npm run test:staging:migration-chain
+      - name: Rehearse the additive FK supporting-index migration locally
+        run: npm run test:staging:fk-index-migration
       - name: Rehearse base editorial migration locally
         run: npm run test:migration
       - name: Rehearse RBAC and Storage-policy migration locally
