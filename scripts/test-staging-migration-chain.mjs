@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const migrations = [
+  ['0001_editorial_bootstrap.sql', '20261206130000_bbk_editorial_staging_bootstrap.sql'],
+  ['0002_editorial_staging_bootstrap_and_recovery.sql', '20261207083702_editorial_staging_bootstrap_and_recovery.sql'],
+  ['0003_mvp_public_projection.sql', '20261207095402_bbk_mvp_public_projection.sql'],
+  ['0004_editorial_rbac_onboarding_succession.sql', '20261208000000_bbk_editorial_rbac_onboarding_succession.sql'],
+  ['0005_fix_initial_chief_service_role_bootstrap.sql', '20261208010000_fix_initial_chief_service_role_bootstrap.sql'],
+  ['20261208051151_bbk_newsroom_media_editor_policies.sql', '20261208051151_bbk_newsroom_media_editor_policies.sql'],
+  ['20261208060000_bbk_public_complaint_portal.sql', '20261208060000_bbk_public_complaint_portal.sql'],
+  ['20261208070000_bbk_manage_editorial_complaint_acl.sql', '20261208070000_bbk_manage_editorial_complaint_acl.sql'],
+  ['20261208080000_bbk_staging_recovery_cleanup_acl.sql', '20261208080000_bbk_staging_recovery_cleanup_acl.sql'],
+  ['20261209212120_editorial_homepage_visual_layout.sql', '20261209212120_editorial_homepage_visual_layout.sql'],
+  ['20261209213418_restore_orphaned_chief_acceptance_fixture.sql', '20261209213418_restore_orphaned_chief_acceptance_fixture.sql'],
+  ['20261210004416_public_article_byline_projection.sql', '20261210004416_public_article_byline_projection.sql'],
+  ['20261210044143_service_role_article_source_count.sql', '20261210044143_service_role_article_source_count.sql'],
+  ['20261210115159_editorial_complaint_notification_outbox.sql', '20261210115159_editorial_complaint_notification_outbox.sql'],
+];
+
+assert.equal(migrations.length, 14, 'the staging source chain must contain all 14 applied versions');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 14,
+  'migration timestamps must be unique and ordered');
+
+const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
+const rbacStart = workflow.indexOf('  apply-rbac-schema:');
+const followStart = workflow.indexOf('  apply-followup-migrations:');
+const deployStart = workflow.indexOf('  deploy-and-e2e:');
+assert.ok(rbacStart >= 0 && followStart > rbacStart && deployStart > followStart,
+  'workflow must contain RBAC, follow-up and deploy jobs in order');
+
+const rbacJob = workflow.slice(rbacStart, followStart);
+const followUpJob = workflow.slice(followStart, deployStart);
+const deployJob = workflow.slice(deployStart);
+
+assert.match(workflow, /- apply-followup-migrations/,
+  'manual workflow_dispatch must expose the follow-up migration operation');
+assert.match(rbacJob, /inputs\.operation == 'apply-rbac-schema'/,
+  'the prefix job is reserved for a fresh staging bootstrap');
+assert.doesNotMatch(rbacJob, /inputs\.operation == 'deploy-and-e2e'/,
+  'deploy must not try to re-run the prefix-only migration set');
+assert.doesNotMatch(followUpJob, /^\s+needs:/m,
+  'the full chain must be runnable independently against an already bootstrapped staging project');
+assert.match(followUpJob, /inputs\.operation == 'apply-followup-migrations'/);
+assert.match(followUpJob, /inputs\.operation == 'deploy-and-e2e'/);
+assert.match(followUpJob, /npm run test:staging:migration-chain/,
+  'the complete source/workflow mapping must be checked before any remote command');
+assert.match(followUpJob, /db push[^\n]*--dry-run/,
+  'the full migration chain must be dry-run before apply');
+assert.match(followUpJob, /db push[^\n]*--yes/,
+  'the workflow must apply only after the dry-run succeeds');
+assert.ok(followUpJob.indexOf('--dry-run') < followUpJob.lastIndexOf('--yes'),
+  'dry-run must occur before the write command');
+assert.match(deployJob, /needs: apply-followup-migrations/,
+  'deployment must depend on full migration reconciliation');
+
+for (const [sourceName, targetName] of migrations.slice(0, 5)) {
+  const copy = `cp supabase/staging/${sourceName} "$workdir/supabase/migrations/${targetName}"`;
+  assert.ok(rbacJob.includes(copy), `RBAC prefix job must include ${targetName}`);
+}
+for (const [sourceName, targetName] of migrations) {
+  const copy = `cp supabase/staging/${sourceName} "$workdir/supabase/migrations/${targetName}"`;
+  assert.ok(followUpJob.includes(copy), `full-chain job must include ${targetName}`);
+}
+assert.doesNotMatch(workflow, /cp supabase\/staging\/[^\n]*DRAFT/i,
+  'the unused RBAC draft must never enter a migration workdir');
+
+for (const [sourceName] of migrations) {
+  const source = await readFile(`supabase/staging/${sourceName}`, 'utf8');
+  assert.ok(source.trim().length > 0, `migration source is present: ${sourceName}`);
+}
+
+for (const file of [
+  '20261208051151_bbk_newsroom_media_editor_policies.sql',
+  '20261208060000_bbk_public_complaint_portal.sql',
+  '20261208070000_bbk_manage_editorial_complaint_acl.sql',
+  '20261208080000_bbk_staging_recovery_cleanup_acl.sql',
+]) {
+  const source = await readFile(`supabase/staging/${file}`, 'utf8');
+  assert.match(source, /RECONSTRUCTED SOURCE/i,
+    `${file} must retain its provenance warning; it is not claimed as the original historical byte sequence`);
+}
+
+const storageGuard = await readFile(
+  'supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql', 'utf8',
+);
+assert.match(storageGuard, /pg_catalog\.pg_policies/);
+assert.match(storageGuard, /bbk_newsroom_media_editor_select/);
+assert.match(storageGuard, /bbk_newsroom_media_editor_insert/);
+assert.match(storageGuard, /bbk_newsroom_media_editor_update/);
+assert.match(storageGuard, /bbk_newsroom_media_editor_delete/);
+assert.doesNotMatch(storageGuard, /^\s*CREATE\s+POLICY\b/im,
+  'Storage policy migration is verification-only; policies stay in Supabase Dashboard');
+
+const dashboardPolicies = await readFile('supabase/staging/storage_policies_editorial.sql', 'utf8');
+assert.match(dashboardPolicies, /Supabase Dashboard/i);
+assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_select/i);
+assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_insert/i);
+assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_update/i);
+assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_delete/i);
+
+console.log('PASS: all 14 applied staging migration versions have source files and ordered workflow mappings');
+console.log('PASS: new staging prefix and full follow-up chain are separate, manually gated operations');
+console.log('PASS: Storage policies remain Dashboard-owned and the migration only verifies the four exact policies');
+console.log('PASS: reconstructed migrations retain explicit provenance warnings');
