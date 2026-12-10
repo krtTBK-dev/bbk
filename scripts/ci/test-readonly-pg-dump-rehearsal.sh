@@ -86,28 +86,6 @@ if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/setup.sql.log" 2>&
 CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
 CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
 
-CREATE FUNCTION bbk_internal.bbk_backup_platform_inventory()
-RETURNS TABLE (
-  auth_user_count bigint,
-  storage_bucket_count bigint,
-  storage_object_count bigint,
-  large_object_count bigint
-)
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $function$
-  SELECT
-    (SELECT pg_catalog.count(*) FROM auth.users),
-    (SELECT pg_catalog.count(*) FROM storage.buckets),
-    (SELECT pg_catalog.count(*) FROM storage.objects),
-    (SELECT pg_catalog.count(*) FROM pg_catalog.pg_largeobject_metadata);
-$function$;
-ALTER FUNCTION bbk_internal.bbk_backup_platform_inventory() OWNER TO postgres;
-REVOKE ALL ON FUNCTION bbk_internal.bbk_backup_platform_inventory()
-  FROM PUBLIC, anon, authenticated, service_role;
-
 CREATE TABLE public.backup_probe (
   id integer PRIMARY KEY,
   payload text NOT NULL
@@ -139,23 +117,10 @@ then
 fi
 
 stage="provision NOLOGIN backup reader"
-# Exercise the exact one-time provisioning SQL against the disposable Supabase
-# Local Stack. The placeholder is replaced only in a runner-local test copy.
-python3 - "$ROOT/supabase/ops/bbk-backup-reader-provision.sql" "$LOCAL_DIR/provision-backup-reader.sql" <<'PY'
-import pathlib, sys
-source = pathlib.Path(sys.argv[1]).read_text()
-source = source.replace(
-    'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD',
-    'local-only-test-password-not-for-production'
-)
-if 'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD' in source:
-    raise SystemExit('Local test provisioning password replacement failed')
-p = pathlib.Path(sys.argv[2])
-p.write_text(source)
-p.chmod(0o600)
-PY
+# Exercise the exact production provisioning SQL. It creates no password and
+# leaves the role NOLOGIN; the test activates it with a disposable local secret.
 if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
-    --file "$LOCAL_DIR/provision-backup-reader.sql" \
+    --file "$ROOT/supabase/ops/bbk-backup-reader-provision.sql" \
     >"$LOG_ROOT/provision-backup-reader.log" 2>&1; then
   printf 'Local backup-reader provisioning SQL failed; safe PostgreSQL diagnostics follow.\n' >&2
   show_sql_diagnostic "$LOG_ROOT/provision-backup-reader.log" >&2
