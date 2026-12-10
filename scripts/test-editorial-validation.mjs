@@ -36,6 +36,13 @@ test('normalizes SQL NULL published_at before strict article validation', () => 
     slug: article.slug,
     status: 'draft',
     published_at: null,
+    payload: { ...article, publishedAt: '2026-12-05T09:00:00.000Z' },
+  });
+  const projectedPublished = toEditorialArticlePayload({
+    id: article.id,
+    slug: article.slug,
+    status: 'published',
+    published_at: '2026-12-05T10:00:00.000Z',
     payload: { ...article, publishedAt: null },
   });
   const submittedReview = {
@@ -44,6 +51,7 @@ test('normalizes SQL NULL published_at before strict article validation', () => 
     note: 'Artikel dihantar untuk semakan editorial.',
   };
   assert.equal(Object.hasOwn(projectedDraft, 'publishedAt'), false);
+  assert.equal(projectedPublished.publishedAt, '2026-12-05T10:00:00.000Z');
   assert.equal(validateEditorialArticle(projectedDraft), true);
   assert.equal(validateArticleWrite({ ...projectedDraft, status: 'pending_review' }, submittedReview), null);
 });
