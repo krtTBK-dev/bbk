@@ -12,6 +12,12 @@ on:
       - 'scripts/ci/bbk-production-local-platform-fixture.sql'
       - 'scripts/ci/assert-bbk-production-local-postflight.sql'
       - 'scripts/ci/run-production-native-rehearsal.sh'
+      - 'scripts/ci/assert-bbk-backup-reader.sql'
+      - 'scripts/ci/test-readonly-pg-dump-rehearsal.sh'
+      - 'scripts/ci/supabase-backup-restore-rehearsal.sh'
+      - 'supabase/ops/bbk-backup-reader-provision.sql'
+      - 'supabase/GITHUB-ACTIONS-BACKUP-RESTORE-RUNBOOK.md'
+      - '.github/workflows/bbk-supabase-backup-restore.yml'
       - 'scripts/import-public-snapshot.mjs'
       - 'scripts/test-public-snapshot-import.mjs'
       - 'lib/editorial/outbox-cron.mjs'
@@ -26,6 +32,12 @@ on:
       - 'scripts/ci/bbk-production-local-platform-fixture.sql'
       - 'scripts/ci/assert-bbk-production-local-postflight.sql'
       - 'scripts/ci/run-production-native-rehearsal.sh'
+      - 'scripts/ci/assert-bbk-backup-reader.sql'
+      - 'scripts/ci/test-readonly-pg-dump-rehearsal.sh'
+      - 'scripts/ci/supabase-backup-restore-rehearsal.sh'
+      - 'supabase/ops/bbk-backup-reader-provision.sql'
+      - 'supabase/GITHUB-ACTIONS-BACKUP-RESTORE-RUNBOOK.md'
+      - '.github/workflows/bbk-supabase-backup-restore.yml'
       - 'scripts/import-public-snapshot.mjs'
       - 'scripts/test-public-snapshot-import.mjs'
       - 'lib/editorial/outbox-cron.mjs'
@@ -63,6 +75,11 @@ jobs:
           DO_NOT_TRACK: "1"
           SUPABASE_TELEMETRY_DISABLED: "1"
         run: bash scripts/ci/run-production-native-rehearsal.sh
+      - name: Test read-only PostgreSQL 17 logical dump and local restore
+        run: |
+          bash -n scripts/ci/supabase-backup-restore-rehearsal.sh
+          bash -n scripts/ci/test-readonly-pg-dump-rehearsal.sh
+          bash scripts/ci/test-readonly-pg-dump-rehearsal.sh
       - name: Test consolidated production schema in isolated PGlite
         run: npm run test:production:migration
       - name: Test public snapshot importer guards and 14/2/11 manifest
