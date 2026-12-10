@@ -10,6 +10,9 @@ on:
       - 'scripts/test-production-editorial-baseline.mjs'
       - 'scripts/import-public-snapshot.mjs'
       - 'scripts/test-public-snapshot-import.mjs'
+      - 'app/api/internal/editorial-outbox/route.ts'
+      - 'lib/editorial/auth-outbox-operation.ts'
+      - 'scripts/test-editorial-auth-outbox.mjs'
       - 'lib/editorial/outbox-cron.mjs'
       - 'scripts/test-editorial-outbox-cron.mjs'
       - 'package.json'
@@ -21,6 +24,9 @@ on:
       - 'scripts/test-production-editorial-baseline.mjs'
       - 'scripts/import-public-snapshot.mjs'
       - 'scripts/test-public-snapshot-import.mjs'
+      - 'app/api/internal/editorial-outbox/route.ts'
+      - 'lib/editorial/auth-outbox-operation.ts'
+      - 'scripts/test-editorial-auth-outbox.mjs'
       - 'lib/editorial/outbox-cron.mjs'
       - 'scripts/test-editorial-outbox-cron.mjs'
       - 'package.json'
@@ -51,6 +57,8 @@ jobs:
         run: npm run test:production:migration
       - name: Test public snapshot importer guards and 14/2/11 manifest
         run: npm run test:public-snapshot-import
+      - name: Test invitation and complaint notification sender/outbox contracts
+        run: npm run test:editorial:auth-outbox
       - name: Test pinned staging and production outbox dispatch
         run: npm run test:editorial:outbox-cron
       - name: Type-check production route and worker changes
