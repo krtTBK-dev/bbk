@@ -242,6 +242,8 @@ def main() -> int:
             "age --encrypt",
             "restore-bbk-storage-objects.mjs",
             "BBK_STORAGE_RESTORE_TARGET='local'",
+            "bbk_editorial_production_baseline",
+            "bbk_newsroom_media_backup_list",
         ):
             if token not in shell:
                 failures.append(f"Storage orchestrator is missing safety marker: {token}")
