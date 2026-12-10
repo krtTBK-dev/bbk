@@ -46,10 +46,11 @@ Artefak utama:
 
 Schema candidate meliputi RBAC tiga peranan, profil/jemputan/kapasiti/audit/Auth outbox, public projection allowlisted dengan byline, inbox aduan/komunikasi dan susun atur muka hadapan. Ia tidak membawa fixture akaun ujian, recovery RPC atau cleanup staging.
 
-**Ujian yang telah lulus:**
+**Ujian yang telah lulus pada candidate run #16:**
 - `npm run test:production:migration` — PGlite schema rehearsal: jadual RBAC/projection/aduan/homepage wujud, RLS enabled, byline diproyeksikan, Storage ACL tidak disentuh, readiness RPC berfungsi.
 - `npm run test:public-snapshot-import` — guard import dan manifest 14 artikel / 2 pengumuman / 11 kategori.
 - `npm run test:editorial:outbox-cron` — scheduler dipin kepada project staging/production dan fail-closed jika host/project/secret tidak sepadan.
+- `npm run typecheck` — lulus.
 
 PGlite tidak menjalankan katalog event-trigger PostgreSQL. Ujian mengesahkan kandungan preflight secara statik; migration live akan memeriksa hash, owner, search_path dan ACL event trigger sebelum mencipta objek.
 
