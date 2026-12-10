@@ -32,7 +32,7 @@ assert.match(route, /editorial_complaint_notification_outbox/);
 assert.match(route, /claim_editorial_complaint_notification_outbox/);
 assert.match(route, /sendComplaintNotification/);
 assert.match(route, /bbk-complaint-notification-/);
-assert.match(route, /if \\(scopedInvitationId === null\\)/, 'complaint notifications run only in unscoped cron drains');
+assert.match(route, /if \(scopedInvitationId === null\)/, 'complaint notifications run only in unscoped cron drains');
 const provisioner = await readFile(new URL('./provision-editorial-staging-acceptance.mjs', import.meta.url), 'utf8');
 assert.match(provisioner, /async function outbox\(invitationId\)/);
 assert.match(provisioner, /'x-bbk-editorial-outbox-invitation-id': invitationId/);
