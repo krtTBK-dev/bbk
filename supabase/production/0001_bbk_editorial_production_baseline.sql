@@ -2322,12 +2322,12 @@ $move_definers$;
 -- but their authorization guard changes from Chief-only to active editor.
 
 
--- Hardened initial Chief Editor invitation bootstrap for a fresh production install.
--- The public RPC and private implementation are already EXECUTE-granted only
--- to service_role by migration 0004. Rechecking request.jwt.claim.role inside
--- SECURITY DEFINER is redundant and brittle across PostgREST JWT claim formats;
--- the function ACL is the authorization boundary.
--- Apply only to Supabase project xoilwpfffnhzemvftwxs. Never production.
+-- Initial Chief Editor invitation bootstrap for the fresh BBK production install.
+-- This implementation is moved into bbk_internal and exposed through a
+-- service_role-only SECURITY INVOKER wrapper. The wrapper ACL is the outer
+-- authorization boundary; this SECURITY DEFINER body validates the email,
+-- invitation slot and initial-install state before queuing the invitation.
+-- Apply only through the reviewed production baseline on project mplzoqudbzrevhehghbc.
 
 
 CREATE OR REPLACE FUNCTION bbk_internal.bbk_invite_initial_chief(p_email text)
