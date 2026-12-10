@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { performEditorialOutboxOperation } from '../lib/editorial/auth-outbox-operation.ts';
+import { isConfirmedProviderRejection, performEditorialOutboxOperation } from '../lib/editorial/auth-outbox-operation.ts';
 import { applyOutboxInvitationScope, parseOutboxInvitationScope } from '../lib/editorial/outbox-scope.mjs';
 import { EmailDeliveryError, EmailProviderConfigurationError, createEmailSender, getEmailProviderConfiguration } from '../lib/editorial/email-provider.ts';
+
+assert.equal(isConfirmedProviderRejection('provider_rejected_400'), true);
+assert.equal(isConfirmedProviderRejection('gmail_apps_script_rejected_400'), true);
+assert.equal(isConfirmedProviderRejection('gmail_apps_script_rejected'), true);
+assert.equal(isConfirmedProviderRejection('gmail_apps_script_http_503'), false);
+assert.equal(isConfirmedProviderRejection('auth_rejected_400'), false);
 
 const now = Date.now();
 assert.equal(parseOutboxInvitationScope(null), null);
