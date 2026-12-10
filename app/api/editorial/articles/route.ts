@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { toEditorialArticlePayload } from '@/lib/editorial/article-projection';
+import { toEditorialArticlePayload, toEditorialArticleRpcPayload } from '@/lib/editorial/article-projection';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
@@ -50,7 +50,8 @@ export async function PUT(request: Request) {
   if (!outcome.ok || !outcome.data) {
     return NextResponse.json({ error: 'Pangkalan data editorial gagal menyimpan artikel dan semakan; tiada perubahan disahkan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
-  return NextResponse.json({ article: outcome.data as Article, code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
+  const articlePayload = toEditorialArticleRpcPayload(outcome.data) as Article;
+  return NextResponse.json({ article: articlePayload, code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 /** Soft-delete hides the article but preserves its row and immutable audit event. */
