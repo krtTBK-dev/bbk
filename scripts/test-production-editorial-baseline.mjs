@@ -58,6 +58,9 @@ try {
     SET ROLE supabase_storage_admin;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
   `);
+  await db.exec('RESET ROLE');
+  const fixtureRole = (await db.query('SELECT current_user')).rows[0].current_user;
+  assert.equal(fixtureRole, 'postgres', 'production baseline is applied as the database owner');
   await db.exec(executableMigration);
 
   const requiredTables = [
