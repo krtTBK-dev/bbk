@@ -25,6 +25,7 @@
     "test:api": "playwright test e2e/public-portal.spec.ts --grep=\"anonymous users\"",
     "test:e2e:local-editor": "node scripts/run-local-editor-e2e.mjs",
     "test:e2e:staging-editor": "node scripts/run-editorial-staging-e2e.mjs",
+    "test:editorial:staging-recovery-snapshot": "node scripts/test-editorial-staging-recovery-snapshot.mjs",
     "test:editorial:storage-integration": "node scripts/test-editorial-storage-integration.mjs",
     "test:editorial:rbac:concurrency": "bash scripts/test-editorial-rbac-concurrency.sh",
     "test:editorial:rbac:migration": "node scripts/test-editorial-rbac-migration.mjs",
