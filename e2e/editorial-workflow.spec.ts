@@ -198,6 +198,35 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page.getByText('Tetapan penerbitan disimpan dalam Supabase.')).toBeVisible();
     console.log('E2E CHECKPOINT: portal settings save/restore passed');
 
+    const homepageLayoutLoad = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'GET',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Muka hadapan', exact: true }).click();
+    const homepageLayoutResponse = await homepageLayoutLoad;
+    expect(homepageLayoutResponse.ok()).toBeTruthy();
+    await expect(page.getByRole('heading', { name: 'Pengurus visual muka hadapan' })).toBeVisible();
+    const homepageLayoutSave = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'PUT',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Simpan & terbitkan susun atur' }).click();
+    const homepageLayoutSaved = await homepageLayoutSave;
+    expect(homepageLayoutSaved.ok()).toBeTruthy();
+    const homepageLayoutResult = await homepageLayoutSaved.json() as { code?: string; sections?: unknown[] };
+    expect(homepageLayoutResult.code).toBe('SAVED');
+    expect(homepageLayoutResult.sections).toHaveLength(21);
+    await expect(page.getByText('Susun atur muka hadapan berjaya disimpan dan diterbitkan.')).toBeVisible();
+    await page.reload();
+    const homepageLayoutReload = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'GET',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Muka hadapan', exact: true }).click();
+    expect((await homepageLayoutReload).ok()).toBeTruthy();
+    await expect(page.getByRole('heading', { name: 'Pengurus visual muka hadapan' })).toBeVisible();
+    console.log('E2E CHECKPOINT: homepage visual layout load/save/reload passed');
+
     const announcementText = `BBK E2E Announcement ${runId}`;
     await page.getByLabel('Teks pengumuman').fill(announcementText);
     const announcementCreate = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
@@ -451,15 +480,48 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await retractRow.getByRole('button', { name: 'Tarik balik' }).click();
     const retractDialog = page.getByRole('dialog');
     await retractDialog.getByLabel('Alasan penarikan balik (wajib)').fill('Pembersihan ujian penerimaan bukan editorial.');
+    const retractResponsePromise = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT',
+      { timeout: 30000 },
+    );
     await retractDialog.getByRole('button', { name: 'Tarik balik' }).click();
+    const retractResponse = await retractResponsePromise;
+    const retractResult = await retractResponse.json().catch(() => null);
+    console.log('E2E RETRACT RESPONSE:', JSON.stringify({
+      status: retractResponse.status(),
+      code: retractResult?.code ?? null,
+      articleStatus: retractResult?.article?.status ?? null,
+    }));
+    expect(retractResponse.ok()).toBeTruthy();
+    expect(retractResult?.code).toBe('SAVED');
+    expect(retractResult?.article?.status).toBe('retracted');
+    await expect(retractDialog).toBeHidden();
     const anonymousAfterRetract = await browser.newContext({ baseURL: targetAppUrl.origin });
     const withdrawnPage = await anonymousAfterRetract.newPage();
     const withdrawnArticlesPromise = withdrawnPage.waitForResponse(
       (response) => new URL(response.url()).pathname === '/api/editorial/articles',
       { timeout: 30000 },
     );
-    await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    expect((await withdrawnArticlesPromise).ok()).toBeTruthy();
+    const withdrawnPageErrors: string[] = [];
+    withdrawnPage.on('pageerror', (error) => withdrawnPageErrors.push(error.message));
+    const withdrawnResponse = await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    const withdrawnArticlesResponse = await withdrawnArticlesPromise;
+    const withdrawnPayload = await withdrawnArticlesResponse.json().catch(() => null);
+    const withdrawnProbe = withdrawnPayload?.articles?.find((item: { slug?: string }) => item.slug === articleSlug);
+    await withdrawnPage.waitForTimeout(1000);
+    console.log('E2E WITHDRAWN PAGE:', JSON.stringify({
+      pageStatus: withdrawnResponse?.status() ?? null,
+      articlesStatus: withdrawnArticlesResponse.status(),
+      source: withdrawnPayload?.source ?? null,
+      articleCount: withdrawnPayload?.articles?.length ?? null,
+      targetStillPublic: Boolean(withdrawnProbe),
+      targetStatus: withdrawnProbe?.status ?? null,
+      headings: await withdrawnPage.locator('h1').allTextContents(),
+      bodyText: (await withdrawnPage.locator('body').innerText()).slice(0, 800),
+      pageErrors: withdrawnPageErrors,
+    }));
+    expect(withdrawnArticlesResponse.ok()).toBeTruthy();
+    expect(withdrawnProbe).toBeUndefined();
     await expect(withdrawnPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible({ timeout: 30000 });
     await anonymousAfterRetract.close();
 
