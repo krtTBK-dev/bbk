@@ -1,4 +1,4 @@
-name: BBK public portal production deploy
+name: BBK editorial production deploy
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       change_reference:
-        description: "Short owner release note"
+        description: "Approved release/change reference"
         required: true
         type: string
 
@@ -20,20 +20,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy-public-portal:
-    if: github.ref == 'refs/heads/arena/645367b9-bbk' && inputs.confirmation == 'BBK-PRODUCTION-DEPLOY'
+  deploy-editorial-portal:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'BBK-PRODUCTION-DEPLOY'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     environment: bbk-production
     env:
       BBK_PRODUCTION_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+      BBK_PRODUCTION_APP_HOST: bbk.krtbukitkepayang.workers.dev
+      BBK_PRODUCTION_SUPABASE_URL: https://mplzoqudbzrevhehghbc.supabase.co
       BBK_RELEASE_CHANGE_REFERENCE: ${{ inputs.change_reference }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
       NEXT_PUBLIC_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+      NEXT_PUBLIC_SUPABASE_URL: https://mplzoqudbzrevhehghbc.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.BBK_PRODUCTION_SUPABASE_ANON_KEY }}
       NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BBK_PRODUCTION_SUPABASE_SERVICE_ROLE_KEY }}
+      BBK_EDITORIAL_OUTBOX_SECRET: ${{ secrets.BBK_PRODUCTION_EDITORIAL_OUTBOX_SECRET }}
+      BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET: ${{ secrets.BBK_PRODUCTION_INITIAL_CHIEF_BOOTSTRAP_SECRET }}
+      BBK_GMAIL_APPS_SCRIPT_URL: ${{ secrets.BBK_PRODUCTION_GMAIL_APPS_SCRIPT_URL }}
+      BBK_GMAIL_APPS_SCRIPT_SECRET: ${{ secrets.BBK_PRODUCTION_GMAIL_APPS_SCRIPT_SECRET }}
+      BBK_EMAIL_PROVIDER: apps_script_gmail
+      BBK_DEPLOYMENT_ENVIRONMENT: production
     steps:
-      - name: Checkout the owner-approved public portal commit
+      - name: Checkout the owner-approved main commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -42,41 +53,99 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Verify the exact public production target
+      - name: Validate release confirmation, pinned targets and required secrets
         shell: bash
         run: |
           set -euo pipefail
+          set +x
           test -n "$BBK_RELEASE_CHANGE_REFERENCE"
-          test -n "$CLOUDFLARE_API_TOKEN"
-          test -n "$CLOUDFLARE_ACCOUNT_ID"
           test "$BBK_PRODUCTION_SITE_URL" = 'https://bbk.krtbukitkepayang.workers.dev'
+          test "$BBK_PRODUCTION_APP_HOST" = 'bbk.krtbukitkepayang.workers.dev'
+          test "$BBK_PRODUCTION_SUPABASE_URL" = 'https://mplzoqudbzrevhehghbc.supabase.co'
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY BBK_EDITORIAL_OUTBOX_SECRET BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET BBK_GMAIL_APPS_SCRIPT_URL BBK_GMAIL_APPS_SCRIPT_SECRET; do
+            value="${!name:-}"
+            if [ -z "$value" ]; then echo "Missing required production secret: $name" >&2; exit 1; fi
+          done
+          test "${#BBK_EDITORIAL_OUTBOX_SECRET}" -ge 32
+          test "${#BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET}" -ge 32
+          test "${#BBK_GMAIL_APPS_SCRIPT_SECRET}" -ge 32
+          node -e "const u=new URL(process.env.BBK_GMAIL_APPS_SCRIPT_URL);if(u.protocol!=='https:'||u.hostname!=='script.google.com'||!/^\\/macros\\/s\\/[A-Za-z0-9_-]+\\/exec$/.test(u.pathname)||u.search||u.hash)process.exit(1)"
       - run: npm ci
-      - name: Verify public-only release contract
-        run: npm run test:public-only-release
-      - name: Typecheck and build the static public Worker
-        run: |
-          npm run typecheck
-          npm run build:cloudflare
-      - name: Deploy only the public Worker named bbk
+      - name: Run production code and migration unit gates
         shell: bash
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          npm run test:migration
+          npm run test:editorial:rbac:migration
+          npm run test:editorial:validation
+          npm run test:editorial:rpc
+          npm run test:editorial:auth-outbox
+          npm run test:editorial:outbox-cron
+          npm run test:editorial:media-replacement
+          npm run test:editorial:runtime-identity
+      - name: Verify production Supabase schema and seeded public content before deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api="$BBK_PRODUCTION_SUPABASE_URL/rest/v1"
+          service_headers=(-H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY")
+          public_headers=(-H "apikey: $NEXT_PUBLIC_SUPABASE_ANON_KEY" -H "Authorization: Bearer $NEXT_PUBLIC_SUPABASE_ANON_KEY")
+          check_service_table() {
+            local table="$1"
+            curl --fail --silent --show-error "${api}/${table}?select=*&limit=0" "${service_headers[@]}" --output /dev/null
+          }
+          for table in editorial_roles editorial_profiles editorial_invitations editorial_journalist_slots editorial_auth_outbox editorial_role_audit editorial_articles editorial_reviews editorial_categories editorial_site_content editorial_media editorial_complaints editorial_complaint_communications editorial_homepage_layout; do
+            check_service_table "$table"
+          done
+          articles="$(curl --fail --silent --show-error "${api}/public_editorial_articles?select=id,slug&limit=50" "${public_headers[@]}")"
+          node -e "const a=JSON.parse(process.argv[1]);if(!Array.isArray(a)||a.length<14)process.exit(1)" "$articles"
+          curl --fail --silent --show-error "${api}/public_editorial_categories?select=id&limit=50" "${public_headers[@]}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);if(!Array.isArray(a)||a.length<11)process.exit(1)})"
+          curl --fail --silent --show-error "${api}/public_site_content?select=id&limit=1" "${public_headers[@]}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);if(!Array.isArray(a)||a.length!==1)process.exit(1)})"
+          curl --fail --silent --show-error "$BBK_PRODUCTION_SUPABASE_URL/storage/v1/bucket/newsroom-media" "${service_headers[@]}" --output /dev/null
+      - name: Build editorial Cloudflare Worker
+        env:
+          BBK_EDITORIAL_RBAC_V2: "true"
+          SUPABASE_MEDIA_BUCKET: newsroom-media
+        run: npm run build:cloudflare
+      - name: Deploy only the approved production Worker named bbk
+        shell: bash
+        env:
+          BBK_EDITORIAL_RBAC_V2: "true"
+          SUPABASE_MEDIA_BUCKET: newsroom-media
         run: |
           set -euo pipefail
           set +x
           npx wrangler deploy --config cloudflare/wrangler.production.jsonc \
             --var "NEXT_PUBLIC_SITE_URL:$BBK_PRODUCTION_SITE_URL" \
+            --var "NEXT_PUBLIC_SUPABASE_URL:$BBK_PRODUCTION_SUPABASE_URL" \
             --var "NEXT_PUBLIC_BUILD_ID:$GITHUB_SHA" \
             --var 'BBK_DEPLOYMENT_ENVIRONMENT:production' \
-            --var 'BBK_WORKER_TARGET_NAME:bbk'
-      - name: Anonymous production smoke checks
+            --var 'BBK_WORKER_TARGET_NAME:bbk' \
+            --var 'BBK_EDITORIAL_RBAC_V2:true' \
+            --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
+      - name: Install production-only Worker secrets
         shell: bash
         run: |
           set -euo pipefail
-          homepage="$(curl --fail --silent --show-error "$BBK_PRODUCTION_SITE_URL/")"
-          printf '%s' "$homepage" | grep -qi 'Bukit Kepayang'
-          for path in /arkib /galeri /polisi-editorial /berita/bukit-kepayang-khazanah-hijau-di-tengah-pembangunan; do
-            curl --fail --silent --show-error --output /dev/null "$BBK_PRODUCTION_SITE_URL$path"
+          set +x
+          for name in NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY BBK_EDITORIAL_OUTBOX_SECRET BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET BBK_EMAIL_PROVIDER BBK_GMAIL_APPS_SCRIPT_URL BBK_GMAIL_APPS_SCRIPT_SECRET; do
+            value="${!name:-}"
+            if [ -z "$value" ]; then echo "Missing required Worker secret: $name" >&2; exit 1; fi
+            printf '%s' "$value" | npx wrangler secret put "$name" --config cloudflare/wrangler.production.jsonc
           done
-          for path in /admin /login /onboarding /journalist; do
-            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$BBK_PRODUCTION_SITE_URL$path")"
-            test "$code" = '404'
+      - name: Anonymous production portal and API smoke checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$BBK_PRODUCTION_SITE_URL"
+          homepage="$(curl --fail --silent --show-error "$base/")"
+          printf '%s' "$homepage" | grep -qi 'Bukit Kepayang'
+          for path in /arkib /galeri /polisi-editorial /aduan /login /berita/kepayang-fc-tewaskan-tmg-fc-4-3-perlawanan-persahabatan-disember-2026; do
+            curl --fail --silent --show-error --output /dev/null "$base$path"
+          done
+          curl --fail --silent --show-error "$base/api/editorial/articles" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!Array.isArray(v.articles)||v.articles.length<14)process.exit(1)})"
+          for path in /api/editorial/site-content /api/editorial/categories; do
+            curl --fail --silent --show-error --output /dev/null "$base$path"
           done
