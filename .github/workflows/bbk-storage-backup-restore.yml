@@ -1,0 +1,108 @@
+name: BBK manual Storage backup and local restore
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Taip tepat: BBK-STORAGE-READONLY-BACKUP-LOCAL-RESTORE"
+        required: true
+        type: string
+      change_reference:
+        description: "Rujukan change approval / tiket operasi untuk audit trail"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-storage-backup-restore
+  cancel-in-progress: false
+
+jobs:
+  backup-and-local-restore:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'BBK-STORAGE-READONLY-BACKUP-LOCAL-RESTORE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment:
+      name: bbk-storage-backup-restore-approval
+    env:
+      BBK_PROJECT_REF: ${{ vars.BBK_PROJECT_REF }}
+      BBK_STORAGE_SUPABASE_URL: ${{ vars.BBK_STORAGE_SUPABASE_URL }}
+      BBK_STORAGE_BACKUP_EMAIL: ${{ vars.BBK_STORAGE_BACKUP_EMAIL }}
+      BBK_BACKUP_AGE_RECIPIENT: ${{ vars.BBK_BACKUP_AGE_RECIPIENT }}
+      BBK_STORAGE_WORK_ROOT: ${{ runner.temp }}/bbk-storage-backup-${{ github.run_id }}
+      BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-storage-local-${{ github.run_id }}
+    steps:
+      - name: Checkout reviewed main revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate manual approval inputs and environment configuration
+        shell: bash
+        env:
+          CHANGE_REFERENCE: ${{ inputs.change_reference }}
+          CONFIRMATION_INPUT: ${{ inputs.confirmation }}
+          BBK_SUPABASE_DB_URL: ${{ secrets.BBK_SUPABASE_DB_URL }}
+          BBK_SUPABASE_ANON_KEY: ${{ secrets.BBK_SUPABASE_ANON_KEY }}
+          BBK_STORAGE_BACKUP_PASSWORD: ${{ secrets.BBK_STORAGE_BACKUP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$CONFIRMATION_INPUT" == "BBK-STORAGE-READONLY-BACKUP-LOCAL-RESTORE" ]]
+          [[ -n "$CHANGE_REFERENCE" && "$CHANGE_REFERENCE" != *$'\n'* ]]
+          [[ "$BBK_PROJECT_REF" == "mplzoqudbzrevhehghbc" ]]
+          [[ "$BBK_STORAGE_SUPABASE_URL" == "https://mplzoqudbzrevhehghbc.supabase.co" ]]
+          [[ -n "$BBK_STORAGE_BACKUP_EMAIL" ]]
+          [[ -n "$BBK_SUPABASE_DB_URL" && -n "$BBK_SUPABASE_ANON_KEY" ]]
+          [[ -n "$BBK_STORAGE_BACKUP_PASSWORD" ]]
+          [[ "$BBK_BACKUP_AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]]
+          printf 'Manual confirmation and required variables/secrets are present; no credential is displayed.\n'
+
+      - name: Install PostgreSQL client, age and local runtime tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age postgresql-client python3
+          npm ci
+          npx supabase --version
+          age --version
+          psql --version
+          docker version --format '{{.Server.Version}}'
+
+      - name: Back up production media read-only and restore to Local Stack
+        shell: bash
+        env:
+          BBK_SUPABASE_DB_URL: ${{ secrets.BBK_SUPABASE_DB_URL }}
+          BBK_SUPABASE_ANON_KEY: ${{ secrets.BBK_SUPABASE_ANON_KEY }}
+          BBK_STORAGE_BACKUP_PASSWORD: ${{ secrets.BBK_STORAGE_BACKUP_PASSWORD }}
+        run: bash scripts/ci/run-bbk-storage-backup-restore.sh
+
+      - name: Upload encrypted Storage backup and safe result summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bbk-storage-backup-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/bbk-storage-backup-${{ github.run_id }}/encrypted/*.age
+            ${{ runner.temp }}/bbk-storage-backup-${{ github.run_id }}/encrypted/*.sha256
+            ${{ runner.temp }}/bbk-storage-backup-${{ github.run_id }}/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+          compression-level: 0
+          include-hidden-files: false
+
+      - name: Remove runner-local work directories
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          cleanup_status=0
+          if ! rm -rf "$BBK_STORAGE_WORK_ROOT" "$BBK_LOCAL_PROJECT_DIR"; then
+            printf 'Warning: could not remove one or more temporary backup/restore directories.\n' >&2
+            cleanup_status=1
+          fi
+          exit "$cleanup_status"
