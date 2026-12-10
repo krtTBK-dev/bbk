@@ -135,6 +135,10 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     ).toBeTruthy();
     expect(profileSaveBody.code).toBe('SAVED');
     expect(profileSaveBody.profile?.displayName).toBe(testDisplayName);
+    const profileReadback = await page.request.get('/api/editorial/profile', { headers: { 'cache-control': 'no-cache' } });
+    expect(profileReadback.ok()).toBeTruthy();
+    const profileReadbackBody = await profileReadback.json() as { profile?: { displayName?: string } };
+    expect(profileReadbackBody.profile?.displayName).toBe(testDisplayName);
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
     await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
     await displayNameField.fill(originalDisplayName);
