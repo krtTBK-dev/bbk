@@ -10,6 +10,23 @@ Domain produksi yang dikenal pasti oleh aplikasi ialah `bbk.krtbukitkepayang.wor
 
 **GO** hanya jika CTO menerima aktivasi langsung tanpa staging, named operator dan maintenance window direkod, backup + pemulihan benar-benar tersedia, hash SQL tepat, semua preflight menunjukkan baseline fresh yang dijangka, finding RLS difahami/ditutup, dan akaun/editorial release diluluskan. **NO-GO** jika keadaan drift, bucket `newsroom-media` atau objek bernama sama wujud, migration/objek editorial sedia ada, function/event trigger tak sepadan, backup tiada/tidak boleh dipulihkan, hash salah, atau Security Advisor menunjukkan finding baharu/tidak difahami. Jangan cuba “sesuaikan” baseline pada data sedia ada.
 
+## 0A. Preflight baca sahaja yang disahkan pada 10 Disember 2026
+
+Pemeriksaan melalui Supabase Management/SQL connector pada project ref tepat `mplzoqudbzrevhehghbc` mengesahkan:
+
+- Project `ACTIVE_HEALTHY`, PostgreSQL 17.
+- `public` mempunyai **0** relasi aplikasi; migration history mempunyai **0** rekod.
+- `auth.users` mempunyai **0** akaun.
+- Bucket `newsroom-media` tidak wujud; objek dalam bucket itu **0**.
+- Event trigger `ensure_rls` wujud, enabled (`O`), owner `postgres`, tags `CREATE TABLE`, `CREATE TABLE AS`, `SELECT INTO`, menunjuk satu fungsi `public.rls_auto_enable()`.
+- Fungsi tersebut ialah `SECURITY DEFINER`, owner `postgres`, `search_path=pg_catalog`; effective EXECUTE hanya untuk `postgres`, bukan `anon`, `authenticated` atau `service_role`. Body yang diperiksa menggunakan `INTO STRICT`, mengesahkan RLS selepas ALTER TABLE dan tidak menelan ralat.
+- MD5 `prosrc` semasa ialah `23eb07c247315e6487a266866af55de5`. Ini **tidak sepadan** dengan precondition `c44fb229ea8a6b0afd04a0a33261c16c` dalam `candidates/rls_auto_enable_fail_closed.sql`. Oleh itu, **jangan jalankan candidate remediation itu** pada state semasa. Fungsi live sudah memenuhi postcondition ACL/strictness yang diperiksa; sebarang perubahan lanjut memerlukan audit dan candidate baharu yang hash-tepat.
+- Supabase Security Advisor API memulangkan `lints: []` pada masa pemeriksaan. Ini bukan pengganti refresh dan pengesahan Security Advisor UI yang ditetapkan di Gate 3.
+
+Pemeriksaan ini ialah SELECT/read-only sahaja. Tiada migration, Auth setting, bucket, role, Worker atau deployment production diubah. Snapshot ini perlu diulang dalam change window.
+
+**Keputusan semasa: NO-GO untuk migration/deployment production.** Bukti backup database yang boleh dipulihkan, backup bytes Storage, Auth configuration, hostname kanonik dan Security Advisor UI belum disahkan. Ketiadaan jadual dan akaun tidak menghapuskan keperluan backup/restore proof.
+
 ## Artefak dan hash yang mesti disemak semula pada hari perubahan
 
 Semua laluan relatif kepada root repo dan byte tepat mesti disalin ke change record yang dilindungi:
