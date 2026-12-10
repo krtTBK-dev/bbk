@@ -729,7 +729,7 @@ GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
 -- storage.objects is owned by Supabase's supabase_storage_admin role.
 -- The project migration role must not alter that platform-owned ACL or create
 -- Storage policies inside this schema transaction. RLS remains enabled and
--- default-deny until the operator installs the exact four policies from
+-- default-deny until the operator installs the exact five policies from
 -- supabase/production/0001_storage_policies_dashboard.sql through:
 --   Supabase Dashboard -> Storage -> Policies -> storage.objects
 -- Required policy names and access boundary:
@@ -737,9 +737,11 @@ GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
 --   bbk_newsroom_media_editor_insert: INSERT TO authenticated; bucket + editor + owner.
 --   bbk_newsroom_media_editor_update: UPDATE TO authenticated; bucket + editor in USING and WITH CHECK.
 --   bbk_newsroom_media_editor_delete: DELETE TO authenticated; bucket + editor.
--- All use public.is_bbk_editor(); no anonymous Storage policy is authorized.
--- Do not run CREATE POLICY as postgres or add a fifth policy. The server-only
--- public.bbk_storage_policy_ready() RPC verifies the exact final policy set.
+--   bbk_newsroom_media_backup_list: SELECT TO authenticated; object.list only; bucket + server-set app_metadata claim + non-anonymous JWT.
+-- The four editor policies use public.is_bbk_editor(); the backup identity can
+-- only enumerate newsroom-media metadata. It receives no write policy.
+-- No anonymous listing is authorized. The server-only
+-- public.bbk_storage_policy_ready() RPC verifies the exact final five-policy set.
 DO $storage_platform_preflight$
 BEGIN
   IF NOT EXISTS (
@@ -2743,20 +2745,20 @@ WHERE NOT EXISTS (
 
 
 -- Service-role-only readiness probe. Deployment must refuse to go live until
--- all four reviewed Storage policies exist with the expected role/command and
+-- all five reviewed Storage policies exist with the expected role/command and
 -- editor/owner predicates. The function never changes Storage ownership/ACLs.
 CREATE FUNCTION public.bbk_storage_policy_ready()
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog
 AS $function$
   SELECT
   (
-    SELECT pg_catalog.count(*) = 4
+    SELECT pg_catalog.count(*) = 5
     FROM pg_catalog.pg_policies AS all_policies
     WHERE all_policies.schemaname='storage'
       AND all_policies.tablename='objects'
   )
   AND (
-    SELECT pg_catalog.count(*) = 4
+    SELECT pg_catalog.count(*) = 5
        AND COALESCE(pg_catalog.bool_and(
          p.permissive='PERMISSIVE'
          AND p.roles=ARRAY['authenticated']::name[]
@@ -2783,6 +2785,16 @@ AS $function$
              AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
              AND p.qual LIKE '%is_bbk_editor%'
              AND p.with_check IS NULL
+           WHEN 'bbk_newsroom_media_backup_list' THEN
+             p.cmd='SELECT'
+             AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.qual LIKE '%allow_only_operation%'
+             AND p.qual LIKE '%object.list%'
+             AND p.qual LIKE '%bbk_storage_backup%'
+             AND p.qual LIKE '%auth.jwt%'
+             AND p.qual LIKE '%auth.uid%'
+             AND p.qual LIKE '%is_anonymous%'
+             AND p.with_check IS NULL
            ELSE false
          END
        ), false)
@@ -2790,7 +2802,8 @@ AS $function$
     WHERE p.schemaname='storage' AND p.tablename='objects'
       AND p.policyname IN (
         'bbk_newsroom_media_editor_select','bbk_newsroom_media_editor_insert',
-        'bbk_newsroom_media_editor_update','bbk_newsroom_media_editor_delete'
+        'bbk_newsroom_media_editor_update','bbk_newsroom_media_editor_delete',
+        'bbk_newsroom_media_backup_list'
       )
   );
 $function$;
