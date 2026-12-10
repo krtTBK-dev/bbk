@@ -29,10 +29,10 @@ BEGIN
     RAISE EXCEPTION 'Current postgres role cannot create a BYPASSRLS login; stop without using a superuser escalation';
   END IF;
 
-  IF NOT pg_catalog.has_table_privilege(current_user, 'auth.users', 'SELECT WITH GRANT OPTION')
-     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.buckets', 'SELECT WITH GRANT OPTION')
-     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.objects', 'SELECT WITH GRANT OPTION') THEN
-    RAISE EXCEPTION 'postgres lacks grant-option SELECT on managed preflight tables; stop and request Supabase platform support';
+  IF NOT pg_catalog.has_table_privilege(current_user, 'auth.users', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.buckets', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.objects', 'SELECT') THEN
+    RAISE EXCEPTION 'postgres cannot read one or more managed tables needed by the SECURITY DEFINER inventory function';
   END IF;
 END;
 $guard$;
@@ -50,12 +50,13 @@ CREATE ROLE bbk_backup_reader
 
 GRANT CONNECT ON DATABASE postgres TO bbk_backup_reader;
 
-GRANT USAGE ON SCHEMA public, auth, storage TO bbk_backup_reader;
+-- Direct access is limited to the BBK application schemas. Do not request
+-- USAGE/SELECT on Supabase-managed auth/storage schemas: postgres does not own
+-- their ACLs. A narrowly scoped SECURITY DEFINER inventory function handles
+-- the exact empty-state counts instead.
+GRANT USAGE ON SCHEMA public TO bbk_backup_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO bbk_backup_reader;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO bbk_backup_reader;
-
-GRANT SELECT ON TABLE auth.users TO bbk_backup_reader;
-GRANT SELECT ON TABLE storage.buckets, storage.objects TO bbk_backup_reader;
 
 -- If the principal is provisioned after the BBK baseline exists, grant it
 -- access to the current private application schemas as well. If provisioned
@@ -72,6 +73,10 @@ BEGIN
     EXECUTE 'GRANT USAGE ON SCHEMA bbk_public_projection TO bbk_backup_reader';
     EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA bbk_public_projection TO bbk_backup_reader';
     EXECUTE 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA bbk_public_projection TO bbk_backup_reader';
+  END IF;
+  IF pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()') IS NOT NULL THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION bbk_internal.bbk_backup_platform_inventory() TO bbk_backup_reader';
   END IF;
 END;
 $private_backup_reader_access$;
@@ -129,9 +134,26 @@ BEGIN
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
       AND p.prosecdef
+      AND p.oid <> pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()')
       AND pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE')
   ) THEN
-    RAISE EXCEPTION 'backup-reader can execute a BBK SECURITY DEFINER function';
+    RAISE EXCEPTION 'backup-reader can execute an unapproved BBK SECURITY DEFINER function';
+  END IF;
+
+  IF pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()') IS NOT NULL THEN
+    IF NOT pg_catalog.has_function_privilege(r.oid, 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
+       OR pg_catalog.has_function_privilege('anon', 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
+       OR pg_catalog.has_function_privilege('authenticated', 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
+       OR pg_catalog.has_function_privilege('service_role', 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
+       OR NOT (
+         SELECT p.prosecdef
+                AND p.proowner = 'postgres'::regrole
+                AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+         FROM pg_catalog.pg_proc p
+         WHERE p.oid = 'bbk_internal.bbk_backup_platform_inventory()'::regprocedure
+       ) THEN
+      RAISE EXCEPTION 'platform inventory function owner/search_path/SECURITY DEFINER/EXECUTE ACL is not restricted to backup reader';
+    END IF;
   END IF;
 
   IF EXISTS (
