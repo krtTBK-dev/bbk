@@ -13,6 +13,7 @@ on:
       - 'scripts/test-editorial-rbac-migration.mjs'
       - 'scripts/test-staging-migration-chain.mjs'
       - 'scripts/test-staging-fk-index-migration.mjs'
+      - 'scripts/provision-editorial-staging-acceptance.mjs'
       - 'supabase/staging/**'
   pull_request:
     paths:
@@ -24,6 +25,7 @@ on:
       - 'scripts/test-editorial-rbac-migration.mjs'
       - 'scripts/test-staging-migration-chain.mjs'
       - 'scripts/test-staging-fk-index-migration.mjs'
+      - 'scripts/provision-editorial-staging-acceptance.mjs'
       - 'supabase/staging/**'
 
 permissions:
@@ -48,6 +50,8 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Syntax-check staging acceptance provisioner
+        run: node --check scripts/provision-editorial-staging-acceptance.mjs
       - name: Verify all applied migration sources and the pending index migration
         run: npm run test:staging:migration-chain
       - name: Rehearse the additive FK supporting-index migration locally
