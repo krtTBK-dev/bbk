@@ -118,11 +118,42 @@ fi
   exit 2
 }
 
+# Parse the secret URI from the environment, never from a command-line argument.
+# The password is written only to a mode-0600 .pgpass file on the ephemeral runner.
+python3 - "$LOCAL_DIR/remote.pgpass" "$LOCAL_DIR/remote.pg.env" <<'PY'
+import os, pathlib, shlex, sys
+from urllib.parse import urlsplit, unquote, parse_qs
+u = urlsplit(os.environ['BBK_SUPABASE_DB_URL'])
+def esc(v):
+    return v.replace('\\', '\\\\').replace(':', '\\:')
+pgpass_line = ':'.join(esc(v) for v in [
+    u.hostname or '', str(u.port or 5432), unquote((u.path or '/postgres').lstrip('/')),
+    unquote(u.username or ''), unquote(u.password or '')
+])
+pass_file = pathlib.Path(sys.argv[1])
+pass_file.write_text(pgpass_line + '\n')
+pass_file.chmod(0o600)
+values = {
+    'PGHOST': u.hostname or '',
+    'PGPORT': str(u.port or 5432),
+    'PGUSER': unquote(u.username or ''),
+    'PGDATABASE': unquote((u.path or '/postgres').lstrip('/')),
+    'PGSSLMODE': parse_qs(u.query).get('sslmode', ['require'])[0],
+}
+env_file = pathlib.Path(sys.argv[2])
+env_file.write_text('\n'.join(f'{key}={shlex.quote(value)}' for key, value in values.items()) + '\n')
+env_file.chmod(0o600)
+PY
+set -a
+source "$LOCAL_DIR/remote.pg.env"
+set +a
+export PGPASSFILE="$LOCAL_DIR/remote.pgpass"
+
 # Defense in depth: BYPASSRLS is required for complete logical reads, but this
 # principal has no write/create/ownership/role-membership capability. Every
 # remote libpq transaction is forced read-only. pg_dump runs without --role.
 export PGOPTIONS='-c default_transaction_read_only=on'
-if ! psql "$BBK_SUPABASE_DB_URL" -X -q -v ON_ERROR_STOP=1 \
+if ! psql --no-password -X -q -v ON_ERROR_STOP=1 \
     -f "$GITHUB_WORKSPACE/scripts/ci/assert-bbk-backup-reader.sql" > /dev/null 2> "$LOG_DIR/readonly-role-guard.log"; then
   printf 'Database login failed the read-only role guard; raw database error was suppressed.\n' >&2
   exit 3
@@ -195,7 +226,7 @@ SQL
 
 # Source preflight reads catalog metadata plus exact counts from platform-managed
 # tables. BYPASSRLS is required so RLS-filtered rows cannot appear as false zero.
-if ! psql "$BBK_SUPABASE_DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 \
+if ! psql --no-password -X -A -t -q -v ON_ERROR_STOP=1 \
     -f "$AUDIT_SQL" > "$RAW_DIR/source-audit-before.json" 2> "$LOG_DIR/source-audit-before.log"; then
   mark_failed audit
   write_result
@@ -244,36 +275,6 @@ else
   exit 14
 fi
 
-# Supabase CLI's stock db dump forces --role postgres. Use a PostgreSQL 17.12
-# pg_dump client directly instead. It is pinned to the BBK application schema
-# allowlist; managed auth/storage/extension schemas are not part of this dump.
-python3 - "$BBK_SUPABASE_DB_URL" "$LOCAL_DIR/remote.pgpass" "$LOCAL_DIR/remote.pg.env" <<'PY'
-import pathlib, shlex, sys
-from urllib.parse import urlsplit, unquote, parse_qs
-u = urlsplit(sys.argv[1])
-def esc(v):
-    return v.replace('\\', '\\\\').replace(':', '\\:')
-pgpass_line = ':'.join(esc(v) for v in [
-    u.hostname or '', str(u.port or 5432), unquote((u.path or '/postgres').lstrip('/')),
-    unquote(u.username or ''), unquote(u.password or '')
-])
-pass_file = pathlib.Path(sys.argv[2])
-pass_file.write_text(pgpass_line + '\n')
-pass_file.chmod(0o600)
-values = {
-    'PGHOST': u.hostname or '',
-    'PGPORT': str(u.port or 5432),
-    'PGUSER': unquote(u.username or ''),
-    'PGDATABASE': unquote((u.path or '/postgres').lstrip('/')),
-    'PGSSLMODE': parse_qs(u.query).get('sslmode', ['require'])[0],
-}
-env_file = pathlib.Path(sys.argv[3])
-env_file.write_text('\n'.join(f'{key}={shlex.quote(value)}' for key, value in values.items()) + '\n')
-env_file.chmod(0o600)
-PY
-set -a
-source "$LOCAL_DIR/remote.pg.env"
-set +a
 if ! docker run --rm --network host --user "$(id -u):$(id -g)" \
     -v "$RAW_DIR:/backup:rw" -v "$LOCAL_DIR:/run/bbk-secrets:ro" \
     -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -e PGOPTIONS \
@@ -296,7 +297,7 @@ chmod 600 "$RAW_DIR/database.sql"
 (cd "$RAW_DIR" && sha256sum database.sql > SHA256SUMS)
 backup_status='pass_application_schema_dump_no_role_escalation'
 
-if psql "$BBK_SUPABASE_DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 \
+if psql --no-password -X -A -t -q -v ON_ERROR_STOP=1 \
     -f "$AUDIT_SQL" > "$RAW_DIR/source-audit-after.json" 2> "$LOG_DIR/source-audit-after.log" \
   && cmp -s "$RAW_DIR/source-audit-before.json" "$RAW_DIR/source-audit-after.json"; then
   audit_status='pass_source_catalog_unchanged'
