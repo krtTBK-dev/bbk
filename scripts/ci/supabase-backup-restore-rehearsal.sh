@@ -310,6 +310,12 @@ fi
 # Keep remote commands read-only; local migration rehearsal needs local write access.
 unset PGOPTIONS
 
+# Switch the password file from the remote reader to the local-only
+# postgres credential before the first Local Stack connection.
+printf '127.0.0.1:54322:postgres:postgres:postgres\n' > "$LOCAL_PGPASS"
+chmod 600 "$LOCAL_PGPASS"
+export PGPASSFILE="$LOCAL_PGPASS"
+
 # The pg_dump contains grants/default privileges referring to the source-only
 # backup principal. Create a no-login local role with the same capability flags
 # so the local restore can replay ACLs; it has no usable credential or remote link.
@@ -341,9 +347,6 @@ CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
   WHEN TAG IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
   EXECUTE FUNCTION public.rls_auto_enable();
 SQL
-printf '127.0.0.1:54322:postgres:postgres:postgres\n' > "$LOCAL_PGPASS"
-chmod 600 "$LOCAL_PGPASS"
-export PGPASSFILE="$LOCAL_PGPASS"
 if psql --host 127.0.0.1 --port 54322 --username postgres --dbname postgres \
     --single-transaction --set ON_ERROR_STOP=1 \
     --file "$RAW_DIR/database.sql" \
