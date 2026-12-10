@@ -369,7 +369,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const publicArticlesResponse = await anonymousPage.request.get('/api/editorial/articles');
     const publicArticlesPayload = await publicArticlesResponse.json().catch(() => ({})) as {
       source?: string;
-      articles?: Array<{ id: string; slug: string; title: string; status: string; publishedAt?: string }>;
+      articles?: Array<{ id: string; slug: string; title: string; status: string; publishedAt?: string; body?: string }>;
     };
     const publicProbe = publicArticlesPayload.articles?.find((item) => item.slug === articleSlug);
     console.log('E2E PUBLIC PROJECTION:', JSON.stringify({
@@ -380,6 +380,8 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       status: publicProbe?.status ?? null,
       publishedAt: publicProbe?.publishedAt ?? null,
       titleMatches: publicProbe?.title === editedTitle,
+      hasBody: typeof publicProbe?.body === 'string' && publicProbe.body.length > 0,
+      bodyLength: typeof publicProbe?.body === 'string' ? publicProbe.body.length : null,
     }));
     expect(publicArticlesResponse.ok()).toBeTruthy();
     expect(publicProbe?.status).toBe('published');
