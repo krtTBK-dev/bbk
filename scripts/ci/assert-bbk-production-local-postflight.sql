@@ -206,3 +206,17 @@ BEGIN
 END;
 $assert_storage_readiness$;
 RESET ROLE;
+
+-- Negative test: any unreviewed fifth policy must force readiness to false.
+CREATE POLICY bbk_native_unexpected_extra_policy ON storage.objects
+  FOR SELECT TO anon USING (true);
+SET ROLE service_role;
+DO $assert_storage_readiness_fails_closed$
+BEGIN
+  IF public.bbk_storage_policy_ready() IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Storage readiness accepted an unreviewed extra policy';
+  END IF;
+END;
+$assert_storage_readiness_fails_closed$;
+RESET ROLE;
+DROP POLICY bbk_native_unexpected_extra_policy ON storage.objects;
