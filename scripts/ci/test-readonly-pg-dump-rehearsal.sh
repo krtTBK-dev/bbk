@@ -79,7 +79,7 @@ CREATE ROLE bbk_creator_capability_probe
   NOLOGIN NOINHERIT CREATEROLE BYPASSRLS NOSUPERUSER NOCREATEDB NOREPLICATION;
 SET ROLE bbk_creator_capability_probe;
 CREATE ROLE bbk_child_capability_probe
-  NOLOGIN NOINHERIT NOBYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+  NOLOGIN NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
 RESET ROLE;
 DO $role_capability_probe$
 BEGIN
@@ -88,9 +88,9 @@ BEGIN
              FROM pg_catalog.pg_roles WHERE rolname='bbk_creator_capability_probe') THEN
     RAISE EXCEPTION 'role capability parent is not the intended non-superuser CREATEROLE+BYPASSRLS role';
   END IF;
-  IF (SELECT rolsuper OR rolbypassrls OR rolcreaterole
+  IF (SELECT rolsuper OR NOT rolbypassrls OR rolcreaterole
       FROM pg_catalog.pg_roles WHERE rolname='bbk_child_capability_probe') THEN
-    RAISE EXCEPTION 'created child role has unexpected elevated attributes';
+    RAISE EXCEPTION 'created child role did not receive only the expected BYPASSRLS attribute';
   END IF;
 END;
 $role_capability_probe$;
