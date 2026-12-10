@@ -32,13 +32,15 @@ No `--role` flag is passed. The connection principal has `BYPASSRLS` so `pg_dump
 The SQL file `supabase/ops/bbk-backup-reader-provision.sql` is an operator-run script, not a migration and not part of the backup workflow. It has not been executed on production.
 
 After a written CTO/DBA approval:
-1. Generate a unique, high-entropy password.
-2. Replace only the placeholder `REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD` in a reviewed copy of the script.
-3. Run that script once in the Supabase SQL Editor as the database administrator.
-4. Store the Session Pooler URI only as the Environment secret `BBK_SUPABASE_DB_URL`. Do not commit the password or URI.
+1. Run `supabase/ops/bbk-backup-reader-provision.sql` once in the Supabase SQL Editor as the database administrator. It creates `bbk_backup_reader` as `NOLOGIN`, with no password. It must remain unable to connect at this stage.
+2. From an approved administrator workstation, open an interactive TLS `psql` session to the same database. Do not put the administrator password in a shell argument or command history.
+3. In that interactive `psql` session, run `\\password bbk_backup_reader`. Enter and confirm a unique, high-entropy password at the hidden prompts. Then run `ALTER ROLE bbk_backup_reader LOGIN;`. The role becomes usable only after this deliberate second step.
+4. Store the resulting Session Pooler URI only as the GitHub Environment secret `BBK_SUPABASE_DB_URL`. Do not commit or print the password/URI. The backup workflow remains manual-only and requires a separate reviewer approval.
 5. The URI must use the session pooler, database `postgres`, port `5432`, TLS (`sslmode=require` or `verify-full`) and username `bbk_backup_reader.mplzoqudbzrevhehghbc`.
 
-The principal is `LOGIN NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`, has no role memberships, and receives SELECT on BBK application tables/sequences plus SELECT on exactly `auth.users`, `storage.buckets` and `storage.objects` for the empty-state preflight. Default privileges are scoped only to `public`, `bbk_internal` and `bbk_public_projection`; they do not automatically open future Auth or Storage tables. If provisioned before the baseline, the production SQL grants schema USAGE and default SELECT on the two BBK private schemas. If provisioned after the baseline, the provisioning script grants USAGE and SELECT on existing private-schema objects and sets their schema-scoped defaults.
+The provisioned role has `NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`, no role memberships and no write, schema-create or ownership rights. The SQL grants SELECT only on BBK application schemas/tables/sequences (`public`, `bbk_internal`, `bbk_public_projection`). It does **not** grant direct access to Supabase-managed `auth` or `storage` schemas. The separate `bbk_internal.bbk_backup_platform_inventory()` SECURITY DEFINER function, owned by `postgres`, is executable only by this backup role and returns only four exact counts: Auth users, Storage buckets, Storage objects and PostgreSQL large objects. Its owner/search_path/ACL are checked before use. The production catalog preflight verified that `postgres` can read those exact managed tables and owns the helper; no membership in `supabase_auth_admin` or `supabase_storage_admin` is granted. Default SELECT privileges are scoped only to `public`, `bbk_internal` and `bbk_public_projection` for objects created by `postgres`.
+
+The role is deliberately created as NOLOGIN with no password. Only the separate interactive `\\password` + `ALTER ROLE ... LOGIN` operation activates a connection credential. The shared live-session guard requires `rolcanlogin=true`, `default_transaction_read_only=on`, BYPASSRLS, no memberships and no write capabilities.
 
 A read-only production catalog check on 10 December 2026 verified that role `postgres` is not a superuser but has `CREATEROLE` and `BYPASSRLS`, and has grant-option SELECT on `auth.users`, `storage.buckets` and `storage.objects`. PostgreSQL 17 permits a role that itself has `BYPASSRLS` to create another `BYPASSRLS` role; therefore the provisioning script preflights those exact capabilities and does not need membership in `supabase_auth_admin` or `supabase_storage_admin`. This is catalog evidence only: the provisioning SQL has not been executed on production. <https://www.postgresql.org/docs/17/role-attributes.html>
 
@@ -65,7 +67,7 @@ A separate Storage object backup/restore implementation is still required before
 2. Verifies the backup principal's role flags, no memberships, no write privileges, no schema CREATE, and no direct EXECUTE on application SECURITY DEFINER functions.
 3. Captures an application-schema catalog fingerprint, the exact Auth/Storage/large-object counts, the `ensure_rls` function/event-trigger fingerprint and extension inventory.
 4. Stops before dump if any managed data count is nonzero.
-5. Uses Docker image `postgres:17.12-bookworm` to run `pg_dump` without `--role`, restricted to the three BBK application schemas.
+5. Uses Docker image `postgres:17.12-bookworm` to run `pg_dump` without `--role`, restricted to the three BBK application schemas. The test-only PostgreSQL rehearsal sets the role LOGIN in its disposable Local Stack; production activation remains a separate operator action.
 6. Repeats the catalog audit; any drift during the dump fails the run.
 7. Restores the SQL dump into the disposable Supabase Local Stack only. It clears only the temporary application's selected schemas, keeps the platform-managed local Auth/Storage/extension schemas, installs a no-login local role so ACL statements can be replayed, restores the dump, and re-establishes the reviewed `ensure_rls` event trigger locally.
 8. Compares the restored application catalog with the source fingerprint.
