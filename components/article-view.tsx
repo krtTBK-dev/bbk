@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, CalendarDays, Camera, CheckCircle2, Clock, FileT
 import { useNewsroom } from '@/context/newsroom';
 import { formatDate, isPublicArticle, readingTime } from '@/lib/utils';
 import { recordKindMeta } from '@/lib/types';
+import type { Article } from '@/lib/types';
 import { ArticleByline, CategoryLabel, CompactHeadline, ContentLabelTag, RecordDateLine } from './news-card';
 import { ShareButtons } from './share-buttons';
 
