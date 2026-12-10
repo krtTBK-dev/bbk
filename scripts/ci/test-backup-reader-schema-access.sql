@@ -45,15 +45,23 @@ BEGIN
     RAISE EXCEPTION 'Backup reader has a write privilege on an application table';
   END IF;
 
+  IF NOT pg_catalog.has_function_privilege('bbk_backup_reader','bbk_internal.bbk_backup_platform_inventory()','EXECUTE')
+     OR pg_catalog.has_function_privilege('anon','bbk_internal.bbk_backup_platform_inventory()','EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated','bbk_internal.bbk_backup_platform_inventory()','EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role','bbk_internal.bbk_backup_platform_inventory()','EXECUTE') THEN
+    RAISE EXCEPTION 'Approved platform inventory function EXECUTE ACL is not backup-reader-only';
+  END IF;
+
   IF EXISTS (
     SELECT 1
     FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
       AND p.prosecdef
+      AND p.oid <> pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()')
       AND pg_catalog.has_function_privilege('bbk_backup_reader',p.oid,'EXECUTE')
   ) THEN
-    RAISE EXCEPTION 'Backup reader can execute a SECURITY DEFINER function after baseline installation';
+    RAISE EXCEPTION 'Backup reader can execute an unapproved BBK SECURITY DEFINER function after baseline installation';
   END IF;
 END;
 $backup_reader_access$;
