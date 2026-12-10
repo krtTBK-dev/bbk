@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 import { runEditorialRpc } from '@/lib/editorial/rpc';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
 function profilePayload(user: { email?: string; user_metadata?: Record<string, unknown> }, role: 'chief_editor' | 'assistant_chief_editor') {
   const metadataName = user.user_metadata?.display_name;
@@ -19,7 +20,18 @@ function profilePayload(user: { email?: string; user_metadata?: Record<string, u
 export async function GET() {
   const auth = await requireEditorialApiEditor('profil editorial');
   if (auth.response) return auth.response;
-  return NextResponse.json({ profile: profilePayload(auth.editor.user, auth.editor.role) }, { headers: { 'Cache-Control': 'no-store' } });
+
+  // The session JWT can carry stale user_metadata immediately after an Auth
+  // update. Read the canonical Auth row using the server-only Admin client,
+  // scoped to the already verified current user id.
+  const lookup = await runEditorialRpc(() => createSupabaseAdminClient().auth.admin.getUserById(auth.editor.user.id));
+  const user = lookup.ok && lookup.data && typeof lookup.data === 'object' && 'user' in lookup.data
+    ? (lookup.data as { user?: Parameters<typeof profilePayload>[0] | null }).user ?? null
+    : null;
+  if (!user) {
+    return NextResponse.json({ error: 'Profil Auth tidak dapat disahkan daripada rekod pengguna.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  return NextResponse.json({ profile: profilePayload(user, auth.editor.role) }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PUT(request: Request) {
@@ -50,7 +62,9 @@ export async function PUT(request: Request) {
 
   // Auth's update response is not the final acceptance condition. Read the
   // account back from Auth and return success only when the new name is visible.
-  const verification = await runEditorialRpc(() => auth.editor.supabase.auth.getUser());
+  // Verify against the canonical Auth user row, not a possibly stale session
+  // snapshot returned by getUser() on the same request-scoped client.
+  const verification = await runEditorialRpc(() => createSupabaseAdminClient().auth.admin.getUserById(auth.editor.user.id));
   const verifiedUser = verification.ok && verification.data && typeof verification.data === 'object' && 'user' in verification.data
     ? (verification.data as { user?: Parameters<typeof profilePayload>[0] | null }).user ?? null
     : null;
