@@ -166,7 +166,7 @@ def main() -> int:
         source = storage_backup.read_text(encoding="utf-8")
         if "bbk_storage_backup" not in source or "app_metadata" not in source:
             failures.append("Storage backup does not require the server-controlled app_metadata claim")
-        if "object.list" not in source or "getPublicUrl" not in source:
+        if ".list(" not in source or "getPublicUrl" not in source:
             failures.append("Storage backup does not use list-only inventory plus the reviewed public-object URL")
         if "SUPABASE_SERVICE_ROLE_KEY" in source or "service_role" in source:
             failures.append("Storage backup must not use a service-role key to read Storage")
@@ -204,7 +204,9 @@ def main() -> int:
         if source.count("CREATE POLICY") != 5:
             failures.append("Dashboard policy file must define exactly five reviewed Storage policies")
 
-    if "test-bbk-storage-backup-policy.mjs" not in script:
+    native_runner = ROOT / "scripts/ci/run-production-native-rehearsal.sh"
+    if (not native_runner.is_file()
+        or "test-bbk-storage-backup-policy.mjs" not in native_runner.read_text(encoding="utf-8")):
         failures.append("native rehearsal does not exercise the real local Storage backup JWT policy")
     if "test:storage:backup-policy" not in (ROOT / "package.json").read_text(encoding="utf-8"):
         failures.append("package.json does not expose the Storage backup policy integration test")
