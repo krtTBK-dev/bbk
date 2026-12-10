@@ -81,7 +81,7 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   }
 
 # This is deliberately run against Local Stack only. In production, these same
-# four policies are installed through Dashboard > Storage > Policies.
+# five policies are installed through Dashboard > Storage > Policies.
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   --file "$ROOT/supabase/production/0001_storage_policies_dashboard.sql" \
   >"$LOG_ROOT/storage-policies-local-only.log" 2>&1 || {
@@ -109,5 +109,5 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
 printf 'PASS: native Supabase Local Stack accepted current production baseline.\n'
 printf 'PASS: audited RLS event trigger/hash/ACL remained unchanged.\n'
 printf 'PASS: all current public tables have RLS; public/private grants and projections verified.\n'
-printf 'PASS: four current Storage policies installed locally and server-only readiness RPC returned true.\n'
+printf 'PASS: five current Storage policies installed locally and server-only readiness RPC returned true.\n'
 printf 'LIMIT: local rehearsal is not a production backup/restore rehearsal and does not authorize deployment.\n'
