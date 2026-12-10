@@ -2272,7 +2272,18 @@ GRANT EXECUTE ON FUNCTION public.bbk_set_chief_editor_status(uuid,text,text) TO 
 -- Ordinary callable public wrappers remain SECURITY INVOKER, with the private
 -- implementation retaining fixed search_path and in-body identity checks.
 -- Never add bbk_internal or bbk_public_projection to PostgREST's exposed schemas.
-CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
+CREATE SCHEMA IF NOT EXISTS bbk_internal AUTHORIZATION postgres;
+DO $internal_schema_owner_guard$
+BEGIN
+  IF (
+    SELECT nspowner
+    FROM pg_catalog.pg_namespace
+    WHERE nspname='bbk_internal'
+  ) <> 'postgres'::regrole THEN
+    RAISE EXCEPTION 'bbk_internal must be owned by postgres; refusing to reuse a differently owned schema';
+  END IF;
+END;
+$internal_schema_owner_guard$;
 REVOKE ALL ON SCHEMA bbk_internal FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA bbk_internal TO authenticated, service_role;
 DO $backup_reader_internal_schema_access$
@@ -2682,39 +2693,9 @@ ALTER FUNCTION public.bbk_storage_policy_ready() OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.bbk_storage_policy_ready() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.bbk_storage_policy_ready() TO service_role;
 
--- Narrow, read-only inventory function for the separately provisioned backup
--- principal. The reader is not granted USAGE/SELECT on Supabase-owned auth or
--- storage schemas: postgres executes these four COUNTs, with a fixed safe
--- search_path and no row-level data returned. The function is kept in the
--- non-exposed bbk_internal schema and granted only to bbk_backup_reader.
-CREATE FUNCTION bbk_internal.bbk_backup_platform_inventory()
-RETURNS TABLE (
-  auth_user_count bigint,
-  storage_bucket_count bigint,
-  storage_object_count bigint,
-  large_object_count bigint
-)
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog
-AS $function$
-  SELECT
-    (SELECT pg_catalog.count(*) FROM auth.users),
-    (SELECT pg_catalog.count(*) FROM storage.buckets),
-    (SELECT pg_catalog.count(*) FROM storage.objects),
-    (SELECT pg_catalog.count(*) FROM pg_catalog.pg_largeobject_metadata);
-$function$;
-ALTER FUNCTION bbk_internal.bbk_backup_platform_inventory() OWNER TO postgres;
-REVOKE ALL ON FUNCTION bbk_internal.bbk_backup_platform_inventory()
-  FROM PUBLIC, anon, authenticated, service_role;
-DO $backup_reader_inventory_grant$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader') THEN
-    EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
-    EXECUTE 'GRANT EXECUTE ON FUNCTION bbk_internal.bbk_backup_platform_inventory() TO bbk_backup_reader';
-  END IF;
-END;
-$backup_reader_inventory_grant$;
+-- The optional backup-only platform inventory helper is provisioned by
+-- supabase/ops/bbk-backup-reader-provision.sql before the migration so the
+-- pre-deploy backup can run. The production app baseline neither creates nor
+-- modifies that operational helper.
 
 COMMIT;
