@@ -458,8 +458,26 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       (response) => new URL(response.url()).pathname === '/api/editorial/articles',
       { timeout: 30000 },
     );
-    await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    expect((await withdrawnArticlesPromise).ok()).toBeTruthy();
+    const withdrawnPageErrors: string[] = [];
+    withdrawnPage.on('pageerror', (error) => withdrawnPageErrors.push(error.message));
+    const withdrawnResponse = await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    const withdrawnArticlesResponse = await withdrawnArticlesPromise;
+    const withdrawnPayload = await withdrawnArticlesResponse.json().catch(() => null);
+    const withdrawnProbe = withdrawnPayload?.articles?.find((item: { slug?: string }) => item.slug === articleSlug);
+    await withdrawnPage.waitForTimeout(1000);
+    console.log('E2E WITHDRAWN PAGE:', JSON.stringify({
+      pageStatus: withdrawnResponse?.status() ?? null,
+      articlesStatus: withdrawnArticlesResponse.status(),
+      source: withdrawnPayload?.source ?? null,
+      articleCount: withdrawnPayload?.articles?.length ?? null,
+      targetStillPublic: Boolean(withdrawnProbe),
+      targetStatus: withdrawnProbe?.status ?? null,
+      headings: await withdrawnPage.locator('h1').allTextContents(),
+      bodyText: (await withdrawnPage.locator('body').innerText()).slice(0, 800),
+      pageErrors: withdrawnPageErrors,
+    }));
+    expect(withdrawnArticlesResponse.ok()).toBeTruthy();
+    expect(withdrawnProbe).toBeUndefined();
     await expect(withdrawnPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible({ timeout: 30000 });
     await anonymousAfterRetract.close();
 
