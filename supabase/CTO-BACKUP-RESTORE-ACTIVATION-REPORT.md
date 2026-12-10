@@ -1,12 +1,12 @@
 # Laporan CTO BBK — Backup, pemulihan dan persediaan pengaktifan Supabase
 
-**Tarikh semakan:** 2026-12-05
+**Tarikh kemas kini:** 2026-12-10 (audit asas bermula 2026-12-05)
 
 **Projek sasaran:** `mplzoqudbzrevhehghbc`
 
-**Branch:** `arena/645367b9-bbk`
+**Branch operasi semasa:** `ops/bbk-native-production-rehearsal-20261210`
 
-**Commit asas kerja:** `a8b11475c84ce977acf409f7d46e6876f9a42f0b`
+**Commit rehearsal lulus:** `b2df03f403499aac7f22939e55955a4ec8a32664`
 
 **Keputusan operasi:** **NO-GO buat masa ini.** Laporan ini ialah persediaan teknikal sahaja. Tiada arahan dalam laporan ini telah dijalankan terhadap produksi.
 
@@ -211,15 +211,16 @@ Urutan operasi berikut bermula hanya selepas backup dan restore rehearsal disahk
 
 ## Risiko yang menghalang GO
 
-1. Tiada backup produksi dengan checksum/retention/restore point yang dibuktikan dan tiada restore rehearsal berjaya.
-2. Tooling restore yang diperlukan tiada dalam sandbox; perlu workstation/runner Docker terasing.
-3. Finding terdahulu menunjukkan `public.rls_auto_enable()` mempunyai EXECUTE efektif kepada `anon`, `authenticated` dan `service_role`; ia belum diremediasi. `ensure_rls` perlu dikekalkan.
-4. Audit lama menemukan output `list_api_keys` mengandungi material credential. Tiada nilai direkod dalam laporan ini; nilai terlibat tidak boleh digunakan semula. CTO/operator keselamatan perlu memutuskan rotasi/revokasi diluluskan dan kemas kini dependent app/environment sebelum pengaktifan.
-5. Status sebenar DB/Auth/Storage hari ini belum disahkan semula; snapshot 2026-12-05 bukan keadaan semasa.
-6. Auth Site URL/redirect sebelum ini `localhost` dan allow-list kosong; mesti disemak pada hari perubahan.
-7. Importer menerbitkan artikel terus, bukan status draf. Syarat imej, atribusi dan deployment belum dibuktikan; dry-run tidak menguji HTTP Storage.
-8. Ujian migration hanya PGlite; tiada staging/restore stack sebenar dan tiada local Supabase acceptance E2E.
-9. Free plan tidak memberi andaian backup automatik/PITR; jangan gunakan ketiadaan error pada migration test sebagai bukti pemulihan.
+1. Tiada backup production-origin dengan checksum/off-site copy yang dibuktikan, tiada decrypt offline dan tiada restore daripada backup sebenar.
+2. Restore fixture PostgreSQL 17.12 setempat lulus, tetapi ia menggunakan data sintetik; ia bukan pemulihan state production.
+3. Storage bytes belum mempunyai laluan backup read-only yang dibina dan diuji. Generated S3 admin keys memberi akses penuh dan memintas RLS; jangan guna sebagai credential backup.
+4. Backup-reader belum diwujudkan di production; Environment secrets/reviewer GitHub belum diverifikasi. Role provisioning, password dan LOGIN activation masih perlu kelulusan operator.
+5. Auth Site URL/redirect, hostname kanonik dan Cloudflare production Worker belum disahkan/diubah. Tiada Auth user/Editor produksi diwujudkan.
+6. PR #5 masih draft, tanpa review submission. Production candidate branch masih 39 commit di hadapan dan 3 di belakang `main`; penyelarasan perlu disemak sebelum merge.
+7. Importer mengekalkan status `published`; keputusan hak penggunaan, konteks/atribusi imej dan URL media masih perlu ditutup sebelum apply.
+8. Security Advisor API kini memulangkan tiada lints dan ACL `public.rls_auto_enable()` sudah disahkan tidak boleh EXECUTE oleh anon/authenticated/service_role. Dashboard Security Advisor UI masih perlu diperiksa secara operator.
+9. Audit terdahulu menunjukkan output `list_api_keys` pernah mengandungi material credential. Nilai tidak dimasukkan ke laporan ini; CTO/operator keselamatan masih perlu mengesahkan rotasi/revokasi yang diluluskan dan kemas kini dependent environment.
+10. Tiada SQL production, Auth, Storage policy, Worker atau deployment dilakukan. **NO-GO** kekal sehingga backup production sebenar, Storage bytes, operator settings, branch sync, review dan approval selesai.
 
 ## Keputusan yang diperlukan daripada CTO
 
