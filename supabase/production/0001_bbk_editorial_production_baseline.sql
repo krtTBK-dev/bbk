@@ -1,15 +1,44 @@
 -- Consolidated production schema for the current BBK editorial application.
 -- Fresh production baseline only. Requires the release runbook preflight,
--- backup/restore approval, exact project ref, and PGlite + staging rehearsal.
+-- backup/restore approval, exact project ref, and isolated migration rehearsal.
 -- Staging-only test identities, recovery RPCs and cleanup functions are excluded.
 BEGIN;
--- STAGING-ONLY bootstrap, derived from the reviewed editorial baseline candidate.
--- Apply only to project xoilwpfffnhzemvftwxs (bbk-staging), after the staging
--- empty-schema/Storage preflight. Never apply this file or candidate 0004 to
--- production. This is a separately named bootstrap, not Migration 0004.
+
+-- The live production RLS event trigger was audited read-only on 10 Dec 2026.
+-- Refuse to create any schema object unless its owner, strict body and ACL
+-- still match that reviewed fail-closed implementation.
+DO $production_rls_preflight$
+DECLARE
+  v_trigger pg_catalog.pg_event_trigger%ROWTYPE;
+  v_function pg_catalog.pg_proc%ROWTYPE;
+BEGIN
+  SELECT * INTO v_trigger FROM pg_catalog.pg_event_trigger WHERE evtname='ensure_rls';
+  IF NOT FOUND OR v_trigger.evtenabled<>'O'
+     OR v_trigger.evtevent<>'ddl_command_end'
+     OR v_trigger.evtowner<>'postgres'::regrole
+     OR v_trigger.evtfoid<>'public.rls_auto_enable()'::regprocedure
+     OR NOT (v_trigger.evttags @> ARRAY['CREATE TABLE','CREATE TABLE AS','SELECT INTO']::text[]) THEN
+    RAISE EXCEPTION 'Production ensure_rls event trigger differs from the reviewed baseline';
+  END IF;
+  SELECT * INTO v_function FROM pg_catalog.pg_proc WHERE oid='public.rls_auto_enable()'::regprocedure;
+  IF NOT FOUND OR v_function.proowner<>'postgres'::regrole
+     OR v_function.prosecdef IS NOT TRUE
+     OR NOT ('search_path=pg_catalog'=ANY(COALESCE(v_function.proconfig,ARRAY[]::text[])))
+     OR pg_catalog.md5(v_function.prosrc)<>'23eb07c247315e6487a266866af55de5'
+     OR pg_catalog.has_function_privilege('anon',v_function.oid,'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated',v_function.oid,'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role',v_function.oid,'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('postgres',v_function.oid,'EXECUTE') THEN
+    RAISE EXCEPTION 'Production rls_auto_enable body, owner, search_path or ACL differs from reviewed fail-closed baseline';
+  END IF;
+END;
+$production_rls_preflight$;
+
+-- Consolidated fresh-production baseline for BBK editorial.
+-- Apply only to project mplzoqudbzrevhehghbc after the production activation
+-- runbook, backup/restore proof, exact schema/Storage preflight and approval.
 -- Storage object access remains deny-by-default until the four exact policies
 -- are installed through Supabase Dashboard > Storage > Policies by an operator.
--- Grant chief_editor only after verifying the confirmed account in staging.
 
 
 -- Public API roles need schema lookup for the explicitly granted views/RPCs,
@@ -969,8 +998,8 @@ GRANT SELECT ON public.public_editorial_articles,public.public_editorial_categor
 
 
 
--- Reconciled staging-only application of the existing 0003 RBAC/onboarding/succession draft.
--- Depends on installed staging 0001/0002 plus 20261207095402_bbk_mvp_public_projection.
+-- RBAC, onboarding and succession schema for the BBK editorial production baseline.
+-- Depends on the core editorial tables and the reviewed public projection schema.
 -- Projection objects are preflighted and reused; the draft's duplicate projection DDL is omitted.
 -- Storage policies remain a separate Supabase Storage-owner operation.
 
@@ -2290,7 +2319,7 @@ $move_definers$;
 -- but their authorization guard changes from Chief-only to active editor.
 
 
--- Staging-only correction for the initial Chief Editor invitation bootstrap.
+-- Hardened initial Chief Editor invitation bootstrap for a fresh production install.
 -- The public RPC and private implementation are already EXECUTE-granted only
 -- to service_role by migration 0004. Rechecking request.jwt.claim.role inside
 -- SECURITY DEFINER is redundant and brittle across PostgREST JWT claim formats;
@@ -2390,7 +2419,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.editorial_homepage_layout TO servic
 
 
 
--- Production complaint portal: public submissions are accepted only through
+-- Production complaint portal. Public submissions are accepted only through
 -- the server route using the service role; raw complaint tables are not public.
 CREATE SEQUENCE public.editorial_complaint_reference_seq
   AS bigint START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
@@ -2410,8 +2439,7 @@ CREATE TABLE public.editorial_complaints (
   created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
   updated_at timestamptz NOT NULL DEFAULT pg_catalog.now()
 );
-CREATE INDEX editorial_complaints_inbox_idx
-  ON public.editorial_complaints(status, created_at DESC);
+CREATE INDEX editorial_complaints_inbox_idx ON public.editorial_complaints(status, created_at DESC);
 
 CREATE TABLE public.editorial_complaint_communications (
   id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
