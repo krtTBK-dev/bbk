@@ -283,3 +283,12 @@ The final audit commit `11e1338a6735640c4137de2935f3014295549d93` triggered both
 The static job passed syntax validation of the staging identity provisioner, complete migration mapping, FK-index rehearsal/idempotency, base editorial rehearsal, and RBAC/Storage-policy rehearsal. The remote dry-run passed complete-chain construction and live read-only Supabase migration check against the fixed staging project. No database write command is used in that dry-run workflow.
 
 This confirms the latest audit commit itself leaves the staging source checks and remote migration dry-run green. It does not change the release status: the Worker remains deployed, while live editorial acceptance is still blocked pending confirmation of the approved staging Chief test identity and a subsequent successful `deploy-and-e2e` run.
+
+
+### Operator decision — approved use of existing staging Chief identity for E2E (2026-12-11)
+
+The operator confirmed in the conversation that the existing active, non-production Chief Editor identity is approved for staging E2E use. The approved approach is to reuse that existing identity without altering its RBAC row, replacing the one-Chief slot, terminating another account, or using the orphan-fixture recovery RPC to bypass the occupied slot.
+
+The remaining configuration handoff is limited to aligning the two GitHub Environment secrets `BBK_STAGING_CHIEF_TEST_EMAIL` and `BBK_STAGING_CHIEF_TEST_PASSWORD` under repository Environment `editorial-staging` with the existing active staging account's own email and sign-in password. The connected GitHub integration used in this session does not expose Actions Environment Secrets read/write operations, and it cannot dispatch `workflow_dispatch`; therefore those two settings and the final E2E dispatch must be completed by the repository operator through GitHub's UI. Credentials must not be pasted into chat or committed.
+
+After the secrets are saved, dispatch `Editorial staging` on branch `bbk-mvp-staging`, operation `deploy-and-e2e`. The provisioner will sign in to the already-active identity and verify its role without changing it. The release is accepted only if provisioning, browser E2E/recovery, and live Auth/RBAC/RLS/Storage acceptance all pass.
