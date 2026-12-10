@@ -144,6 +144,27 @@ BEGIN
     RAISE EXCEPTION 'Audited production RLS function owner/body/search_path/ACL changed';
   END IF;
 
+  IF pg_catalog.to_regprocedure('public.rls_auto_enable()') IS NULL
+     OR pg_catalog.to_regprocedure('bbk_internal.rls_auto_enable()') IS NOT NULL THEN
+    RAISE EXCEPTION 'Audited RLS event-trigger function must remain public.rls_auto_enable(), not be moved or wrapped';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.prosecdef IS TRUE
+      AND p.prorettype IN ('trigger'::regtype, 'event_trigger'::regtype)
+      AND (
+        pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+        OR pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
+        OR pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE')
+      )
+  ) THEN
+    RAISE EXCEPTION 'Trigger-bound SECURITY DEFINER functions must not be directly executable by API roles';
+  END IF;
+
   IF NOT EXISTS (
     SELECT 1 FROM pg_catalog.pg_event_trigger e
     WHERE e.evtname = 'ensure_rls'
