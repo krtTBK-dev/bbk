@@ -170,3 +170,28 @@ A repository-wide default-branch check found that `.github/workflows/bbk-supabas
 There is a second independent blocker already documented in the backup/restore runbook: the stock Supabase CLI v3.5.0 dump pipeline issues `pg_dump --role postgres` / `pg_dumpall --role postgres`, while the proposed `bbk_backup_reader` guard explicitly rejects postgres role membership and any privilege escalation. Do not provision the proposed credential, weaken its read-only guard, or promote this workflow to `main` as-is.
 
 **Decision:** production DB backup/restore evidence remains unavailable. A redesigned and independently rehearsed least-privilege dump method, default-branch source review, and proof of decrypt/restore are required before the production baseline can be authorized. The live production project remains fresh/empty per the read-only capture; no backup, restore, Auth change, Storage change, SQL DDL/DML or deploy was performed.
+
+
+## Addendum — staging FK-index migration applied and independently verified (2026-12-11)
+
+GitHub Actions workflow run **48636730033** completed successfully on branch `bbk-mvp-staging`, commit `43c8a2cbf9e73e729aff34a5173ec43b22562a6f`, using operation `apply-followup-migrations`.
+
+- Workflow: https://github.com/krtTBK-dev/bbk/actions/runs/48636730033
+- Job `apply-followup-migrations`: `success`.
+- Fixed target: `bbk-staging` / `xoilwpfffnhzemvftwxs`.
+- The remote dry-run listed exactly one pending migration: `20261211034500_bbk_fk_supporting_indexes.sql`.
+- The subsequent CLI write step explicitly confirmed `Apply 1 migration`, logged `Applying migration 20261211034500_bbk_fk_supporting_indexes.sql...`, and completed with `Finished supabase db push.`
+- Supabase CLI v3.5.0 was used with explicit `--remote` and `--yes`. This matches the CLI v3 requirement that hosted targets be explicit and unattended hosted writes be confirmed. The CLI reported v3.6.0 as available; no CLI upgrade was performed during this operation.
+
+**Independent post-migration verification against live staging:**
+
+1. Project status is `ACTIVE_HEALTHY` (PostgreSQL 17.12).
+2. The Supabase migration ledger now contains exactly **15** entries, including version `20261211034500` / `bbk_fk_supporting_indexes`.
+3. A read-only `pg_indexes` query found all **10/10** expected indexes. A second catalog query confirmed every one is a valid and ready B-tree index (`indisvalid = true`, `indisready = true`) on the intended child-side foreign-key column.
+4. No direct SQL, migration repair, or manual DDL was used to apply this migration; the write occurred through the guarded Supabase CLI job.
+
+**Post-migration Supabase issue scan:** Security, Performance and Health checks all completed. Findings were one Auth warning (leaked-password protection disabled), five informational RLS-enabled/no-policy findings on internal tables, and 12 informational unused-index findings. The 10 new FK indexes are naturally not yet represented in usage statistics immediately after creation; two additional unused indexes belong to the complaint notification outbox. Preserve these indexes unless real workload evidence later demonstrates they are unnecessary. The five RLS findings are not a reason to add broad client policies: these relations remain internal/service-controlled. The Auth password-protection setting has not been changed and must be reviewed separately before onboarding.
+
+**Current staging release state:** the database migration is applied and verified, but this run did **not** deploy the Cloudflare Worker or run browser/API E2E. The `deploy-and-e2e` job was skipped because the selected operation was `apply-followup-migrations`. The remaining staging release operation is a separate manual dispatch of `deploy-and-e2e` on branch `bbk-mvp-staging`. That operation must pass its isolated staging-host/secret checks, build, Worker deploy, and live E2E/acceptance sequence before staging can be called release-accepted.
+
+Production remains a separate **NO-GO** gate. No production migration, Auth setting, Storage change, or deployment was performed by this staging operation.
