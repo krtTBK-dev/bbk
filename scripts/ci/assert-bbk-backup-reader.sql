@@ -40,6 +40,14 @@ BEGIN
     RAISE EXCEPTION 'Backup role is missing USAGE on an application schema';
   END IF;
 
+  IF pg_catalog.has_schema_privilege(current_user, 'auth', 'USAGE')
+     OR pg_catalog.has_schema_privilege(current_user, 'storage', 'USAGE')
+     OR pg_catalog.has_table_privilege(current_user, 'auth.users', 'SELECT')
+     OR pg_catalog.has_table_privilege(current_user, 'storage.buckets', 'SELECT')
+     OR pg_catalog.has_table_privilege(current_user, 'storage.objects', 'SELECT') THEN
+    RAISE EXCEPTION 'Backup role must use the count-only inventory helper, not direct Auth/Storage access';
+  END IF;
+
   IF NOT pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()') IS NOT NULL
      OR NOT pg_catalog.has_function_privilege(current_user, 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
      OR pg_catalog.has_function_privilege('anon', 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
