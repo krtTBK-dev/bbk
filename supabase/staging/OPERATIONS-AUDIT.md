@@ -313,3 +313,29 @@ This removes a duplicate credential configuration point; no secret value was rea
 The workflow source correction is isolated to `.github/workflows/editorial-staging.yml` on `bbk-mvp-staging`. It does not change the production branch or production resources. The next `deploy-and-e2e` dispatch must run against the new commit; rerunning the previous attempt would reuse the old workflow source and repeat the same failure.
 
 Production remains **NO-GO** and was not modified.
+
+
+## Addendum — E2E recovery preflight corrected to test the intended privilege (2026-12-11)
+
+GitHub Actions run **48642696485** (Editorial staging, run 183) used commit `366977a2534a434712dac9bf6791e230a1e01187`. Migration reconciliation, staging Worker build/deployment, Worker secret installation and provisioning of all three confirmed staging identities succeeded. Browser/API E2E stopped at the recovery-key preflight, and the live Auth/RBAC/RLS/Storage acceptance step was skipped.
+
+### Root cause established from live staging PostgreSQL
+
+Read-only SQL on project `xoilwpfffnhzemvftwxs` confirmed:
+
+- `service_role` has `BYPASSRLS`, but it does **not** have an explicit `SELECT` or `DELETE` table grant on `public.editorial_media`.
+- The RLS flag on `public.editorial_media` is enabled.
+- `service_role` **does** have `EXECUTE` on `public.cleanup_editorial_staging_test_media(text)`; `authenticated` does not.
+- The function is a staging cleanup guard. It validates `p_run_id` against `^bbk-e2e-[a-f0-9]{12}$` and raises SQLSTATE `22023` with message `Staging E2E run id is invalid` before its `DELETE` statement if the marker is invalid.
+
+The previous E2E preflight attempted `GET public.editorial_media` using the recovery key and treated any non-2xx response as an invalid credential. This was a false-negative test: PostgreSQL checks object privileges before RLS, and RLS bypass does not create missing table grants. Granting broad table access to `service_role` solely to satisfy that probe would be unnecessary privilege expansion and was not done.
+
+### Corrective source change
+
+`scripts/run-editorial-staging-e2e.mjs` now probes the exact service-role-only cleanup RPC using a deliberately invalid marker, and accepts only the expected HTTP 400 / SQLSTATE `22023` / guard message. The verified function implementation rejects the marker before reaching any `DELETE`; therefore the preflight is non-mutating while proving the configured credential can reach the protected RPC. The same service headers are shared with the real recovery call.
+
+The static CI path filter now includes this E2E runner and runs `node --check` on it, in addition to the provisioner. No database grants, RLS policies, RBAC rows, Auth users, or Storage settings were changed to mask the test issue. No E2E content mutation began in run 183 because the previous probe failed before the recovery snapshot and browser test.
+
+This is a staging-only source change. It does not modify `main`, production Supabase, or the production Worker. Re-dispatch `deploy-and-e2e` only after the new static syntax check and remote migration dry-run finish successfully.
+
+Production remains **NO-GO** and was not modified.
