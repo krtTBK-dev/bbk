@@ -263,9 +263,29 @@ psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA public CASCADE' \
   >"$LOG_ROOT/drop-restore-public.log" 2>&1
 stage="restore application-schema SQL dump locally"
-psql "$RESTORE_URL" -X --single-transaction -v ON_ERROR_STOP=1 \
-  --file "$RAW_DIR/database.sql" \
-  >"$LOG_ROOT/restore.sql.log" 2>&1
+if ! psql "$RESTORE_URL" -X --single-transaction -v ON_ERROR_STOP=1 \
+    --file "$RAW_DIR/database.sql" \
+    >"$LOG_ROOT/restore.sql.log" 2>&1; then
+  printf 'Restore failed; safe DDL context around the rejected ACL statement follows.\\n' >&2
+  python3 - "$LOG_ROOT/restore.sql.log" "$RAW_DIR/database.sql" <<'PY'
+import pathlib, re, sys
+log_path, dump_path = map(pathlib.Path, sys.argv[1:])
+log = log_path.read_text(errors="replace")
+dump = dump_path.read_text(errors="replace").splitlines()
+match = re.search(r"database\.sql:(\d+):\s+ERROR", log)
+if match:
+    line_no = int(match.group(1))
+    print(f"Rejected dump statement at line {line_no}:", file=sys.stderr)
+    for index in range(max(0, line_no - 3), min(len(dump), line_no + 2)):
+        statement = dump[index].strip()
+        if statement:
+            print(f"{index + 1}: {statement[:500]}", file=sys.stderr)
+else:
+    print("No source line number was present in the restore diagnostic.", file=sys.stderr)
+PY
+  show_sql_diagnostic "$LOG_ROOT/restore.sql.log" >&2
+  exit 38
+fi
 
 psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/restore-event-trigger.log" 2>&1
 DROP EVENT TRIGGER IF EXISTS ensure_rls;
