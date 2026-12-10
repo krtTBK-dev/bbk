@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+set +x
+umask 077
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TMP_ROOT="$RUNNER_TEMP"
+if [[ -z "$TMP_ROOT" ]]; then TMP_ROOT="/tmp"; fi
+RUN_ID="$GITHUB_RUN_ID"
+if [[ -z "$RUN_ID" ]]; then RUN_ID="local"; fi
+WORK_ROOT="$TMP_ROOT/bbk-readonly-pg-dump-$RUN_ID"
+LOG_ROOT="$TMP_ROOT/bbk-readonly-pg-dump-logs-$RUN_ID"
+DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+RESTORE_URL="postgresql://postgres:postgres@127.0.0.1:54322/bbk_backup_restore_test"
+LOCAL_PGPASS="$WORK_ROOT/local.pgpass"
+READER_PGPASS="$WORK_ROOT/reader.pgpass"
+RAW_DIR="$WORK_ROOT/raw"
+LOCAL_DIR="$WORK_ROOT/local"
+
+cleanup() {
+  local status=$?
+  set +e
+  if [[ -d "$WORK_ROOT/supabase" ]]; then
+    npx supabase --workdir "$WORK_ROOT" stop --no-backup >"$LOG_ROOT/stop.log" 2>&1
+  fi
+  rm -rf "$WORK_ROOT" "$LOG_ROOT"
+  exit "$status"
+}
+trap cleanup EXIT
+
+rm -rf "$WORK_ROOT" "$LOG_ROOT"
+mkdir -p "$RAW_DIR" "$LOCAL_DIR" "$LOG_ROOT"
+chmod 700 "$WORK_ROOT" "$RAW_DIR" "$LOCAL_DIR" "$LOG_ROOT"
+unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_SERVICE_ROLE_KEY BBK_SUPABASE_DB_URL 2>/dev/null || true
+
+command -v docker >/dev/null
+command -v psql >/dev/null
+npx supabase --version
+docker run --rm postgres:17.12-bookworm pg_dump --version | grep -F 'PostgreSQL) 17.12'
+
+npx supabase --workdir "$WORK_ROOT" init >"$LOG_ROOT/init.log" 2>&1
+npx supabase --workdir "$WORK_ROOT" start >"$LOG_ROOT/start.log" 2>&1 || {
+  printf 'Disposable Supabase Local Stack failed to start.\n' >&2
+  exit 21
+}
+
+printf '127.0.0.1:54322:postgres:postgres:postgres\n' >"$LOCAL_PGPASS"
+chmod 600 "$LOCAL_PGPASS"
+export PGPASSFILE="$LOCAL_PGPASS"
+
+# Install the same production RLS event-trigger function used by the live
+# project, then build a tiny disposable application schema with RLS enabled.
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  --file "$ROOT/scripts/ci/bbk-production-local-platform-fixture.sql" \
+  >"$LOG_ROOT/rls-fixture.log" 2>&1
+
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/setup.sql.log" 2>&1
+CREATE ROLE bbk_backup_reader LOGIN NOINHERIT BYPASSRLS
+  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+  PASSWORD 'local-only-test-password-not-for-production';
+
+CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
+CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
+
+CREATE TABLE public.backup_probe (
+  id integer PRIMARY KEY,
+  payload text NOT NULL
+);
+INSERT INTO public.backup_probe(id,payload)
+VALUES (1,'first-row'),(2,'second-row');
+
+CREATE TABLE bbk_internal.backup_private_probe (
+  id integer PRIMARY KEY,
+  payload text NOT NULL
+);
+INSERT INTO bbk_internal.backup_private_probe(id,payload)
+VALUES (1,'private-row');
+
+CREATE TABLE bbk_public_projection.backup_projection_probe (
+  id integer PRIMARY KEY,
+  payload text NOT NULL
+);
+INSERT INTO bbk_public_projection.backup_projection_probe(id,payload)
+VALUES (1,'projection-row');
+
+CREATE POLICY backup_probe_deny_authenticated ON public.backup_probe
+  FOR SELECT TO authenticated USING (false);
+
+GRANT CONNECT ON DATABASE postgres TO bbk_backup_reader;
+GRANT USAGE ON SCHEMA public,bbk_internal,bbk_public_projection,auth,storage TO bbk_backup_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public,bbk_internal,bbk_public_projection TO bbk_backup_reader;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public,bbk_internal,bbk_public_projection TO bbk_backup_reader;
+GRANT SELECT ON TABLE auth.users,storage.buckets,storage.objects TO bbk_backup_reader;
+SQL
+
+printf '127.0.0.1:54322:postgres:bbk_backup_reader:local-only-test-password-not-for-production\n' >"$READER_PGPASS"
+chmod 600 "$READER_PGPASS"
+export PGPASSFILE="$READER_PGPASS"
+export PGOPTIONS='-c default_transaction_read_only=on'
+
+psql "$DB_URL" -X -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+  --file "$ROOT/scripts/ci/assert-bbk-backup-reader.sql" \
+  >"$LOG_ROOT/backup-role-guard.log" 2>&1
+
+reader_count="$(psql "$DB_URL" -X -A -t -q -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
+[[ "$reader_count" == '2' ]] || {
+  printf 'Read-only backup principal did not export all RLS-protected rows.\n' >&2
+  exit 22
+}
+if psql "$DB_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+    -c "INSERT INTO public.backup_probe(id,payload) VALUES (99,'must-fail')" \
+    >"$LOG_ROOT/write-attempt.stdout" 2>"$LOG_ROOT/write-attempt.stderr"; then
+  printf 'Read-only backup principal unexpectedly accepted INSERT.\n' >&2
+  exit 23
+fi
+if psql "$DB_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+    -c 'SET ROLE postgres' >"$LOG_ROOT/set-role.stdout" 2>"$LOG_ROOT/set-role.stderr"; then
+  printf 'Backup principal unexpectedly accepted SET ROLE postgres.\n' >&2
+  exit 24
+fi
+
+docker run --rm --network host --user "$(id -u):$(id -g)" \
+  -v "$RAW_DIR:/backup:rw" \
+  -v "$WORK_ROOT:/run/bbk-secrets:ro" \
+  -e PGHOST=127.0.0.1 -e PGPORT=54322 -e PGUSER=bbk_backup_reader \
+  -e PGDATABASE=postgres -e PGSSLMODE=disable \
+  -e PGOPTIONS='-c default_transaction_read_only=on' \
+  -e PGPASSFILE=/run/bbk-secrets/reader.pgpass \
+  postgres:17.12-bookworm pg_dump \
+    --schema=public --schema=bbk_internal --schema=bbk_public_projection \
+    --file=/backup/database.sql --format=plain --verbose \
+  >"$LOG_ROOT/pg_dump.log" 2>&1
+
+[[ -s "$RAW_DIR/database.sql" ]]
+! grep -Eiq '(^|[[:space:]])SET[[:space:]]+ROLE[[:space:]]+postgres' "$RAW_DIR/database.sql"
+grep -Fq 'backup_probe' "$RAW_DIR/database.sql"
+grep -Fq 'first-row' "$RAW_DIR/database.sql"
+grep -Fq 'private-row' "$RAW_DIR/database.sql"
+grep -Fq 'projection-row' "$RAW_DIR/database.sql"
+
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  -c 'CREATE DATABASE bbk_backup_restore_test' \
+  >"$LOG_ROOT/create-restore-db.log" 2>&1
+psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 \
+  -c 'DROP SCHEMA public CASCADE' \
+  >"$LOG_ROOT/drop-restore-public.log" 2>&1
+unset PGOPTIONS
+psql "$RESTORE_URL" -X --single-transaction -v ON_ERROR_STOP=1 \
+  --file "$RAW_DIR/database.sql" \
+  >"$LOG_ROOT/restore.sql.log" 2>&1
+
+psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/restore-event-trigger.log" 2>&1
+DROP EVENT TRIGGER IF EXISTS ensure_rls;
+CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
+  WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO')
+  EXECUTE FUNCTION public.rls_auto_enable();
+SQL
+
+restore_assert="$(psql "$RESTORE_URL" -X -A -t -q -v ON_ERROR_STOP=1 <<'SQL'
+SELECT
+  (SELECT count(*) FROM public.backup_probe) = 2
+  AND (SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.backup_probe'::regclass)
+  AND (SELECT count(*) FROM bbk_internal.backup_private_probe) = 1
+  AND (SELECT count(*) FROM bbk_public_projection.backup_projection_probe) = 1
+  AND (SELECT pg_catalog.md5(prosrc) FROM pg_catalog.pg_proc WHERE oid='public.rls_auto_enable()'::regprocedure)
+      = '23eb07c247315e6487a266866af55de5'
+  AND EXISTS (
+    SELECT 1 FROM pg_catalog.pg_event_trigger e
+    WHERE e.evtname='ensure_rls'
+      AND e.evtenabled='O'
+      AND e.evtfoid='public.rls_auto_enable()'::regprocedure
+  );
+SQL
+)"
+[[ "$restore_assert" == 't' ]] || {
+  printf 'Restored database failed row, RLS, schema or event-trigger assertions.\n' >&2
+  exit 25
+}
+
+reader_restore_count="$(psql "$RESTORE_URL" -X -A -t -q -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
+[[ "$reader_restore_count" == '2' ]]
+
+printf 'PASS: PostgreSQL 17.12 pg_dump used bbk_backup_reader without SET ROLE postgres.\n'
+printf 'PASS: BYPASSRLS read-only principal exported all RLS-protected rows and rejected INSERT/SET ROLE.\n'
+printf 'PASS: public + private application schemas, ACLs, row data and RLS event-trigger function restored.\n'
