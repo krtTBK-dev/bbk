@@ -9,10 +9,10 @@ export async function GET(request: NextRequest) {
   const nextPath = params.get('next');
   const next = nextPath === '/reset-password' || nextPath === '/onboarding' ? nextPath : '/admin';
 
-  // Supabase invitation and recovery links use token_hash plus type.
+  // Supabase invitation, magic-link, and recovery URLs use token_hash plus type.
   // Keep their destinations fixed; never trust an arbitrary next parameter.
   if (tokenHash) {
-    if (otpType !== 'invite' && otpType !== 'recovery') {
+    if (otpType !== 'invite' && otpType !== 'magiclink' && otpType !== 'recovery') {
       return NextResponse.redirect(new URL('/login?error=invalid', request.url));
     }
     const supabase = await createSupabaseServerClient();
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     });
     if (error) return NextResponse.redirect(new URL('/login?error=invalid', request.url));
 
-    const destination = otpType === 'invite' ? '/onboarding' : '/reset-password';
+    const destination = otpType === 'recovery' ? '/reset-password' : '/onboarding';
     return NextResponse.redirect(new URL(destination, request.url));
   }
 
