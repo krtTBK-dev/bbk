@@ -137,6 +137,6 @@ Selepas schema, Storage policies, Auth, secrets dan browser acceptance lulus:
 
 ## 12. Keputusan semasa
 
-<badge>NO-GO</badge>
+**NO-GO**
 
 PGlite, importer dan outbox unit gates lulus. Namun bukti backup database/restore, backup Storage, Auth URL/redirect, hostname kanonik, empat Storage policies Dashboard, Security Advisor UI dan browser acceptance staging penuh belum disahkan. **Production DB, Auth, Worker dan main tree belum diubah oleh release ini.**
