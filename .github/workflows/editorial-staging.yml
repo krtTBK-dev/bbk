@@ -299,6 +299,7 @@ jobs:
             --var "NEXT_PUBLIC_SUPABASE_URL:$STAGING_SUPABASE_URL" \
             --var "NEXT_PUBLIC_SITE_URL:$STAGING_APP_URL" \
             --var "BBK_STAGING_APP_HOST:$STAGING_APP_HOST" \
+            --var "BBK_BUILD_SHA:$GITHUB_SHA" \
             --var 'BBK_DEPLOYMENT_ENVIRONMENT:staging' \
             --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
       - name: Install staging-only Cloudflare Worker secrets
