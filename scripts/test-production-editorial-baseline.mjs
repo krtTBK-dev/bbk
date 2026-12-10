@@ -3,10 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
 const migration = await readFile(new URL('../supabase/production/0001_bbk_editorial_production_baseline.sql', import.meta.url), 'utf8');
-assert.match(migration, /md5\\(v_function\\.prosrc\\)<>'23eb07c247315e6487a266866af55de5'/);
-assert.match(migration, /v_trigger\\.evtenabled<>'O'/);
-assert.match(migration, /has_function_privilege\\('service_role',v_function\\.oid,'EXECUTE'\\)/);
-const executableMigration = migration.replace(/DO \\$production_rls_preflight\\$[\\s\\S]*?\\$production_rls_preflight\\$;/, '');
+assert.match(migration, /md5\(v_function\.prosrc\)<>'23eb07c247315e6487a266866af55de5'/);
+assert.match(migration, /v_trigger\.evtenabled<>'O'/);
+assert.match(migration, /has_function_privilege\('service_role',v_function\.oid,'EXECUTE'\)/);
+const executableMigration = migration.replace(/DO \$production_rls_preflight\$[\s\S]*?\$production_rls_preflight\$;/, '');
 assert.notEqual(executableMigration, migration, 'PGlite cannot execute PostgreSQL event-trigger catalogs; only that live-platform preflight is omitted from the emulator run.');
 assert.doesNotMatch(migration, /cleanup_editorial_staging|acceptance_fixture_restored|bootstrap_bbk_staging|editorial_staging_recovery_probe/i);
 assert.doesNotMatch(migration, /^\s*CREATE\s+POLICY\s+newsroom_media_/im, 'Storage policies remain a separate platform-owner step');
