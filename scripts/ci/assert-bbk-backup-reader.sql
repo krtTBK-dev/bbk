@@ -1,0 +1,78 @@
+-- Read-only dump principal assertions. Run as bbk_backup_reader with
+-- PGOPTIONS='-c default_transaction_read_only=on' in a fresh connection.
+\set ON_ERROR_STOP on
+DO $bbk_backup_reader_guard$
+DECLARE
+  r pg_catalog.pg_roles%ROWTYPE;
+  schema_name text;
+BEGIN
+  SELECT * INTO STRICT r
+  FROM pg_catalog.pg_roles
+  WHERE rolname = current_user;
+
+  IF current_user <> 'bbk_backup_reader'
+     OR pg_catalog.current_setting('default_transaction_read_only') <> 'on'
+     OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication
+     OR NOT r.rolbypassrls OR r.rolinherit
+     OR pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE')
+     OR pg_catalog.pg_has_role(current_user, 'postgres', 'MEMBER')
+     OR pg_catalog.pg_has_role(current_user, 'service_role', 'MEMBER')
+     OR EXISTS (
+       SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = r.oid
+     ) THEN
+    RAISE EXCEPTION 'Backup role identity, BYPASSRLS or non-write attributes do not match';
+  END IF;
+
+  FOREACH schema_name IN ARRAY ARRAY['public','auth','storage','bbk_internal','bbk_public_projection'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname=schema_name)
+       AND pg_catalog.has_schema_privilege(current_user, schema_name, 'CREATE') THEN
+      RAISE EXCEPTION 'Backup role can CREATE in schema %', schema_name;
+    END IF;
+  END LOOP;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_namespace n
+    WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
+      AND NOT pg_catalog.has_schema_privilege(current_user, n.oid, 'USAGE')
+  ) THEN
+    RAISE EXCEPTION 'Backup role is missing USAGE on an application schema';
+  END IF;
+
+  IF NOT pg_catalog.has_table_privilege(current_user, 'auth.users', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.buckets', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.objects', 'SELECT') THEN
+    RAISE EXCEPTION 'Backup role is missing the three exact managed-table SELECT grants for empty-state gates';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_class c
+    WHERE c.relkind IN ('r','p','S','v','m','f')
+      AND (
+        c.relowner = r.oid
+        OR (c.relkind = 'S' AND pg_catalog.has_sequence_privilege(current_user, c.oid, 'UPDATE'))
+        OR (c.relkind <> 'S' AND (
+          pg_catalog.has_table_privilege(current_user, c.oid, 'INSERT')
+          OR pg_catalog.has_table_privilege(current_user, c.oid, 'UPDATE')
+          OR pg_catalog.has_table_privilege(current_user, c.oid, 'DELETE')
+          OR pg_catalog.has_table_privilege(current_user, c.oid, 'TRUNCATE')
+          OR pg_catalog.has_table_privilege(current_user, c.oid, 'TRIGGER')
+        ))
+      )
+  ) THEN
+    RAISE EXCEPTION 'Backup role has a write privilege or owns a database object';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
+      AND p.prosecdef
+      AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')
+  ) THEN
+    RAISE EXCEPTION 'Backup role can execute a SECURITY DEFINER application function';
+  END IF;
+END;
+$bbk_backup_reader_guard$;
