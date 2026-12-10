@@ -34,6 +34,8 @@ const rbacJob = workflow.slice(rbacStart, followStart);
 const followUpJob = workflow.slice(followStart, deployStart);
 const deployJob = workflow.slice(deployStart);
 
+assert.match(workflow, /- dry-run-followup-migrations/,
+  'manual workflow_dispatch must expose a read-only dry-run operation');
 assert.match(workflow, /- apply-followup-migrations/,
   'manual workflow_dispatch must expose the follow-up migration operation');
 assert.match(rbacJob, /inputs\.operation == 'apply-rbac-schema'/,
@@ -42,10 +44,14 @@ assert.doesNotMatch(rbacJob, /inputs\.operation == 'deploy-and-e2e'/,
   'deploy must not try to re-run the prefix-only migration set');
 assert.doesNotMatch(followUpJob, /^\s+needs:/m,
   'the full chain must be runnable independently against an already bootstrapped staging project');
+assert.match(followUpJob, /inputs\.operation == 'dry-run-followup-migrations'/,
+  'the full chain must support a non-mutating dry-run operation');
 assert.match(followUpJob, /inputs\.operation == 'apply-followup-migrations'/);
 assert.match(followUpJob, /inputs\.operation == 'deploy-and-e2e'/);
 assert.match(followUpJob, /npm run test:staging:migration-chain/,
   'the complete source/workflow mapping must be checked before any remote command');
+assert.ok(followUpJob.includes('if [ "${{ inputs.operation }}" = \'dry-run-followup-migrations\' ]; then'),
+  'the dry-run operation must skip the database write command');
 assert.match(followUpJob, /db push[^\n]*--dry-run/,
   'the full migration chain must be dry-run before apply');
 assert.match(followUpJob, /db push[^\n]*--yes/,

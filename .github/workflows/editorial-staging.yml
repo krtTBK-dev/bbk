@@ -11,6 +11,7 @@ on:
           - bootstrap-schema
           - backup-restore-rbac
           - apply-rbac-schema
+          - dry-run-followup-migrations
           - apply-followup-migrations
           - deploy-and-e2e
 
@@ -53,7 +54,11 @@ jobs:
           sed -i 's/"project_id": ".*"/"project_id": "bbk-staging"/' "$workdir/supabase/config.jsonc"
           mkdir -p "$workdir/supabase/migrations"
           cp supabase/staging/0001_editorial_bootstrap.sql "$workdir/supabase/migrations/20261206130000_bbk_editorial_staging_bootstrap.sql"
-          npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
+          if [ "${{ inputs.operation }}" = 'dry-run-followup-migrations' ]; then
+            echo 'Dry-run only: no database write command will be executed.'
+          else
+            npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
+          fi
 
   backup-restore-rbac:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'backup-restore-rbac'
@@ -159,7 +164,7 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   apply-followup-migrations:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'dry-run-followup-migrations' || inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 30
