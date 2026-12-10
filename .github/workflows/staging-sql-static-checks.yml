@@ -32,6 +32,12 @@ on:
       - 'scripts/test-staging-migration-chain.mjs'
       - 'scripts/test-staging-fk-index-migration.mjs'
       - 'scripts/provision-editorial-staging-acceptance.mjs'
+      - 'e2e/editorial-workflow.spec.ts'
+      - 'scripts/test-editorial-validation.mjs'
+      - 'lib/editorial/validation.ts'
+      - 'app/api/editorial/profile/route.ts'
+      - 'app/api/editorial/articles/route.ts'
+      - 'scripts/run-editorial-staging-e2e.mjs'
       - 'supabase/staging/**'
 
 permissions:
