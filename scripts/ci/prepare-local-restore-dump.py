@@ -22,10 +22,10 @@ PLATFORM_DEFAULT_ACL_OWNERS = {
     "supabase_auth_admin",
     "supabase_storage_admin",
 }
-DEFAULT_ACL_PREFIX = re.compile(r"^\\s*ALTER\\s+DEFAULT\\s+PRIVILEGES\\b", re.IGNORECASE)
+DEFAULT_ACL_PREFIX = re.compile(r"^\s*ALTER\s+DEFAULT\s+PRIVILEGES\b", re.IGNORECASE)
 ROLE_CLAUSE = re.compile(
-    r'^\\s*ALTER\\s+DEFAULT\\s+PRIVILEGES\\s+FOR\\s+ROLE\\s+'
-    r'(?:"((?:""|[^"])*)"|([A-Za-z_][A-Za-z0-9_$]*))(?=\\s)',
+    r'^\s*ALTER\s+DEFAULT\s+PRIVILEGES\s+FOR\s+ROLE\s+'
+    r'(?:"((?:""|[^"])*)"|([A-Za-z_][A-Za-z0-9_$]*))(?=\s)',
     re.IGNORECASE,
 )
 
