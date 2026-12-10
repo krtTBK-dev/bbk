@@ -29,6 +29,22 @@ test('accepts the editorial article shape submitted by the real admin workflow',
   assert.equal(validateEditorialArticle({ ...article, reporterId: '' }), true);
 });
 
+test('accepts nullable timestamps returned by Postgres for an unpublished draft', () => {
+  const persistedDraft = {
+    ...article,
+    publishedAt: null,
+    scheduledAt: null,
+    correctedAt: null,
+  };
+  const submittedReview = {
+    ...review,
+    action: 'submitted',
+    note: 'Artikel dihantar untuk semakan editorial.',
+  };
+  assert.equal(validateEditorialArticle(persistedDraft), true);
+  assert.equal(validateArticleWrite({ ...persistedDraft, status: 'pending_review' }, submittedReview), null);
+});
+
 test('rejects malformed values that would crash public rendering', () => {
   assert.notEqual(validateArticleWrite({ ...article, body: { text: 'not a string' } }, review), null);
   assert.notEqual(validateArticleWrite({ ...article, summary: ['not', 'text'] }, review), null);
