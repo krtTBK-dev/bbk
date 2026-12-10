@@ -13,7 +13,7 @@
 
 DO $guard$
 DECLARE
-  current_role pg_catalog.pg_roles%ROWTYPE;
+  v_role_record pg_catalog.pg_roles%ROWTYPE;
 BEGIN
   IF pg_catalog.to_regrole('bbk_backup_reader') IS NOT NULL THEN
     RAISE EXCEPTION 'bbk_backup_reader already exists; inspect and reconcile it manually instead of rerunning this provisioning script';
@@ -22,10 +22,10 @@ BEGIN
     RAISE EXCEPTION 'Run this script as the Supabase postgres database administrator';
   END IF;
 
-  SELECT * INTO STRICT current_role
+  SELECT * INTO STRICT v_role_record
   FROM pg_catalog.pg_roles
   WHERE rolname = current_user;
-  IF NOT current_role.rolcreaterole OR NOT current_role.rolbypassrls THEN
+  IF NOT v_role_record.rolcreaterole OR NOT v_role_record.rolbypassrls THEN
     RAISE EXCEPTION 'Current postgres role cannot create a BYPASSRLS login; stop without using a superuser escalation';
   END IF;
 
