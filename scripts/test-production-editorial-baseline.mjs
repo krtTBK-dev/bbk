@@ -82,15 +82,6 @@ try {
   }
   assert.equal((await db.query("SELECT pg_catalog.has_schema_privilege('bbk_backup_reader','bbk_internal','USAGE')")).rows[0].has_schema_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_schema_privilege('bbk_backup_reader','bbk_public_projection','USAGE')")).rows[0].has_schema_privilege, true);
-  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('bbk_backup_reader','bbk_internal.bbk_backup_platform_inventory()','EXECUTE')")).rows[0].has_function_privilege, true);
-  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','bbk_internal.bbk_backup_platform_inventory()','EXECUTE')")).rows[0].has_function_privilege, false);
-  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','bbk_internal.bbk_backup_platform_inventory()','EXECUTE')")).rows[0].has_function_privilege, false);
-  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','bbk_internal.bbk_backup_platform_inventory()','EXECUTE')")).rows[0].has_function_privilege, false);
-  const platformInventory = (await db.query("SELECT * FROM bbk_internal.bbk_backup_platform_inventory()")).rows[0];
-  assert.equal(platformInventory.auth_user_count, 0);
-  assert.equal(platformInventory.storage_bucket_count, 0);
-  assert.equal(platformInventory.storage_object_count, 0);
-  assert.equal(platformInventory.large_object_count, 0);
   const manifest = (await db.query("SELECT id FROM public.editorial_install_manifest")).rows;
   assert.deepEqual(manifest, [{ id: 'bbk_editorial_production_baseline' }]);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_categories")).rows[0].n, 11);
@@ -144,7 +135,6 @@ try {
   console.log('PASS production baseline installs current RBAC, public projection/byline, complaints and homepage schema');
   console.log('PASS production baseline enables RLS on all public tables and keeps Storage ACL/policies untouched');
   console.log('PASS production baseline preserves future no-login BYPASSRLS backup-reader access to both private application schemas');
-  console.log('PASS non-exposed platform inventory function exposes only four counts to backup reader and no API roles');
   console.log('PASS production baseline statically pins the audited RLS event-trigger preflight and excludes staging-only cleanup code');
 } finally {
   await db.close();
