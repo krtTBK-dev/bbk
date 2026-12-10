@@ -286,18 +286,28 @@ if ! docker run --rm --network host --user "$(id -u):$(id -g)" \
     -e PGPASSFILE=/run/bbk-secrets/remote.pgpass \
     postgres:17.12-bookworm pg_dump \
       --schema=public --schema=bbk_internal --schema=bbk_public_projection \
-      --lock-wait-timeout=30s --file=/backup/database.sql --format=plain --verbose \
+      --lock-wait-timeout=30s --file=/backup/database.raw.sql --format=plain --verbose \
     > "$LOG_DIR/dump-application-schemas.log" 2>&1; then
   mark_failed backup
   write_result
   printf 'PostgreSQL 17.12 application-schema dump failed; raw client output was suppressed.\n' >&2
   exit 12
 fi
-[[ -s "$RAW_DIR/database.sql" ]] || {
+[[ -s "$RAW_DIR/database.raw.sql" ]] || {
   mark_failed backup; write_result
-  printf 'Application schema dump output is missing or empty.\n' >&2
+  printf 'Application schema raw dump output is missing or empty.\\n' >&2
   exit 13
 }
+# Supabase-managed default ACLs belong to the target platform, not this
+# application-schema dump. Keep postgres-owned defaults (including BBK reader
+# grants); discard only known platform owners and fail on unknown ownership.
+if ! python3 "$GITHUB_WORKSPACE/scripts/ci/prepare-local-restore-dump.py" \
+    "$RAW_DIR/database.raw.sql" "$RAW_DIR/database.sql" \
+    > "$LOG_DIR/prepare-restore-dump.log" 2>&1; then
+  mark_failed backup; write_result
+  printf 'Application dump contains unsupported default ACL ownership; restore preparation refused.\\n' >&2
+  exit 13
+fi
 chmod 600 "$RAW_DIR/database.sql"
 (cd "$RAW_DIR" && sha256sum database.sql > SHA256SUMS)
 backup_status='pass_application_schema_dump_no_role_escalation'
