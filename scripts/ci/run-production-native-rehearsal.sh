@@ -123,7 +123,7 @@ if ! node "$ROOT/scripts/test-bbk-storage-backup-policy.mjs" > "$LOG_ROOT/storag
   printf 'Local Storage backup identity policy test failed; safe test diagnostics follow.\n' >&2
   grep -E "AssertionError|Error:|PASS:" "$LOG_ROOT/storage-backup-policy.log" | tail -n 40 >&2 || true
   exit 30
-}
+fi
 grep "^PASS:" "$LOG_ROOT/storage-backup-policy.log"
 
 printf 'PASS: native Supabase Local Stack accepted current production baseline.\n'
