@@ -324,10 +324,11 @@ try {
         user_metadata: { display_name: 'BBK Ephemeral Non-Editor Acceptance' },
       },
     });
-    if (!created.response.ok || typeof created.data?.user?.id !== 'string') {
+    const createdUser = created.data?.user ?? created.data;
+    if (!created.response.ok || typeof createdUser?.id !== 'string') {
       throw new Error(`Staging-only ephemeral non-editor creation failed (${created.response.status}); response details withheld.`);
     }
-    nonEditorUserId = created.data.user.id;
+    nonEditorUserId = createdUser.id;
 
     const other = await loginIdentity(nonEditorEmail, nonEditorPassword);
     nonEditorToken = other.access_token;
