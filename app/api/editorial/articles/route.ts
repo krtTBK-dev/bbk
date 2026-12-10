@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import type { Article, EditorialReview } from '@/lib/types';
@@ -21,10 +22,24 @@ export async function GET() {
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: 'Tidak dapat memuat kandungan editorial.' }, { status: 503 });
     if (!editor && (data ?? []).length === 0) {
-      return NextResponse.json(
-        { articles: publicFallbackArticles, source: 'public-snapshot-fallback' },
-        { headers: { 'Cache-Control': 'no-store' } },
-      );
+      // Snapshot fallback is only an initial-onboarding bridge. Once any source
+      // article exists, an empty public projection is authoritative: do not
+      // resurrect a withdrawn/retracted catalogue from the static snapshot.
+      try {
+        const admin = createSupabaseAdminClient();
+        const { count: sourceArticleCount, error: sourceCountError } = await admin
+          .from('editorial_articles')
+          .select('id', { count: 'exact', head: true });
+        if (!sourceCountError && sourceArticleCount === 0) {
+          return NextResponse.json(
+            { articles: publicFallbackArticles, source: 'public-snapshot-fallback' },
+            { headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+      } catch {
+        // Fail closed: without an authoritative source count, never republish
+        // the static snapshot merely because the public projection is empty.
+      }
     }
     const articles = (data ?? []).map((row: any) => {
       const article: Record<string, unknown> = {
