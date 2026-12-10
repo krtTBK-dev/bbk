@@ -156,18 +156,26 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       },
     );
     const directAdminBody = await directAdminResponse.json().catch(() => ({})) as {
-      user?: { user_metadata?: { display_name?: unknown } };
-      user_metadata?: { display_name?: unknown };
+      user?: { user_metadata?: Record<string, unknown> };
+      user_metadata?: Record<string, unknown>;
     };
-    const directAdminName = directAdminBody.user?.user_metadata?.display_name
-      ?? directAdminBody.user_metadata?.display_name;
+    const directAdminUser = directAdminBody.user ?? directAdminBody;
+    const directAdminMetadata = directAdminUser.user_metadata ?? {};
+    const directAdminName = directAdminMetadata.display_name;
+    const safeMetadataValue = (key: string) => {
+      const value = directAdminMetadata[key];
+      return typeof value === 'string' ? value.slice(0, 120) : value === undefined ? 'missing' : typeof value;
+    };
     console.info('[profile-acceptance] direct Auth Admin GET', JSON.stringify({
       status: directAdminResponse.status,
-      displayName: typeof directAdminName === 'string' ? directAdminName : 'missing',
+      metadataKeys: Object.keys(directAdminMetadata).sort(),
+      display_name: safeMetadataValue('display_name'),
+      full_name: safeMetadataValue('full_name'),
+      name: safeMetadataValue('name'),
       expected: testDisplayName,
       projectRef: targetSupabaseUrl.hostname.split('.')[0],
     }));
-    expect(directAdminResponse.ok()).toBeTruthy();
+    expect(directAdminResponse.ok).toBe(true);
     expect(directAdminName).toBe(testDisplayName);
 
     const profileReadback = await page.request.get('/api/editorial/profile', { headers: { 'cache-control': 'no-cache' } });
