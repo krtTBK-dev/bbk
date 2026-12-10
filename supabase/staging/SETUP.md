@@ -57,8 +57,11 @@ Configure GitHub environment `editorial-staging`:
 - `BBK_STAGING_CLOUDFLARE_API_TOKEN` and `BBK_STAGING_CLOUDFLARE_ACCOUNT_ID` — deployment access scoped to the staging Worker/account.
 - `BBK_STAGING_SUPABASE_ANON_KEY` — staging project's publishable/anon key.
 - `BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY` — staging service-role key; used by the runner's recovery code only. Never add it to Wrangler, app vars, build args or browser context.
-- `BBK_STAGING_EDITOR_EMAIL` — `krtbukitkepayang@gmail.com`.
-- `BBK_STAGING_EDITOR_PASSWORD` — the confirmed staging-only editor password.
+- `BBK_STAGING_CHIEF_TEST_EMAIL` / `BBK_STAGING_CHIEF_TEST_PASSWORD` — akaun Ketua Editor ujian yang khusus untuk staging.
+- `BBK_STAGING_ASSISTANT_TEST_EMAIL` / `BBK_STAGING_ASSISTANT_TEST_PASSWORD` — akaun Penolong Ketua Editor ujian yang khusus untuk staging.
+- `BBK_STAGING_JOURNALIST_TEST_EMAIL` / `BBK_STAGING_JOURNALIST_TEST_PASSWORD` — akaun Wartawan ujian yang khusus untuk staging.
 - `BBK_STAGING_MUTATION_APPROVAL` — exact value `I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET`.
+
+All three test identities must be confirmed, distinct, and separate from `krtbukitkepayang@gmail.com`. The production Chief Editor identity must never be used by the staging E2E runner. Keep these credentials only in the protected GitHub Environment; do not place them in source files or chat.
 
 Run `deploy-and-e2e` only after steps 1–3 are complete and the deployment URL/host variables are correct. A successful workflow run is the required evidence for the actual browser → API → Supabase flow and recovery. `--list`, build, or a green schema-bootstrap job alone is not E2E acceptance.
