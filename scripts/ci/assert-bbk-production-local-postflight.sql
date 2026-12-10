@@ -31,7 +31,8 @@ DECLARE
     'bbk_newsroom_media_editor_select',
     'bbk_newsroom_media_editor_insert',
     'bbk_newsroom_media_editor_update',
-    'bbk_newsroom_media_editor_delete'
+    'bbk_newsroom_media_editor_delete',
+    'bbk_newsroom_media_backup_list'
   ];
   v_count integer;
   v_name text;
@@ -96,11 +97,11 @@ BEGIN
     AND p.tablename = 'objects'
     AND p.policyname = ANY(expected_storage_policies);
   IF v_count <> pg_catalog.cardinality(expected_storage_policies) THEN
-    RAISE EXCEPTION 'Expected exactly four current BBK Storage policies, found %', v_count;
+    RAISE EXCEPTION 'Expected exactly five current BBK Storage policies, found %', v_count;
   END IF;
 
   IF (SELECT pg_catalog.count(*) FROM pg_catalog.pg_policies
-      WHERE schemaname = 'storage' AND tablename = 'objects') <> 4 THEN
+      WHERE schemaname = 'storage' AND tablename = 'objects') <> 5 THEN
     RAISE EXCEPTION 'Unexpected additional Storage policy exists on storage.objects';
   END IF;
 
@@ -187,7 +188,7 @@ BEGIN
     RAISE EXCEPTION 'Storage readiness RPC ACL does not match service-role-only requirement';
   END IF;
 
-  RAISE NOTICE 'PASS: current production baseline, RLS event trigger, role grants, and four Storage policies verified';
+  RAISE NOTICE 'PASS: current production baseline, RLS event trigger, role grants, and five Storage policies verified';
 END;
 $bbk_native_postflight$;
 
@@ -207,14 +208,14 @@ END;
 $assert_storage_readiness$;
 RESET ROLE;
 
--- Negative test: any unreviewed fifth policy must force readiness to false.
+-- Negative test: any unreviewed sixth policy must force readiness to false.
 CREATE POLICY bbk_native_unexpected_extra_policy ON storage.objects
   FOR SELECT TO anon USING (true);
 SET ROLE service_role;
 DO $assert_storage_readiness_fails_closed$
 BEGIN
   IF public.bbk_storage_policy_ready() IS DISTINCT FROM false THEN
-    RAISE EXCEPTION 'Storage readiness accepted an unreviewed extra policy';
+    RAISE EXCEPTION 'Storage readiness accepted an unreviewed sixth policy';
   END IF;
 END;
 $assert_storage_readiness_fails_closed$;
