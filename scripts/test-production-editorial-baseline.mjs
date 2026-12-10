@@ -68,7 +68,7 @@ try {
     'editorial_roles','editorial_profiles','editorial_invitations','editorial_journalist_slots',
     'editorial_auth_outbox','editorial_role_audit','editorial_articles','editorial_reviews',
     'editorial_categories','editorial_site_content','editorial_media','editorial_complaints',
-    'editorial_complaint_communications','editorial_homepage_layout',
+    'editorial_complaint_communications','editorial_complaint_notification_outbox','editorial_homepage_layout',
   ];
   const tableRows = (await db.query(`
     SELECT c.relname, c.relrowsecurity
@@ -93,9 +93,35 @@ try {
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_complaints','INSERT')")).rows[0].has_table_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.manage_editorial_complaint(uuid,text,text,text,uuid,text)','EXECUTE')")).rows[0].has_function_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.manage_editorial_complaint(uuid,text,text,text,uuid,text)','EXECUTE')")).rows[0].has_function_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.editorial_complaint_notification_outbox','SELECT')")).rows[0].has_table_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_complaint_notification_outbox','SELECT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_complaint_notification_outbox','INSERT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_complaint_notification_outbox','UPDATE')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_complaint_notification_outbox','DELETE')")).rows[0].has_table_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_sequence_privilege('service_role','public.editorial_complaint_notification_outbox_id_seq','USAGE')")).rows[0].has_sequence_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.claim_editorial_complaint_notification_outbox(bigint)','EXECUTE')")).rows[0].has_function_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.claim_editorial_complaint_notification_outbox(bigint)','EXECUTE')")).rows[0].has_function_privilege, true);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_trigger WHERE tgname='editorial_complaint_notification_after_insert' AND NOT tgisinternal")).rows[0].n, 1);
   assert.equal((await db.query("SELECT public.bbk_storage_policy_ready() AS ready")).rows[0].ready, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.bbk_storage_policy_ready()','EXECUTE')")).rows[0].has_function_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.bbk_storage_policy_ready()','EXECUTE')")).rows[0].has_function_privilege, true);
+
+  await db.exec(`
+    INSERT INTO public.editorial_complaints
+      (submission_key,reference_number,access_code_hash,name,contact,subject,message)
+    VALUES
+      ('87654321-4321-4321-8321-123456789abc','',repeat('a',64),
+       'Ujian BBK','uji@example.test','Ujian antrean','Aduan ujian sahaja');
+  `);
+  const queuedComplaint = (await db.query(`
+    SELECT q.state,q.attempts,c.reference_number
+    FROM public.editorial_complaint_notification_outbox q
+    JOIN public.editorial_complaints c ON c.id=q.complaint_id
+  `)).rows;
+  assert.equal(queuedComplaint.length, 1, 'complaint insert creates exactly one outbox row');
+  assert.equal(queuedComplaint[0].state, 'pending');
+  assert.equal(queuedComplaint[0].attempts, 0);
+  assert.match(queuedComplaint[0].reference_number, /^BBK-[0-9]{4}-[0-9]{8}$/);
 
   await db.exec(`
     CREATE POLICY bbk_newsroom_media_editor_select ON storage.objects FOR SELECT TO authenticated
