@@ -39,10 +39,19 @@ BEGIN
     RAISE EXCEPTION 'Backup role is missing USAGE on an application schema';
   END IF;
 
-  IF NOT pg_catalog.has_table_privilege(current_user, 'auth.users', 'SELECT')
-     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.buckets', 'SELECT')
-     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.objects', 'SELECT') THEN
-    RAISE EXCEPTION 'Backup role is missing the three exact managed-table SELECT grants for empty-state gates';
+  IF NOT pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()') IS NOT NULL
+     OR NOT pg_catalog.has_function_privilege(current_user, 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'bbk_internal.bbk_backup_platform_inventory()', 'EXECUTE')
+     OR NOT (
+       SELECT p.prosecdef
+              AND p.proowner = 'postgres'::regrole
+              AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       FROM pg_catalog.pg_proc p
+       WHERE p.oid = 'bbk_internal.bbk_backup_platform_inventory()'::regprocedure
+     ) THEN
+    RAISE EXCEPTION 'Backup role lacks the approved non-exposed platform inventory function or its owner/search_path/ACL is unsafe';
   END IF;
 
   IF EXISTS (
@@ -72,6 +81,7 @@ BEGIN
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
       AND p.prosecdef
+      AND p.oid <> pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()')
       AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')
   ) THEN
     RAISE EXCEPTION 'Backup role can execute a SECURITY DEFINER application function';
