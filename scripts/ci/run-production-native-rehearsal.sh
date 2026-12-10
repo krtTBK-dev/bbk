@@ -63,22 +63,9 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   }
 
 # Use the exact approved provisioning SQL before the production baseline.
-# Replace the password only in this disposable runner's private work directory.
-python3 - "$ROOT/supabase/ops/bbk-backup-reader-provision.sql" "$LOCAL_DIR/provision-backup-reader.sql" <<'PY'
-import pathlib, sys
-source = pathlib.Path(sys.argv[1]).read_text()
-source = source.replace(
-    'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD',
-    'local-only-test-password-not-for-production'
-)
-if 'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD' in source:
-    raise SystemExit('Local backup reader password substitution failed')
-target = pathlib.Path(sys.argv[2])
-target.write_text(source)
-target.chmod(0o600)
-PY
+# It creates a NOLOGIN reader; no password or usable login is created locally.
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
-  --file "$LOCAL_DIR/provision-backup-reader.sql" \
+  --file "$ROOT/supabase/ops/bbk-backup-reader-provision.sql" \
   >"$LOG_ROOT/backup-reader-provision-local-only.log" 2>&1 || {
     printf 'Local backup-reader provisioning failed; safe PostgreSQL diagnostics follow.\\n' >&2
     show_sql_diagnostic "$LOG_ROOT/backup-reader-provision-local-only.log" >&2
