@@ -198,6 +198,35 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page.getByText('Tetapan penerbitan disimpan dalam Supabase.')).toBeVisible();
     console.log('E2E CHECKPOINT: portal settings save/restore passed');
 
+    const homepageLayoutLoad = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'GET',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Muka hadapan', exact: true }).click();
+    const homepageLayoutResponse = await homepageLayoutLoad;
+    expect(homepageLayoutResponse.ok()).toBeTruthy();
+    await expect(page.getByRole('heading', { name: 'Pengurus visual muka hadapan' })).toBeVisible();
+    const homepageLayoutSave = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'PUT',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Simpan & terbitkan susun atur' }).click();
+    const homepageLayoutSaved = await homepageLayoutSave;
+    expect(homepageLayoutSaved.ok()).toBeTruthy();
+    const homepageLayoutResult = await homepageLayoutSaved.json() as { code?: string; sections?: unknown[] };
+    expect(homepageLayoutResult.code).toBe('SAVED');
+    expect(homepageLayoutResult.sections).toHaveLength(21);
+    await expect(page.getByText('Susun atur muka hadapan berjaya disimpan dan diterbitkan.')).toBeVisible();
+    await page.reload();
+    const homepageLayoutReload = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'GET',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Muka hadapan', exact: true }).click();
+    expect((await homepageLayoutReload).ok()).toBeTruthy();
+    await expect(page.getByRole('heading', { name: 'Pengurus visual muka hadapan' })).toBeVisible();
+    console.log('E2E CHECKPOINT: homepage visual layout load/save/reload passed');
+
     const announcementText = `BBK E2E Announcement ${runId}`;
     await page.getByLabel('Teks pengumuman').fill(announcementText);
     const announcementCreate = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
