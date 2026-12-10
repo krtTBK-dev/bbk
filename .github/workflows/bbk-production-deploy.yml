@@ -105,6 +105,8 @@ jobs:
           curl --fail --silent --show-error "${api}/public_editorial_categories?select=id&limit=50" "${public_headers[@]}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);if(!Array.isArray(a)||a.length<11)process.exit(1)})"
           curl --fail --silent --show-error "${api}/public_site_content?select=id&limit=1" "${public_headers[@]}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);if(!Array.isArray(a)||a.length!==1)process.exit(1)})"
           curl --fail --silent --show-error "$BBK_PRODUCTION_SUPABASE_URL/storage/v1/bucket/newsroom-media" "${service_headers[@]}" --output /dev/null
+          storage_ready="$(curl --fail --silent --show-error "${api}/rpc/bbk_storage_policy_ready" "${service_headers[@]}" -H 'Content-Type: application/json' --data '{}')"
+          test "$storage_ready" = 'true'
       - name: Build editorial Cloudflare Worker
         env:
           BBK_EDITORIAL_RBAC_V2: "true"
