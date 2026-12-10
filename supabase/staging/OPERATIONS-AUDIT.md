@@ -339,3 +339,44 @@ The static CI path filter now includes this E2E runner and runs `node --check` o
 This is a staging-only source change. It does not modify `main`, production Supabase, or the production Worker. Re-dispatch `deploy-and-e2e` only after the new static syntax check and remote migration dry-run finish successfully.
 
 Production remains **NO-GO** and was not modified.
+
+
+## Addendum — browser E2E nullable-date and profile confirmation fixes (2026-12-11)
+
+GitHub Actions run **48644040091** (Editorial staging, run 184) was dispatched on `bbk-mvp-staging`, commit `3accdd3253a3c84f036dc6104bd497e7007ec8a6`.
+
+### Run 184 outcome
+
+- The 15-migration staging reconciliation succeeded; no new migration was pending.
+- The isolated `bbk-editorial-staging` Worker build, deployment and staging Worker secret installation succeeded. Worker version: `e235b145-4690-49de-a4e5-f7865fd4a9b7`.
+- Provisioning passed for the confirmed Chief Editor, Assistant Editor and Journalist identities with their expected active RBAC roles.
+- The guarded Recovery RPC preflight passed. It produced the expected SQLSTATE `22023` for the deliberately invalid run marker before any cleanup `DELETE`.
+- The browser E2E then failed. The live Auth/RBAC/RLS/Storage acceptance step was consequently skipped.
+- The browser's draft-create operation succeeded. The run's unique test article was later soft-deleted/archived by the guarded recovery routine, with a cleanup audit entry. The category snapshot and Chief Editor Auth metadata were restored. The runner logged: `Recovery check passed for test run bbk-e2e-d2babf8765b0`.
+- No staging database schema, grants, RLS policies, RBAC rows or Storage policies were changed during diagnosis.
+
+### Confirmed article-submission defect
+
+Read-only inspection of the test article after recovery showed that the database stores an unpublished article's `publishedAt` property as JSON `null`. The GET endpoint also copied the nullable `published_at` column into the application payload. On the subsequent PUT used by edit/submit-for-review, `validateOptionalDate` rejected `null`, even though it is the normal representation of an unset publication timestamp. The initial draft insert therefore passed, while the subsequent edit/submission was rejected by the application validator before the second `save_editorial_change` RPC was called.
+
+The staging database confirmed that the article and its initial draft review were committed successfully; after failure, only the guarded cleanup event remained as the additional review entry. The category used by the test was active. This was an API projection/validation contract mismatch, not a database permission or RBAC failure.
+
+### Source corrections
+
+- `app/api/editorial/articles/route.ts` now omits `publishedAt` from the JSON payload when the database value is SQL NULL. A real timestamp is still returned unchanged. This keeps the application payload aligned with the existing strict TypeScript `Article` type and write validator.
+- `scripts/test-editorial-validation.mjs` now includes a regression test for a persisted draft whose optional publication/scheduling/correction timestamps are null; both the read shape and a subsequent pending-review write must validate.
+- `app/api/editorial/profile/route.ts` now reads the Auth user back after `updateUser` and returns `SAVED` only when the persisted `display_name` matches the requested name. The earlier retry displayed a stale name despite a successful Auth update response; the new read-after-write check prevents a success response from being returned without confirmation.
+- `e2e/editorial-workflow.spec.ts` now includes the profile response's saved display name and the article-submission HTTP status/code/error in assertion diagnostics, without logging credentials or tokens.
+- `.github/workflows/staging-sql-static-checks.yml` now triggers on all changed route/validator/E2E/test sources and runs the editorial payload validation test suite.
+
+Source commits on `bbk-mvp-staging`:
+- Article response null-date normalization: `898d1a48f628ef7f00619df81418532fbfb0f41d`
+- Auth profile read-after-write confirmation: `39c38dcfefbbad7f010a2bb9ae5017421ea27e3`
+- Validator null-date compatibility: `6b8ef98ce41426dd779dfba3e08110866f2a517b`
+- Regression test: `58aaa30d4cc7c39b32ca35499f0397974425a061`
+- E2E response diagnostics: `3e11ff31db0d92d2fb200979df7f6a24c5d056af`
+- Static CI paths and validation test: `a9cbbfd3ba3cb4eee9f8f7af82e2b56ac8865109`
+
+These changes affect only the staging branch and do not apply any live SQL or migration. The next push-triggered static/local rehearsal and read-only remote migration dry-run are release gates before another `deploy-and-e2e` dispatch. Once those are green, rerun the full browser acceptance and live Auth/RBAC/RLS/Storage acceptance.
+
+Production remains **NO-GO** and was not modified.
