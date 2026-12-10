@@ -109,7 +109,7 @@ Selepas schema, Storage policies, Auth, secrets dan browser acceptance lulus:
 2. Jalankan `BBK editorial production deploy` secara manual pada `main`. Input confirmation mesti tepat `BBK-PRODUCTION-DEPLOY` dan change reference mesti diisi.
 3. Workflow memeriksa schema, grants service-role yang diperlukan, 11 kategori, site content, status artikel (0 atau 14), bucket dan `bbk_storage_policy_ready() = true` sebelum deploy.
 4. Workflow build/deploy Worker `bbk`, pasang secrets, buat smoke checks awam dan menghantar jemputan Ketua Editor rasmi melalui outbox. Email dihantar hanya jika provider Gmail Apps Script dikonfigurasi dan outbox mengesahkan delivery.
-5. Jika public projection masih kosong, API awam memaparkan snapshot disemak (14 artikel, 2 pengumuman) sebagai fallback. Database menjadi sumber utama selepas import.
+5. API awam hanya memaparkan snapshot disemak (14 artikel, 2 pengumuman) apabila public projection kosong **dan** kiraan baris sumber `editorial_articles` masih sifar. Kiraan menggunakan service-role server yang diberi SELECT sahaja. Jika kandungan pernah diimport lalu semua artikel ditarik balik/dipadam, fallback tidak menghidupkan semula artikel atau pengumuman lama. Halaman artikel turut mengesahkan status penerbitan di server sebelum menghasilkan HTML.
 
 ## 9. Import kandungan selepas Ketua Editor menerima jemputan
 
