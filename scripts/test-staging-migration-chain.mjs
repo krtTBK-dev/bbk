@@ -20,8 +20,8 @@ const migrations = [
 ];
 
 assert.equal(migrations.length, 15, 'the staging source chain must contain 14 applied versions plus the pending FK-index migration');
-assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 14,
-  'migration timestamps must be unique and ordered');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 15,
+  'all 15 migration timestamps, including the pending FK-index migration, must be unique and ordered');
 
 const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
 const rbacStart = workflow.indexOf('  apply-rbac-schema:');
