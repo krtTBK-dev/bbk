@@ -209,6 +209,43 @@ def main() -> int:
     if "test:storage:backup-policy" not in (ROOT / "package.json").read_text(encoding="utf-8"):
         failures.append("package.json does not expose the Storage backup policy integration test")
 
+    STORAGE_WORKFLOW_PATH = ROOT / ".github/workflows/bbk-storage-backup-restore.yml"
+    if not STORAGE_WORKFLOW_PATH.is_file():
+        failures.append("manual Storage backup workflow is missing")
+    else:
+        media_workflow = STORAGE_WORKFLOW_PATH.read_text(encoding="utf-8")
+        for label, passed in {
+            "manual Storage workflow is workflow_dispatch only": "workflow_dispatch:" in media_workflow and not re.search(r"^\\s*push:", media_workflow, re.MULTILINE),
+            "manual Storage workflow is restricted to main": "github.ref == 'refs/heads/main'" in media_workflow,
+            "manual Storage workflow requires exact confirmation": "BBK-STORAGE-READONLY-BACKUP-LOCAL-RESTORE" in media_workflow,
+            "manual Storage workflow uses a protected GitHub Environment": "bbk-storage-backup-restore-approval" in media_workflow,
+            "manual Storage workflow calls the guarded orchestration script": "scripts/ci/run-bbk-storage-backup-restore.sh" in media_workflow,
+            "manual Storage artifact contains ciphertext, checksum and safe result only": all(token in media_workflow for token in ("/encrypted/*.age", "/encrypted/*.sha256", "/result.json")),
+            "manual Storage artifact retention is bounded": "retention-days: 7" in media_workflow,
+            "manual Storage workflow never uploads plaintext": all(token not in media_workflow for token in ("/raw/", "manifest.json", "objects/")),
+        }.items():
+            if not passed:
+                failures.append(label)
+
+    orchestrator = ROOT / "scripts/ci/run-bbk-storage-backup-restore.sh"
+    if not orchestrator.is_file() or orchestrator.stat().st_size == 0:
+        failures.append("Storage backup/restore orchestrator is missing")
+    else:
+        shell = orchestrator.read_text(encoding="utf-8")
+        for token in (
+            "assert-bbk-backup-reader.sql",
+            "bbk_backup_platform_inventory()",
+            "default_transaction_read_only=on",
+            "backup-bbk-storage-objects.mjs",
+            "age --encrypt",
+            "restore-bbk-storage-objects.mjs",
+            "BBK_STORAGE_RESTORE_TARGET='local'",
+        ):
+            if token not in shell:
+                failures.append(f"Storage orchestrator is missing safety marker: {token}")
+        if "SUPABASE_SERVICE_ROLE_KEY" in shell and "BBK_STORAGE_SUPABASE_ANON_KEY" not in shell:
+            failures.append("Storage orchestrator appears to use service-role for source backup")
+
     # Guard against known fail-open patterns in the data path and cleanup.
     if re.search(r"^\s*set\s+\+e\b", script, re.MULTILINE):
         failures.append("set +e found; failures may be silently ignored")
