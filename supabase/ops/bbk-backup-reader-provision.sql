@@ -12,12 +12,27 @@
 -- buckets/objects, and large objects must be empty for this workflow to proceed.
 
 DO $guard$
+DECLARE
+  current_role pg_catalog.pg_roles%ROWTYPE;
 BEGIN
   IF pg_catalog.to_regrole('bbk_backup_reader') IS NOT NULL THEN
     RAISE EXCEPTION 'bbk_backup_reader already exists; inspect and reconcile it manually instead of rerunning this provisioning script';
   END IF;
   IF current_user <> 'postgres' THEN
     RAISE EXCEPTION 'Run this script as the Supabase postgres database administrator';
+  END IF;
+
+  SELECT * INTO STRICT current_role
+  FROM pg_catalog.pg_roles
+  WHERE rolname = current_user;
+  IF NOT current_role.rolcreaterole OR NOT current_role.rolbypassrls THEN
+    RAISE EXCEPTION 'Current postgres role cannot create a BYPASSRLS login; stop without using a superuser escalation';
+  END IF;
+
+  IF NOT pg_catalog.has_table_privilege(current_user, 'auth.users', 'SELECT WITH GRANT OPTION')
+     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.buckets', 'SELECT WITH GRANT OPTION')
+     OR NOT pg_catalog.has_table_privilege(current_user, 'storage.objects', 'SELECT WITH GRANT OPTION') THEN
+    RAISE EXCEPTION 'postgres lacks grant-option SELECT on managed preflight tables; stop and request Supabase platform support';
   END IF;
 END;
 $guard$;
