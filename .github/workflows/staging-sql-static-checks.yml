@@ -15,6 +15,11 @@ on:
       - 'scripts/test-staging-fk-index-migration.mjs'
       - 'scripts/provision-editorial-staging-acceptance.mjs'
       - 'scripts/run-editorial-staging-e2e.mjs'
+      - 'app/api/editorial/articles/route.ts'
+      - 'app/api/editorial/profile/route.ts'
+      - 'lib/editorial/validation.ts'
+      - 'scripts/test-editorial-validation.mjs'
+      - 'e2e/editorial-workflow.spec.ts'
       - 'supabase/staging/**'
   pull_request:
     paths:
@@ -55,6 +60,8 @@ jobs:
         run: |
           node --check scripts/provision-editorial-staging-acceptance.mjs
           node --check scripts/run-editorial-staging-e2e.mjs
+      - name: Run editorial payload validation tests
+        run: npm run test:editorial:validation
       - name: Verify all applied migration sources and the pending index migration
         run: npm run test:staging:migration-chain
       - name: Rehearse the additive FK supporting-index migration locally
