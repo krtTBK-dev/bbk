@@ -51,13 +51,14 @@ export function ArticleView({ slug }: { slug: string }) {
   }
 
   const articleBody = typeof article.body === 'string' ? article.body : '';
+  const reporterName = typeof reporterName === 'string' && reporterName.trim() ? reporterName : 'Meja Berita BBK';
   const paragraphs = articleBody.split(/\n\s*\n/).filter(Boolean);
   const related = publishedArticles.filter((item) => item.id !== article.id && item.category === article.category).slice(0, 3);
   const moreNews = publishedArticles.filter((item) => item.id !== article.id && item.category !== article.category).slice(0, 2);
   const jsonLd = {
     '@context': 'https://schema.org', '@type': 'NewsArticle', headline: article.title, description: article.summary,
     image: [article.heroImage], datePublished: article.publishedAt, dateModified: article.correctedAt || article.updatedAt,
-    author: [{ '@type': 'Person', name: article.reporterName }],
+    author: [{ '@type': 'Person', name: reporterName }],
     publisher: { '@type': 'Organization', name: 'Berita Bukit Kepayang' },
     isAccessibleForFree: true,
   };
@@ -81,8 +82,8 @@ export function ArticleView({ slug }: { slug: string }) {
             <h1>{article.title}</h1>
             <p className="article-deck">{article.summary}</p>
             <div className="article-header-meta">
-              <div className="reporter-avatar">{article.reporterName.split(' ').map((word) => word[0]).join('').slice(0, 2)}</div>
-              <div className="reporter-details"><span>Laporan oleh</span><strong>{article.reporterName}</strong></div>
+              <div className="reporter-avatar">{reporterName.split(' ').map((word) => word[0]).join('').slice(0, 2)}</div>
+              <div className="reporter-details"><span>Laporan oleh</span><strong>{reporterName}</strong></div>
               <div className="header-meta-divider" />
               <div className="publish-details"><span><CalendarDays size={15} /> {formatDate(article.publishedAt, true)}</span><span><Clock size={15} /> {readingTime(articleBody)} minit bacaan</span></div>
             </div>
