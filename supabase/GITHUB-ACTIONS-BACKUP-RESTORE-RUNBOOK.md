@@ -9,6 +9,8 @@ Workflow:
 - `scripts/ci/assert-bbk-backup-reader.sql`
 - `scripts/ci/test-readonly-pg-dump-rehearsal.sh`
 
+The live Supabase organization is on the **Free** plan (verified through the connected Supabase organization record on 10 December 2026). Supabase confirms that Free projects do not receive automatic daily database backups; manual CLI exports remain available. The plan also does not include managed automatic backups/PITR. Sources: [Free-plan backup FAQ](https://supabase.com/kb/faqs/platform/free-plan-backups), [Database Backups](https://supabase.com/docs/guides/platform/backups).
+
 This is deliberately an **application-schema logical backup**, not a full Supabase project backup. It is designed for BBK's pre-launch state. It does not back up Auth users, Storage buckets/objects, global database roles, project secrets, OAuth provider configuration, Edge Functions, DNS or Cloudflare configuration. The workflow fails closed if it detects any Auth users, Storage buckets, Storage objects or PostgreSQL large objects.
 
 The workflow is manual-only, restricted to `main`, requires a fixed confirmation string, a change reference and the `bbk-backup-restore-approval` GitHub Environment. A backup run does not authorize production migration or deployment.
@@ -120,7 +122,7 @@ This workflow does not apply production SQL, modify Auth/Storage, or deploy the 
 - Native Supabase Local Stack rehearsal of the current production baseline passed on GitHub Actions run [48481074564](https://github.com/krtTBK-dev/bbk/actions/runs/48481074564). That was a schema rehearsal, not a backup/restore from production.
 - A dedicated local PostgreSQL 17.12 dump/restore regression test is included in the production rehearsal CI. It checks the NOLOGIN-to-LOGIN split, RLS bypass only for reads, rejection of INSERT and SET ROLE, the portable-dump filter, restoration of schemas/data/ACLs/RLS trigger, and future public/private default grants. The sanitizer has independent positive and negative tests; unknown platform-default-ACL owners fail closed.
 - The production backup principal has **not** been created. No password or GitHub secret has been provisioned.
-- The manual backup workflow has **not** been dispatched against production. No production dump, restore, artifact or encryption has been performed.
+- The manual backup workflow has **not** been dispatched against production. No production dump, production-origin restore, encrypted artifact, offline decryption or independent restore has been performed. The backup-reader role is still NOLOGIN/not provisioned in production; GitHub Environment secret/reviewer configuration remains unverified.
 - Non-empty Auth/Storage/large-object data is intentionally unsupported by this workflow; it must fail before dumping.
 - Storage object bytes, Auth state beyond the zero-user gate, project-level Auth settings, Edge Functions, secrets, DNS and Cloudflare configuration are not covered.
 - No production SQL, Auth configuration, Storage policy, Worker or main branch has been changed.
