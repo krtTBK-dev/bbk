@@ -727,21 +727,21 @@ REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_articles
 GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
 
 -- storage.objects is owned by Supabase's supabase_storage_admin role.
--- The project migration role cannot revoke that owner's grants or create its
--- policies. Do not mutate platform-owned ACLs here: anon may retain SQL DML
--- grants, but RLS is enabled and policy absence is default-deny. The supported
--- Supabase Dashboard > Storage > Policies UI must install these exact policies
--- after this migration creates public.is_bbk_chief_editor() and the bucket
--- (do not run CREATE POLICY as postgres):
---   newsroom_media_public_read: SELECT TO anon, authenticated;
---     USING (bucket_id = 'newsroom-media')
---   newsroom_media_chief_editor_insert: INSERT TO authenticated;
---     WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
---   newsroom_media_chief_editor_update: UPDATE TO authenticated;
---     USING and WITH CHECK both use the same bucket_id AND Chief Editor predicate
---   newsroom_media_chief_editor_delete: DELETE TO authenticated;
---     USING the same bucket_id AND Chief Editor predicate
--- Until that platform step, RLS denies all object writes (including anon).
+-- The project migration role must not alter that platform-owned ACL or create
+-- Storage policies inside this schema transaction. RLS remains enabled and
+-- default-deny until the operator installs the exact five policies from
+-- supabase/production/0001_storage_policies_dashboard.sql through:
+--   Supabase Dashboard -> Storage -> Policies -> storage.objects
+-- Required policy names and access boundary:
+--   bbk_newsroom_media_editor_select: SELECT TO authenticated; bucket + editor.
+--   bbk_newsroom_media_editor_insert: INSERT TO authenticated; bucket + editor + owner.
+--   bbk_newsroom_media_editor_update: UPDATE TO authenticated; bucket + editor in USING and WITH CHECK.
+--   bbk_newsroom_media_editor_delete: DELETE TO authenticated; bucket + editor.
+--   bbk_newsroom_media_backup_list: SELECT TO authenticated; object.list only; bucket + server-set app_metadata claim + non-anonymous JWT.
+-- The four editor policies use public.is_bbk_editor(); the backup identity can
+-- only enumerate newsroom-media metadata. It receives no write policy.
+-- No anonymous listing is authorized. The server-only
+-- public.bbk_storage_policy_ready() RPC verifies the exact final five-policy set.
 DO $storage_platform_preflight$
 BEGIN
   IF NOT EXISTS (
@@ -799,14 +799,27 @@ WHERE b.id = 'newsroom-media';
 -- Reader-facing data is allowlisted in bbk_public_projection; public API views are SECURITY INVOKER
 -- over sanitized, non-exposed projection tables. SECURITY DEFINER trigger handlers
 -- have fixed search_path, postgres ownership, and no direct EXECUTE for API roles.
--- The six existing MVP security-definer RPCs remain as-is: five mutations call the
--- identity-bound is_bbk_chief_editor() gate; all six EXECUTE ACLs are authenticated-only.
--- Storage policies are managed separately through the Supabase Storage policy interface.
+-- The MVP functions and initial Chief-only policies below are superseded by
+-- the final RBAC and grant pass later in this baseline. Ordinary callable
+-- SECURITY DEFINER implementations are moved to non-exposed bbk_internal and
+-- replaced by SECURITY INVOKER wrappers with role-specific EXECUTE grants.
+-- Trigger-bound functions keep their original public OIDs and have direct
+-- API-role EXECUTE revoked; the audited ensure_rls event trigger remains intact.
+-- Storage policies are managed separately through the Supabase Dashboard.
 
 
 CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
 REVOKE ALL ON SCHEMA bbk_public_projection FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA bbk_public_projection TO anon, authenticated;
+DO $backup_reader_projection_schema_access$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA bbk_public_projection TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_public_projection GRANT SELECT ON TABLES TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_public_projection GRANT SELECT ON SEQUENCES TO bbk_backup_reader';
+  END IF;
+END;
+$backup_reader_projection_schema_access$;
 CREATE TABLE bbk_public_projection.articles (
   id text PRIMARY KEY,
   slug text NOT NULL,
@@ -2252,14 +2265,38 @@ GRANT EXECUTE ON FUNCTION public.bbk_invite_initial_chief(text) TO service_role;
 REVOKE ALL ON FUNCTION public.bbk_set_chief_editor_status(uuid,text,text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.bbk_set_chief_editor_status(uuid,text,text) TO service_role;
 
--- Keep PostgREST's public schema API stable while moving privileged
--- implementations out of the exposed schema. Public wrappers are SECURITY
--- INVOKER; the non-exposed bbk_internal implementations retain the narrow
--- SECURITY DEFINER boundary, fixed search_path, and in-body identity checks.
+-- Keep PostgREST's public schema API stable while moving ordinary callable
+-- SECURITY DEFINER implementations into the non-exposed bbk_internal schema.
+-- Trigger functions are deliberately retained in public: PostgreSQL binds
+-- table/event triggers to their function OIDs, and event-trigger functions must
+-- not be replaced with SQL wrappers. They are not RPC endpoints; revoke direct
+-- EXECUTE from API roles while preserving the live ensure_rls function path.
+-- Ordinary callable public wrappers remain SECURITY INVOKER, with the private
+-- implementation retaining fixed search_path and in-body identity checks.
 -- Never add bbk_internal or bbk_public_projection to PostgREST's exposed schemas.
-CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
+CREATE SCHEMA IF NOT EXISTS bbk_internal AUTHORIZATION postgres;
+DO $internal_schema_owner_guard$
+BEGIN
+  IF (
+    SELECT nspowner
+    FROM pg_catalog.pg_namespace
+    WHERE nspname='bbk_internal'
+  ) <> 'postgres'::regrole THEN
+    RAISE EXCEPTION 'bbk_internal must be owned by postgres; refusing to reuse a differently owned schema';
+  END IF;
+END;
+$internal_schema_owner_guard$;
 REVOKE ALL ON SCHEMA bbk_internal FROM PUBLIC, anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA bbk_internal TO authenticated, service_role;
+DO $backup_reader_internal_schema_access$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_internal GRANT SELECT ON TABLES TO bbk_backup_reader';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA bbk_internal GRANT SELECT ON SEQUENCES TO bbk_backup_reader';
+  END IF;
+END;
+$backup_reader_internal_schema_access$;
 DO $move_definers$
 DECLARE
   f record;
@@ -2273,12 +2310,24 @@ BEGIN
     SELECT p.oid, p.proname, pg_catalog.pg_get_function_arguments(p.oid) AS args,
            pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
            pg_catalog.pg_get_function_result(p.oid) AS result_type,
-           p.provolatile, p.pronargs, p.proargmodes, p.prokind
+           p.provolatile, p.pronargs, p.proargmodes, p.prokind, p.prorettype
       FROM pg_catalog.pg_proc p
       JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
      WHERE n.nspname='public' AND p.prosecdef AND p.prokind='f'
      ORDER BY p.proname, p.oid
   LOOP
+    -- PostgreSQL cannot implement event/ordinary trigger functions as SQL
+    -- wrappers. Keep the original function OIDs and trigger bindings intact.
+    -- The event trigger preflight also requires public.rls_auto_enable() to
+    -- remain in its audited public schema location.
+    IF f.prorettype IN ('trigger'::regtype, 'event_trigger'::regtype) THEN
+      EXECUTE pg_catalog.format(
+        'REVOKE ALL ON FUNCTION public.%I(%s) FROM PUBLIC, anon, authenticated, service_role',
+        f.proname, f.identity_args
+      );
+      CONTINUE;
+    END IF;
+
     IF f.proargmodes IS NOT NULL AND EXISTS (
       SELECT 1 FROM pg_catalog.unnest(f.proargmodes) AS m(mode) WHERE m.mode NOT IN ('i','b','v')
     ) THEN
@@ -2322,12 +2371,12 @@ $move_definers$;
 -- but their authorization guard changes from Chief-only to active editor.
 
 
--- Hardened initial Chief Editor invitation bootstrap for a fresh production install.
--- The public RPC and private implementation are already EXECUTE-granted only
--- to service_role by migration 0004. Rechecking request.jwt.claim.role inside
--- SECURITY DEFINER is redundant and brittle across PostgREST JWT claim formats;
--- the function ACL is the authorization boundary.
--- Apply only to Supabase project xoilwpfffnhzemvftwxs. Never production.
+-- Initial Chief Editor invitation bootstrap for the fresh BBK production install.
+-- This implementation is moved into bbk_internal and exposed through a
+-- service_role-only SECURITY INVOKER wrapper. The wrapper ACL is the outer
+-- authorization boundary; this SECURITY DEFINER body validates the email,
+-- invitation slot and initial-install state before queuing the invitation.
+-- Apply only through the reviewed production baseline on project mplzoqudbzrevhehghbc.
 
 
 CREATE OR REPLACE FUNCTION bbk_internal.bbk_invite_initial_chief(p_email text)
@@ -2696,36 +2745,75 @@ WHERE NOT EXISTS (
 
 
 -- Service-role-only readiness probe. Deployment must refuse to go live until
--- all four reviewed Storage policies exist with the expected role/command and
+-- all five reviewed Storage policies exist with the expected role/command and
 -- editor/owner predicates. The function never changes Storage ownership/ACLs.
 CREATE FUNCTION public.bbk_storage_policy_ready()
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog
 AS $function$
-  SELECT pg_catalog.count(*)=4 AND pg_catalog.bool_and(
-    p.roles=ARRAY['authenticated']::name[]
-    AND CASE p.policyname
-      WHEN 'bbk_newsroom_media_editor_select' THEN
-        p.cmd='SELECT' AND p.qual LIKE '%bucket_id = ''newsroom-media''%' AND p.qual LIKE '%is_bbk_editor%'
-      WHEN 'bbk_newsroom_media_editor_insert' THEN
-        p.cmd='INSERT' AND p.with_check LIKE '%bucket_id = ''newsroom-media''%'
-        AND p.with_check LIKE '%is_bbk_editor%' AND p.with_check LIKE '%owner_id%'
-      WHEN 'bbk_newsroom_media_editor_update' THEN
-        p.cmd='UPDATE' AND p.qual LIKE '%is_bbk_editor%' AND p.with_check LIKE '%is_bbk_editor%'
-      WHEN 'bbk_newsroom_media_editor_delete' THEN
-        p.cmd='DELETE' AND p.qual LIKE '%is_bbk_editor%'
-      ELSE false
-    END
+  SELECT
+  (
+    SELECT pg_catalog.count(*) = 5
+    FROM pg_catalog.pg_policies AS all_policies
+    WHERE all_policies.schemaname='storage'
+      AND all_policies.tablename='objects'
   )
-  FROM pg_catalog.pg_policies AS p
-  WHERE p.schemaname='storage' AND p.tablename='objects'
-    AND p.policyname IN (
-      'bbk_newsroom_media_editor_select','bbk_newsroom_media_editor_insert',
-      'bbk_newsroom_media_editor_update','bbk_newsroom_media_editor_delete'
-    );
+  AND (
+    SELECT pg_catalog.count(*) = 5
+       AND COALESCE(pg_catalog.bool_and(
+         p.permissive='PERMISSIVE'
+         AND p.roles=ARRAY['authenticated']::name[]
+         AND CASE p.policyname
+           WHEN 'bbk_newsroom_media_editor_select' THEN
+             p.cmd='SELECT'
+             AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.qual LIKE '%is_bbk_editor%'
+             AND p.with_check IS NULL
+           WHEN 'bbk_newsroom_media_editor_insert' THEN
+             p.cmd='INSERT' AND p.qual IS NULL
+             AND p.with_check LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.with_check LIKE '%is_bbk_editor%'
+             AND p.with_check LIKE '%owner_id%'
+             AND p.with_check LIKE '%auth.uid%'
+           WHEN 'bbk_newsroom_media_editor_update' THEN
+             p.cmd='UPDATE'
+             AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.qual LIKE '%is_bbk_editor%'
+             AND p.with_check LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.with_check LIKE '%is_bbk_editor%'
+           WHEN 'bbk_newsroom_media_editor_delete' THEN
+             p.cmd='DELETE'
+             AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.qual LIKE '%is_bbk_editor%'
+             AND p.with_check IS NULL
+           WHEN 'bbk_newsroom_media_backup_list' THEN
+             p.cmd='SELECT'
+             AND p.qual LIKE '%bucket_id = ''newsroom-media''%'
+             AND p.qual LIKE '%allow_only_operation%'
+             AND p.qual LIKE '%object.list%'
+             AND p.qual LIKE '%bbk_storage_backup%'
+             AND p.qual LIKE '%auth.jwt%'
+             AND p.qual LIKE '%auth.uid%'
+             AND p.qual LIKE '%is_anonymous%'
+             AND p.with_check IS NULL
+           ELSE false
+         END
+       ), false)
+    FROM pg_catalog.pg_policies AS p
+    WHERE p.schemaname='storage' AND p.tablename='objects'
+      AND p.policyname IN (
+        'bbk_newsroom_media_editor_select','bbk_newsroom_media_editor_insert',
+        'bbk_newsroom_media_editor_update','bbk_newsroom_media_editor_delete',
+        'bbk_newsroom_media_backup_list'
+      )
+  );
 $function$;
 ALTER FUNCTION public.bbk_storage_policy_ready() OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.bbk_storage_policy_ready() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.bbk_storage_policy_ready() TO service_role;
 
+-- The optional backup-only platform inventory helper is provisioned by
+-- supabase/ops/bbk-backup-reader-provision.sql before the migration so the
+-- pre-deploy backup can run. The production app baseline neither creates nor
+-- modifies that operational helper.
 
 COMMIT;
