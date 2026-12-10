@@ -71,6 +71,28 @@ if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/setup.sql.log" 2>&
 CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
 CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
 
+CREATE FUNCTION bbk_internal.bbk_backup_platform_inventory()
+RETURNS TABLE (
+  auth_user_count bigint,
+  storage_bucket_count bigint,
+  storage_object_count bigint,
+  large_object_count bigint
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+  SELECT
+    (SELECT pg_catalog.count(*) FROM auth.users),
+    (SELECT pg_catalog.count(*) FROM storage.buckets),
+    (SELECT pg_catalog.count(*) FROM storage.objects),
+    (SELECT pg_catalog.count(*) FROM pg_catalog.pg_largeobject_metadata);
+$function$;
+ALTER FUNCTION bbk_internal.bbk_backup_platform_inventory() OWNER TO postgres;
+REVOKE ALL ON FUNCTION bbk_internal.bbk_backup_platform_inventory()
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE TABLE public.backup_probe (
   id integer PRIMARY KEY,
   payload text NOT NULL
@@ -157,6 +179,13 @@ rls_enabled="$(psql "$DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 \
   exit 29
 }
 
+inventory_counts="$(psql "$READER_URL" -X -A -t -q -F '|' -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 -c 'SELECT auth_user_count,storage_bucket_count,storage_object_count,large_object_count FROM bbk_internal.bbk_backup_platform_inventory()')"
+[[ "$inventory_counts" =~ ^[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+$ ]] || {
+  printf 'Backup reader could not call the narrow platform inventory function.\n' >&2
+  exit 34
+}
+
 reader_count="$(psql "$READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
 [[ "$reader_count" == '2' ]] || {
@@ -212,6 +241,14 @@ grep -Fq 'future-default-grant' "$RAW_DIR/database.sql"
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   -c 'CREATE DATABASE bbk_backup_restore_test' \
   >"$LOG_ROOT/create-restore-db.log" 2>&1
+psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/restore-platform-fixture.log" 2>&1
+CREATE SCHEMA auth;
+CREATE TABLE auth.users(id uuid PRIMARY KEY);
+CREATE SCHEMA storage;
+CREATE TABLE storage.buckets(id text PRIMARY KEY);
+CREATE TABLE storage.objects(id uuid PRIMARY KEY, bucket_id text);
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+SQL
 psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA public CASCADE' \
   >"$LOG_ROOT/drop-restore-public.log" 2>&1
@@ -240,7 +277,8 @@ SELECT
     WHERE e.evtname='ensure_rls'
       AND e.evtenabled='O'
       AND e.evtfoid='public.rls_auto_enable()'::regprocedure
-  );
+  )
+  AND pg_catalog.has_function_privilege('bbk_backup_reader','bbk_internal.bbk_backup_platform_inventory()','EXECUTE');
 SQL
 )"
 [[ "$restore_assert" == 't' ]] || {
@@ -278,6 +316,7 @@ reader_restore_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_rea
 
 printf 'PASS: PostgreSQL 17.12 pg_dump used bbk_backup_reader without SET ROLE postgres.\n'
 printf 'PASS: BYPASSRLS read-only principal exported RLS-protected rows and rejected INSERT/SET ROLE.\n'
+printf 'PASS: reader called the narrow platform inventory function without direct Auth/Storage schema access.\n'
 printf 'PASS: provisioning granted existing private-schema SELECT and future postgres default SELECT.\n'
 printf 'PASS: restored default SELECT ACLs survived for new public/private application tables.\n'
 printf 'PASS: public + private application schemas, ACLs, row data and RLS event-trigger function restored.\n'
