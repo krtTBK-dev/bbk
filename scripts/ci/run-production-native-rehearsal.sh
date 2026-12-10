@@ -104,10 +104,31 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
     printf 'Native Supabase postflight failed; safe PostgreSQL diagnostics follow.\n' >&2
     show_sql_diagnostic "$LOG_ROOT/postflight.log" >&2
     exit 26
-  }
+}
+
+# Exercise the dedicated backup JWT against the real local Storage API.
+# The test creates and deletes temporary Auth identities and a temporary object.
+npx supabase --workdir "$WORK_ROOT" status -o env > "$LOG_ROOT/local-supabase-env" 2>/dev/null || {
+  printf 'Unable to read local Supabase test credentials; Storage policy test cannot run.\n' >&2
+  exit 29
+}
+chmod 600 "$LOG_ROOT/local-supabase-env"
+set -a
+source "$LOG_ROOT/local-supabase-env"
+set +a
+export BBK_LOCAL_SUPABASE_URL="${API_URL:-}"
+export BBK_LOCAL_SUPABASE_ANON_KEY="${ANON_KEY:-}"
+export BBK_LOCAL_SUPABASE_SERVICE_ROLE_KEY="${SERVICE_ROLE_KEY:-}"
+if ! node "$ROOT/scripts/test-bbk-storage-backup-policy.mjs" > "$LOG_ROOT/storage-backup-policy.log" 2>&1; then
+  printf 'Local Storage backup identity policy test failed; safe test diagnostics follow.\n' >&2
+  grep -E "AssertionError|Error:|PASS:" "$LOG_ROOT/storage-backup-policy.log" | tail -n 40 >&2 || true
+  exit 30
+}
+grep "^PASS:" "$LOG_ROOT/storage-backup-policy.log"
 
 printf 'PASS: native Supabase Local Stack accepted current production baseline.\n'
 printf 'PASS: audited RLS event trigger/hash/ACL remained unchanged.\n'
 printf 'PASS: all current public tables have RLS; public/private grants and projections verified.\n'
 printf 'PASS: five current Storage policies installed locally and server-only readiness RPC returned true.\n'
+printf 'PASS: dedicated backup JWT can list metadata only and cannot write Storage objects.\n'
 printf 'LIMIT: local rehearsal is not a production backup/restore rehearsal and does not authorize deployment.\n'
