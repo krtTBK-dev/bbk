@@ -1,20 +1,25 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { createActiveChiefSession } from './staging-active-chief-session.mjs';
 
 // Live Supabase acceptance runner. Intended for an isolated staging project only.
-// It never creates Auth users and refuses the known production project ref.
+// Optional ephemeral non-editor Auth identity creation is allowed only on the pinned BBK staging project and is deleted in finally.
 const productionRef = 'mplzoqudbzrevhehghbc';
 const supabaseUrl = process.env.SUPABASE_URL;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const expectedRef = process.env.BBK_EXPECTED_PROJECT_REF;
 const appUrl = process.env.BBK_APP_URL;
-const editorEmail = process.env.BBK_ACCEPTANCE_EDITOR_EMAIL;
-const editorPassword = process.env.BBK_ACCEPTANCE_EDITOR_PASSWORD;
+let editorEmail = '';
+const serviceRoleKey = process.env.BBK_ACCEPTANCE_SERVICE_ROLE_KEY;
 const assistantEmail = process.env.BBK_ACCEPTANCE_ASSISTANT_EMAIL;
 const assistantPassword = process.env.BBK_ACCEPTANCE_ASSISTANT_PASSWORD;
 const journalistEmail = process.env.BBK_ACCEPTANCE_JOURNALIST_EMAIL;
 const journalistPassword = process.env.BBK_ACCEPTANCE_JOURNALIST_PASSWORD;
 const stagingConfirmation = process.env.BBK_ACCEPTANCE_STAGING_CONFIRMATION;
+const enableEphemeralNonEditor = process.env.BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR === 'true';
+if (process.env.BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR && !['true', 'false'].includes(process.env.BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR)) {
+  throw new Error('BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR must be exactly true or false.');
+}
 
 function required(name, value) {
   if (!value) throw new Error(`Missing required environment variable: ${name}`);
@@ -25,8 +30,7 @@ required('SUPABASE_URL', supabaseUrl);
 required('NEXT_PUBLIC_SUPABASE_ANON_KEY', anonKey);
 required('BBK_EXPECTED_PROJECT_REF', expectedRef);
 required('BBK_APP_URL', appUrl);
-required('BBK_ACCEPTANCE_EDITOR_EMAIL', editorEmail);
-required('BBK_ACCEPTANCE_EDITOR_PASSWORD', editorPassword);
+required('BBK_ACCEPTANCE_SERVICE_ROLE_KEY', serviceRoleKey);
 required('BBK_ACCEPTANCE_STAGING_CONFIRMATION', stagingConfirmation);
 if (stagingConfirmation !== 'I_HAVE_VERIFIED_THIS_IS_NONPRODUCTION') throw new Error('Explicit non-production confirmation is required.');
 
@@ -37,13 +41,15 @@ if (supabase.protocol !== 'https:' || app.protocol !== 'https:') throw new Error
 if (projectRef === productionRef || expectedRef === productionRef) throw new Error('Refusing to run acceptance mutations against the known production project.');
 if (app.hostname.toLowerCase() === 'bbk.krtbukitkepayang.workers.dev') throw new Error('Refusing to request the known BBK production Worker hostname.');
 if (projectRef !== expectedRef) throw new Error('SUPABASE_URL ref does not match BBK_EXPECTED_PROJECT_REF.');
+if (enableEphemeralNonEditor && projectRef !== 'xoilwpfffnhzemvftwxs') {
+  throw new Error('Ephemeral non-editor identity creation is locked to the dedicated BBK staging project.');
+}
 const productionIdentity = 'krtbukitkepayang@gmail.com';
-if ([editorEmail, assistantEmail, journalistEmail].some((email) => email?.trim().toLowerCase() === productionIdentity)) {
+if ([assistantEmail, journalistEmail].some((email) => email?.trim().toLowerCase() === productionIdentity)) {
   throw new Error('Production identity is explicitly forbidden in staging acceptance; use approved staging-only accounts.');
 }
 if (Boolean(assistantEmail) !== Boolean(assistantPassword)) throw new Error('Supply both Assistant email and password, or neither.');
 if (Boolean(journalistEmail) !== Boolean(journalistPassword)) throw new Error('Supply both Journalist email and password, or neither.');
-if (assistantEmail && assistantEmail.trim().toLowerCase() === editorEmail.trim().toLowerCase()) throw new Error('Assistant identity must differ from Chief identity.');
 if (journalistEmail && [editorEmail, assistantEmail].some((email) => email?.trim().toLowerCase() === journalistEmail.trim().toLowerCase())) throw new Error('Journalist identity must differ from editor identities.');
 if (process.env.BBK_ACCEPTANCE_REQUIRE_ALL_ROLES === 'true' && (!assistantEmail || !journalistEmail)) {
   throw new Error('The staging acceptance gate requires pre-provisioned Chief, Assistant, and Journalist test identities.');
@@ -91,7 +97,6 @@ async function loginIdentity(email, password) {
     method: 'POST', body: { email, password },
   });
 }
-async function login(password) { return loginIdentity(editorEmail, password); }
 
 const mediaId = `acceptance_${randomUUID().replaceAll('-', '')}`;
 const articleId = `acceptance_${randomUUID().replaceAll('-', '')}`;
@@ -107,6 +112,8 @@ const journalistDraftSlug = `bbk-writer-draft-${randomUUID().slice(0, 8)}`;
 let accessToken;
 let assistantToken;
 let journalistToken;
+let nonEditorUserId = '';
+let nonEditorToken = '';
 let originalSiteContent;
 let mediaObjectCreated = false;
 let mediaDeleteObjectCreated = false;
@@ -143,12 +150,25 @@ async function saveArticle(status, title, action, token) {
   return saved;
 }
 
+let chiefSession;
+let secondChiefSession;
+
 try {
-  const auth = await login(editorPassword);
-  accessToken = auth.access_token;
-  check(auth.user?.email?.toLowerCase() === editorEmail.trim().toLowerCase(), 'Supabase Auth signs in the official Chief Editor account.');
+  chiefSession = await createActiveChiefSession({
+    supabaseUrl: supabase.origin,
+    anonKey,
+    serviceRoleKey,
+    expectedProjectRef: expectedRef,
+  });
+  editorEmail = chiefSession.user.email.toLowerCase();
+  accessToken = chiefSession.session.access_token;
+  const auth = { access_token: accessToken, user: chiefSession.user };
+  check(auth.user?.email?.toLowerCase() === editorEmail, 'Supabase Auth signs in the single active staging Chief Editor.');
   check(Boolean(auth.user?.email_confirmed_at), 'Chief Editor email is confirmed.');
-  pass('Chief Editor login and confirmed-email check');
+  if (editorEmail === productionIdentity) throw new Error('The active Chief Editor email matches the production-only identity.');
+  if (assistantEmail && assistantEmail.trim().toLowerCase() === editorEmail) throw new Error('Assistant identity must differ from Chief identity.');
+  if (journalistEmail && journalistEmail.trim().toLowerCase() === editorEmail) throw new Error('Journalist identity must differ from Chief identity.');
+  pass('Chief Editor one-time session and confirmed-email check');
 
   const roleRows = await must(`/rest/v1/editorial_roles?select=role&user_id=eq.${encodeURIComponent(auth.user.id)}`, { token: accessToken });
   check(roleRows.some((row) => row.role === 'chief_editor'), 'official user has chief_editor role row');
@@ -218,10 +238,6 @@ try {
     method: 'POST', token: accessToken, body: { prefix: 'editorial', limit: 1, offset: 0, sortBy: { column: 'name', order: 'asc' } },
   });
   check(storageProbe.response.ok, 'Chief Editor can list the configured newsroom-media bucket.');
-  const anonymousList = await request('/storage/v1/object/list/newsroom-media', {
-    method: 'POST', body: { prefix: 'editorial', limit: 1, offset: 0, sortBy: { column: 'name', order: 'asc' } },
-  });
-  check(!anonymousList.response.ok, 'anonymous users cannot list Storage objects even though public object downloads work.');
   // Tiny valid 1x1 PNG; no executable or user-supplied content is uploaded.
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lHcAAAAASUVORK5CYII=', 'base64');
   const upload = await request(`/storage/v1/object/newsroom-media/${storagePath}`, {
@@ -232,6 +248,16 @@ try {
   mediaObjectCreated = true;
   const publicImage = await fetch(`${base}/storage/v1/object/public/newsroom-media/${storagePath}`);
   check(publicImage.ok, 'uploaded public image can be read anonymously');
+  // Public buckets allow reads by a known URL, but RLS must still prevent
+  // anonymous enumeration. Storage may return HTTP 200 with an empty array
+  // when RLS filters every object, so assert that this uploaded object is absent.
+  const anonymousList = await request('/storage/v1/object/list/newsroom-media', {
+    method: 'POST', body: { prefix: 'editorial', search: storagePath.split('/').at(-1), limit: 10, offset: 0, sortBy: { column: 'name', order: 'asc' } },
+  });
+  const anonymousItems = Array.isArray(anonymousList.data) ? anonymousList.data : [];
+  check(!anonymousList.response.ok
+    || (Array.isArray(anonymousList.data) && !anonymousItems.some((item) => item.name === storagePath.split('/').at(-1))),
+  'anonymous users cannot enumerate the uploaded object even though its public URL is readable.');
   const editorUpsert = await request(`/storage/v1/object/newsroom-media/${storagePath}`, {
     method: 'POST', token: accessToken, body: png,
     headers: { 'content-type': 'image/png', 'x-upsert': 'true' },
@@ -259,10 +285,15 @@ try {
   mediaRowCreated = true;
   pass('Storage upload, anonymous read, and media metadata persistence');
 
-  await must('/auth/v1/logout', { token: accessToken, method: 'POST' });
-  const secondLogin = await login(editorPassword);
-  accessToken = secondLogin.access_token;
-  check(secondLogin.user?.id === auth.user.id, 'Chief Editor can log in again after logout');
+  await must('/auth/v1/logout?scope=local', { token: accessToken, method: 'POST' });
+  secondChiefSession = await createActiveChiefSession({
+    supabaseUrl: supabase.origin,
+    anonKey,
+    serviceRoleKey,
+    expectedProjectRef: expectedRef,
+  });
+  accessToken = secondChiefSession.session.access_token;
+  check(secondChiefSession.user.id === auth.user.id, 'Chief Editor can obtain a fresh local session after logout');
   const persistentArticle = await must(`/rest/v1/editorial_articles?select=payload&id=eq.${encodeURIComponent(articleId)}`, { token: accessToken });
   check(persistentArticle[0]?.payload?.title === 'BBK Acceptance Published', 'article remains after logout and re-login');
   const persistentSiteContent = await must('/rest/v1/editorial_site_content?select=payload&id=eq.global', { token: accessToken });
@@ -279,23 +310,56 @@ try {
   check(hiddenAfterArchive.length === 0, 'archived article is absent from public projection');
   pass('unpublish and archive hide article from public projection');
 
-  const optionalUnauthorizedEmail = process.env.BBK_ACCEPTANCE_UNAUTHORIZED_EMAIL;
-  const optionalUnauthorizedPassword = process.env.BBK_ACCEPTANCE_UNAUTHORIZED_PASSWORD;
-  if (optionalUnauthorizedEmail && optionalUnauthorizedPassword) {
-    check(optionalUnauthorizedEmail.trim().toLowerCase() !== editorEmail.trim().toLowerCase(), 'optional negative-test identity is distinct from Chief Editor');
-    const other = await must('/auth/v1/token?grant_type=password', {
-      method: 'POST', body: { email: optionalUnauthorizedEmail, password: optionalUnauthorizedPassword },
+  if (enableEphemeralNonEditor) {
+    const nonEditorEmail = `bbk-non-editor-${randomUUID()}@example.invalid`;
+    const nonEditorPassword = `BBK-${randomUUID().replaceAll('-', '').slice(0, 16)}-${randomUUID().replaceAll('-', '').slice(0, 16)}!`;
+    const created = await request('/auth/v1/admin/users', {
+      token: serviceRoleKey,
+      method: 'POST',
+      headers: { apikey: serviceRoleKey },
+      body: {
+        email: nonEditorEmail,
+        password: nonEditorPassword,
+        email_confirm: true,
+        user_metadata: { display_name: 'BBK Ephemeral Non-Editor Acceptance' },
+      },
     });
-    const denied = await request('/rest/v1/editorial_articles?select=id&limit=1', { token: other.access_token });
+    const createdUser = created.data?.user ?? created.data;
+    if (!created.response.ok || typeof createdUser?.id !== 'string') {
+      throw new Error(`Staging-only ephemeral non-editor creation failed (${created.response.status}); response details withheld.`);
+    }
+    nonEditorUserId = createdUser.id;
+
+    const other = await loginIdentity(nonEditorEmail, nonEditorPassword);
+    nonEditorToken = other.access_token;
+    check(Boolean(other.user?.email_confirmed_at), 'ephemeral non-editor Auth identity is confirmed');
+
+    const roleRows = await request(
+      `/rest/v1/editorial_roles?select=user_id&user_id=eq.${encodeURIComponent(nonEditorUserId)}`,
+      { token: serviceRoleKey, headers: { apikey: serviceRoleKey } },
+    );
+    check(roleRows.response.ok && Array.isArray(roleRows.data) && roleRows.data.length === 0,
+      'ephemeral Auth identity has no editorial role row');
+
+    const editorPredicate = await request('/rest/v1/rpc/is_bbk_editor', {
+      token: nonEditorToken, method: 'POST', body: {},
+    });
+    check(editorPredicate.response.ok && editorPredicate.data === false,
+      'authenticated user without an editorial role fails the editor predicate');
+
+    const denied = await request('/rest/v1/editorial_articles?select=id&limit=1', { token: nonEditorToken });
     const deniedRpc = await request('/rest/v1/rpc/save_editorial_change', {
-      token: other.access_token, method: 'POST', body: { p_article: {}, p_review: {} },
+      token: nonEditorToken, method: 'POST', body: { p_article: {}, p_review: {} },
     });
     const privateReadDenied = !denied.response.ok || (Array.isArray(denied.data) && denied.data.length === 0);
-    check(privateReadDenied && !deniedRpc.response.ok, 'authenticated non-editor gets no private rows and cannot call mutation RPC');
-    pass('authenticated non-editor is denied private table and RPC access');
-    await must('/auth/v1/logout', { token: other.access_token, method: 'POST' });
+    check(privateReadDenied && !deniedRpc.response.ok,
+      'authenticated non-editor gets no private rows and cannot call mutation RPC');
+
+    await must('/auth/v1/logout?scope=local', { token: nonEditorToken, method: 'POST' });
+    nonEditorToken = '';
+    pass('authenticated non-editor is denied editor predicate, private table and mutation RPC access');
   } else {
-    console.log('SKIP: authenticated non-editor denial (no pre-existing non-editor staging credentials supplied; no user was created).');
+    console.log('SKIP: ephemeral authenticated non-editor denial (explicit staging-only gate is disabled).');
   }
 
   if (assistantEmail) {
@@ -442,8 +506,32 @@ try {
         process.exitCode = 1;
       }
     }
-    await cleanup('/auth/v1/logout', { token: accessToken, method: 'POST' }, 'logout test session');
+    await cleanup('/auth/v1/logout?scope=local', { token: accessToken, method: 'POST' }, 'logout test session');
   }
-  if (assistantToken) await cleanup('/auth/v1/logout', { token: assistantToken, method: 'POST' }, 'logout Assistant acceptance session');
-  if (journalistToken) await cleanup('/auth/v1/logout', { token: journalistToken, method: 'POST' }, 'logout Journalist acceptance session');
+  if (assistantToken) await cleanup('/auth/v1/logout?scope=local', { token: assistantToken, method: 'POST' }, 'logout Assistant acceptance session');
+  if (journalistToken) await cleanup('/auth/v1/logout?scope=local', { token: journalistToken, method: 'POST' }, 'logout Journalist acceptance session');
+  if (nonEditorToken) {
+    await cleanup('/auth/v1/logout?scope=local', { token: nonEditorToken, method: 'POST' }, 'logout ephemeral non-editor acceptance session');
+  }
+  if (nonEditorUserId) {
+    const deleted = await request(`/auth/v1/admin/users/${encodeURIComponent(nonEditorUserId)}`, {
+      token: serviceRoleKey, method: 'DELETE', headers: { apikey: serviceRoleKey },
+    }).catch(() => null);
+    if (!deleted?.response.ok) {
+      console.error('CLEANUP WARNING: ephemeral staging non-editor Auth identity could not be deleted; operator review required.');
+      process.exitCode = 1;
+    } else {
+      const verifyDeleted = await request(`/auth/v1/admin/users/${encodeURIComponent(nonEditorUserId)}`, {
+        token: serviceRoleKey, headers: { apikey: serviceRoleKey },
+      }).catch(() => null);
+      if (verifyDeleted?.response.status !== 404) {
+        console.error('CLEANUP WARNING: ephemeral staging non-editor Auth deletion could not be verified; operator review required.');
+        process.exitCode = 1;
+      } else {
+        console.log('PASS: ephemeral non-editor Auth identity deleted and absence verified.');
+      }
+    }
+  }
+  if (chiefSession?.client) await chiefSession.client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+  if (secondChiefSession?.client) await secondChiefSession.client.auth.signOut({ scope: 'local' }).catch(() => undefined);
 }

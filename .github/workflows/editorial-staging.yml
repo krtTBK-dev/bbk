@@ -1,6 +1,9 @@
 name: Editorial staging
 
 on:
+  push:
+    branches:
+      - 'integration/bbk-editorial-staging-20261210'
   workflow_dispatch:
     inputs:
       operation:
@@ -118,6 +121,24 @@ jobs:
           set -uo pipefail
           rm -rf "${{ runner.temp }}/bbk-staging-backup-${{ github.run_id }}" "${{ runner.temp }}/bbk-staging-cli-${{ github.run_id }}"
 
+  production-migration-rehearsal:
+    if: github.ref == 'refs/heads/integration/bbk-editorial-staging-20261210'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Rehearse the consolidated production schema in isolated PGlite
+        run: npm run test:production:migration
+      - name: Test authenticated outbox retry and complaint notification delivery
+        run: |
+          npm run test:editorial:auth-outbox
+          npm run test:editorial:outbox-cron
+
   apply-rbac-schema:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
     runs-on: ubuntu-latest
@@ -158,8 +179,19 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   deploy-and-e2e:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
     needs: apply-rbac-schema
+    if: >-
+      always() &&
+      (
+        (github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/bbk-mvp-staging' &&
+         inputs.operation == 'deploy-and-e2e' &&
+         needs.apply-rbac-schema.result == 'success')
+        ||
+        (github.event_name == 'push' &&
+         github.ref == 'refs/heads/integration/bbk-editorial-staging-20261210' &&
+         needs.apply-rbac-schema.result == 'skipped')
+      )
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 45
@@ -267,6 +299,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Provision confirmed staging-only editorial acceptance identities
         env:
+          BBK_STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+          BBK_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
           BBK_STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
           BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           BBK_STAGING_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
@@ -290,9 +324,8 @@ jobs:
           BBK_E2E_PROJECT_REF: xoilwpfffnhzemvftwxs
           BBK_E2E_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
           BBK_E2E_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
-          BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY }}
-          BBK_E2E_EDITOR_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
-          BBK_E2E_EDITOR_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
+          BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          BBK_E2E_SESSION_BOOTSTRAP_SECRET: ${{ secrets.BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET }}
         run: npm run test:e2e:staging-editor
 
       - name: Run live Supabase Auth, RBAC, RLS, frontend API and Storage acceptance
@@ -303,10 +336,12 @@ jobs:
           BBK_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
           BBK_ACCEPTANCE_STAGING_CONFIRMATION: I_HAVE_VERIFIED_THIS_IS_NONPRODUCTION
           BBK_ACCEPTANCE_REQUIRE_ALL_ROLES: 'true'
-          BBK_ACCEPTANCE_EDITOR_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
-          BBK_ACCEPTANCE_EDITOR_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
+          BBK_ACCEPTANCE_EPHEMERAL_NON_EDITOR: 'true'
+          BBK_ACCEPTANCE_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           BBK_ACCEPTANCE_ASSISTANT_EMAIL: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_EMAIL }}
           BBK_ACCEPTANCE_ASSISTANT_PASSWORD: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_PASSWORD }}
           BBK_ACCEPTANCE_JOURNALIST_EMAIL: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_EMAIL }}
           BBK_ACCEPTANCE_JOURNALIST_PASSWORD: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_PASSWORD }}
-        run: npm run test:editorial:supabase-acceptance
+        run: |
+          node --check scripts/test-editorial-supabase-acceptance.mjs
+          npm run test:editorial:supabase-acceptance

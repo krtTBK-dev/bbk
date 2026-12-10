@@ -1088,7 +1088,7 @@ BEGIN
     ) THEN
       RAISE EXCEPTION 'Unsupported OUT/TABLE argument in SECURITY DEFINER function public.%',f.proname;
     END IF;
-    v_roles := CASE WHEN f.proname IN ('bbk_invite_initial_chief','bbk_set_chief_editor_status')
+    v_roles := CASE WHEN f.proname IN ('bbk_invite_initial_chief','bbk_set_chief_editor_status','cleanup_editorial_staging_test_media')
                     THEN ARRAY['service_role']::text[] ELSE ARRAY['authenticated']::text[] END;
     v_call_args := CASE WHEN f.pronargs=0 THEN '' ELSE (
       SELECT pg_catalog.string_agg('$'||g.n::text, ', ' ORDER BY g.n)

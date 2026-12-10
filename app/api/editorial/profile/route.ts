@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
-import { runEditorialRpc } from '@/lib/editorial/rpc';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
 function profilePayload(user: { email?: string; user_metadata?: Record<string, unknown> }, role: 'chief_editor' | 'assistant_chief_editor') {
   const metadataName = user.user_metadata?.display_name;
@@ -38,14 +38,26 @@ export async function PUT(request: Request) {
   }
 
   const displayName = input.displayName.trim();
-  const outcome = await runEditorialRpc(() => auth.editor.supabase.auth.updateUser({
-    data: { ...auth.editor.user.user_metadata, display_name: displayName },
-  }));
-  const savedUser = outcome.ok && outcome.data && typeof outcome.data === 'object' && 'user' in outcome.data
-    ? outcome.data.user as Parameters<typeof profilePayload>[0] | null
-    : null;
-  if (!savedUser) {
-    return NextResponse.json({ error: 'Pangkalan data profil Supabase gagal menyimpan perubahan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  try {
+    // The target user ID comes only from the already-verified editor session.
+    // An editor cannot supply another user ID or change their own role.
+    const admin = createSupabaseAdminClient();
+    const { data: updated, error: updateError } = await admin.auth.admin.updateUserById(
+      auth.editor.user.id,
+      { user_metadata: { ...auth.editor.user.user_metadata, display_name: displayName } },
+    );
+    if (updateError || !updated?.user) {
+      return NextResponse.json({ error: 'Supabase Auth gagal menyimpan nama paparan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    }
+
+    const { data: verified, error: verifyError } = await admin.auth.admin.getUserById(auth.editor.user.id);
+    const savedUser = verified?.user;
+    if (verifyError || !savedUser || savedUser.user_metadata?.display_name !== displayName
+        || savedUser.id !== auth.editor.user.id) {
+      return NextResponse.json({ error: 'Nama paparan tidak sepadan dengan rekod Auth selepas simpanan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    }
+    return NextResponse.json({ profile: profilePayload(savedUser, auth.editor.role), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return NextResponse.json({ error: 'Perkhidmatan Supabase Auth tidak tersedia buat sementara.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
-  return NextResponse.json({ profile: profilePayload(savedUser, auth.editor.role), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }

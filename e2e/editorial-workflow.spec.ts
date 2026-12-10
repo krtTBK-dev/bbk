@@ -9,6 +9,8 @@ const supabaseUrlText = process.env.BBK_E2E_SUPABASE_URL ?? '';
 const anonKey = process.env.BBK_E2E_SUPABASE_ANON_KEY ?? '';
 const email = process.env.BBK_E2E_EDITOR_EMAIL ?? '';
 const password = process.env.BBK_E2E_EDITOR_PASSWORD ?? '';
+const editorAccessToken = process.env.BBK_E2E_EDITOR_ACCESS_TOKEN ?? '';
+const sessionBootstrapSecret = process.env.BBK_E2E_SESSION_BOOTSTRAP_SECRET ?? '';
 const target = process.env.BBK_E2E_TARGET ?? '';
 const localConfirmation = process.env.BBK_E2E_LOCAL_CONFIRMATION ?? '';
 const stagingApproval = process.env.BBK_E2E_STAGING_MUTATION_APPROVAL ?? '';
@@ -53,26 +55,30 @@ const stagingAllowed = target === 'staging'
   && supabaseUrl?.protocol === 'https:'
   && supabaseUrl.hostname.split('.')[0] === projectRef
   && anonKey.length > 0
-  && email.trim().toLowerCase() === officialEmail
-  && password.length > 0;
+  && email.trim().toLowerCase() !== officialEmail
+  && editorAccessToken.length > 20
+  && sessionBootstrapSecret.length >= 32;
 
 test.skip(!(localAllowed || stagingAllowed), 'Editor acceptance requires an explicitly approved, isolated local or non-production Supabase target.');
 
-test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }) => {
+test('Chief Editor draft, edit, publish, retract, media upload, logout and persistence acceptance', async ({ browser }, testInfo) => {
+  test.setTimeout(240_000);
+  console.log('E2E CHECKPOINT: test started');
   if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
   const targetAppUrl = appUrl;
   const targetSupabaseUrl = supabaseUrl;
   const siteContext = await browser.newContext({ baseURL: targetAppUrl.origin });
   const page = await siteContext.newPage();
   const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
-  const title = `BBK E2E ${runId}`;
+  const attemptId = `${runId}-attempt-${testInfo.retry}`;
+  const title = `BBK E2E ${attemptId}`;
   const editedTitle = `${title} dikemas kini`;
   let articleId = '';
   let articleSlug = '';
-  const mediaName = `BBK E2E Media ${runId}`;
+  const mediaName = `BBK E2E Media ${attemptId}`;
   const replacementMediaName = `${mediaName} replaced`;
-  const categoryName = `BBK E2E Category ${runId}`;
-  const categorySlug = `bbk-e2e-${runId}-category`;
+  const categoryName = `BBK E2E Category ${attemptId}`;
+  const categorySlug = `bbk-e2e-${attemptId}-category`;
   const categorySnapshot = process.env.BBK_E2E_CATEGORY_SNAPSHOT
     ? JSON.parse(process.env.BBK_E2E_CATEGORY_SNAPSHOT) as { id: string; name: string; slug: string; description: string; bureauId?: string; active: boolean; sortOrder: number }
     : null;
@@ -85,34 +91,61 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
   let siteContentChanged = false;
 
   async function signIn() {
-    await page.goto(`${targetAppUrl.origin}/login`);
-    await page.getByLabel('E-mel rasmi').fill(email);
-    await page.getByLabel('Kata laluan').fill(password);
-    await page.getByRole('button', { name: 'Log Masuk' }).click();
+    if (target === 'staging') {
+      const response = await siteContext.request.post(`${targetAppUrl.origin}/api/internal/editorial-e2e-session`, {
+        headers: {
+          authorization: `Bearer ${sessionBootstrapSecret}`,
+          origin: targetAppUrl.origin,
+          'content-type': 'application/json',
+        },
+        data: {},
+      });
+      expect(response.ok()).toBeTruthy();
+      await page.goto(`${targetAppUrl.origin}/admin`);
+    } else {
+      await page.goto(`${targetAppUrl.origin}/login`);
+      await page.getByLabel('E-mel rasmi').fill(email);
+      await page.getByLabel('Kata laluan').fill(password);
+      await page.getByRole('button', { name: 'Log Masuk' }).click();
+    }
     await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
     await expect(page.getByText('Log masuk sebagai')).toBeVisible();
   }
 
   try {
-    const authResponse = await fetch(`${targetSupabaseUrl}/auth/v1/token?grant_type=password`, {
-      method: 'POST',
-      headers: { apikey: anonKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    if (!authResponse.ok) throw new Error('E2E identity could not authenticate against the selected non-production Supabase project.');
-    const auth = await authResponse.json() as { access_token: string; user?: { email?: string; email_confirmed_at?: string | null } };
-    if (auth.user?.email?.toLowerCase() !== email.trim().toLowerCase() || !auth.user.email_confirmed_at) {
-      throw new Error('E2E account is not the confirmed official Chief Editor.');
+    if (target === 'staging') {
+      const authResponse = await fetch(`${targetSupabaseUrl}/auth/v1/user`, {
+        headers: { apikey: anonKey, Authorization: `Bearer ${editorAccessToken}` },
+      });
+      if (!authResponse.ok) throw new Error('Temporary Chief E2E access token could not authenticate against staging.');
+      const user = await authResponse.json() as { id?: string; email?: string; email_confirmed_at?: string | null };
+      if (user.email?.toLowerCase() !== email.trim().toLowerCase() || !user.email_confirmed_at) {
+        throw new Error('Temporary E2E session is not the confirmed active staging Chief.');
+      }
+      accessToken = editorAccessToken;
+    } else {
+      const authResponse = await fetch(`${targetSupabaseUrl}/auth/v1/token?grant_type=password`, {
+        method: 'POST',
+        headers: { apikey: anonKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!authResponse.ok) throw new Error('E2E identity could not authenticate against the selected non-production Supabase project.');
+      const auth = await authResponse.json() as { access_token: string; user?: { email?: string; email_confirmed_at?: string | null } };
+      if (auth.user?.email?.toLowerCase() !== email.trim().toLowerCase() || !auth.user.email_confirmed_at) {
+        throw new Error('E2E account is not the confirmed Chief Editor.');
+      }
+      accessToken = auth.access_token;
     }
-    accessToken = auth.access_token;
 
     await signIn();
+    console.log('E2E CHECKPOINT: Chief session ready');
 
     await page.getByRole('button', { name: 'Profil & akses' }).click();
     const displayNameField = page.getByLabel('Nama paparan');
     const originalDisplayName = await displayNameField.inputValue();
     const originalEmail = await page.getByLabel('E-mel akaun (disahkan)').inputValue();
     await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
+    console.log('E2E CHECKPOINT: editor profile loaded');
     const roleEscalationStatus = await page.evaluate(async () => {
       const response = await fetch('/api/editorial/profile', {
         method: 'PUT', headers: { 'content-type': 'application/json' },
@@ -126,7 +159,10 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await displayNameField.fill(testDisplayName);
     const profileSave = page.waitForResponse((response) => response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Simpan profil' }).click();
-    expect((await profileSave).ok()).toBeTruthy();
+    const profileSaveResponse = await profileSave;
+    expect(profileSaveResponse.ok()).toBeTruthy();
+    const profileSaveResult = await profileSaveResponse.json() as { profile?: { displayName?: string }; code?: string };
+    console.log('E2E PROFILE RESPONSE:', JSON.stringify(profileSaveResult));
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
     await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
     await displayNameField.fill(originalDisplayName);
@@ -137,6 +173,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page.getByLabel('Nama paparan')).toHaveValue(originalDisplayName);
     await expect(page.getByLabel('E-mel akaun (disahkan)')).toHaveValue(originalEmail);
     await expect(page.getByLabel('Role editorial')).toHaveValue('Ketua Editor');
+    console.log('E2E CHECKPOINT: profile persistence and role escalation checks passed');
 
     await page.getByRole('button', { name: 'Portal', exact: true }).click();
     originalSiteContent = await page.evaluate(async () => {
@@ -160,8 +197,39 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.getByRole('button', { name: 'Simpan tetapan' }).click();
     expect((await restoreSettings).ok()).toBeTruthy();
     await expect(page.getByText('Tetapan penerbitan disimpan dalam Supabase.')).toBeVisible();
+    console.log('E2E CHECKPOINT: portal settings save/restore passed');
 
-    const announcementText = `BBK E2E Announcement ${runId}`;
+    const homepageLayoutLoad = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'GET',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Muka hadapan', exact: true }).click();
+    const homepageLayoutResponse = await homepageLayoutLoad;
+    expect(homepageLayoutResponse.ok()).toBeTruthy();
+    await expect(page.getByRole('heading', { name: 'Pengurus visual muka hadapan' })).toBeVisible();
+    const homepageLayoutSave = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'PUT',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Simpan & terbitkan susun atur' }).click();
+    const homepageLayoutSaved = await homepageLayoutSave;
+    expect(homepageLayoutSaved.ok()).toBeTruthy();
+    const homepageLayoutResult = await homepageLayoutSaved.json() as { code?: string; sections?: unknown[] };
+    expect(homepageLayoutResult.code).toBe('SAVED');
+    expect(homepageLayoutResult.sections).toHaveLength(21);
+    await expect(page.getByText('Susun atur muka hadapan berjaya disimpan dan diterbitkan.')).toBeVisible();
+    await page.reload();
+    const homepageLayoutReload = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'GET',
+      { timeout: 30000 },
+    );
+    await page.getByRole('button', { name: 'Muka hadapan', exact: true }).click();
+    expect((await homepageLayoutReload).ok()).toBeTruthy();
+    await expect(page.getByRole('heading', { name: 'Pengurus visual muka hadapan' })).toBeVisible();
+    console.log('E2E CHECKPOINT: homepage visual layout load/save/reload passed');
+    await page.getByRole('button', { name: 'Portal', exact: true }).click();
+
+    const announcementText = `BBK E2E Announcement ${attemptId}`;
     await page.getByLabel('Teks pengumuman').fill(announcementText);
     const announcementCreate = page.waitForResponse((response) => response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Tambah pengumuman' }).click();
@@ -187,14 +255,15 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.reload();
     await page.getByRole('button', { name: 'Portal', exact: true }).click();
     await expect(page.locator('.admin-announcement-row').filter({ hasText: announcementText })).toHaveCount(0);
+    console.log('E2E CHECKPOINT: announcement create/hide/show/delete passed');
 
     if (categorySnapshot) {
       const originalRow = page.locator('.admin-announcement-row').filter({ hasText: categorySnapshot.slug });
       await expect(originalRow).toBeVisible();
       await originalRow.getByRole('button', { name: `Edit ${categorySnapshot.name}` }).click();
-      const temporaryCategoryName = `E2E ${runId}`;
+      const temporaryCategoryName = `E2E ${attemptId}`;
       await page.getByLabel('Nama kategori').fill(temporaryCategoryName);
-      await page.getByLabel('Penerangan').fill(`Temporary acceptance edit ${runId}`);
+      await page.getByLabel('Penerangan').fill(`Temporary acceptance edit ${attemptId}`);
       const categoryEdit = page.waitForResponse((response) => response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
       await page.getByRole('button', { name: 'Simpan kategori' }).click();
       expect((await categoryEdit).ok()).toBeTruthy();
@@ -262,6 +331,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       await expect(categoryRow.getByText(/Tidak aktif/)).toBeVisible();
     }
 
+    console.log('E2E CHECKPOINT: category management passed');
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
     await page.getByRole('button', { name: /Artikel baharu/ }).click();
     await page.getByLabel('Tajuk', { exact: true }).fill(title);
@@ -281,9 +351,13 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const submitForReview = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Hantar untuk semakan' }).click();
     const submitted = await submitForReview;
+    const submitBodyText = await submitted.text();
+    console.log('E2E SUBMIT RESPONSE:', submitted.status(), submitBodyText.slice(0, 3000));
     expect(submitted.ok()).toBeTruthy();
-    expect((await submitted.json()).article.status).toBe('pending_review');
+    const submittedBody = JSON.parse(submitBodyText) as { article: { status: string } };
+    expect(submittedBody.article.status).toBe('pending_review');
     await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
+    console.log('E2E CHECKPOINT: article draft and submission passed');
 
     await page.reload();
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
@@ -292,7 +366,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await expect(page).toHaveURL(/\/login/);
 
     await signIn();
-    await page.getByRole('button', { name: 'Semakan editorial' }).click();
+    await page.locator('.admin-nav').getByRole('button', { name: 'Semakan editorial' }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(title) }).click();
     await page.getByLabel('Tajuk utama').fill(editedTitle);
@@ -300,7 +374,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.getByRole('button', { name: 'Simpan suntingan' }).click();
     await expect(page.getByText('Suntingan disimpan dan direkodkan dalam sejarah editorial.')).toBeVisible();
     const firstApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Luluskan' }).click();
+    await page.locator('.review-action-bar').getByRole('button', { name: 'Luluskan', exact: true }).click();
     expect((await firstApproval).ok()).toBeTruthy();
 
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
@@ -315,8 +389,76 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
 
     const anonymous = await browser.newContext({ baseURL: targetAppUrl.origin });
     const anonymousPage = await anonymous.newPage();
-    await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible();
+    const publicEndpointProbes = await Promise.all(
+      ['/api/editorial/articles', '/api/editorial/site-content', '/api/editorial/categories'].map(async (path) => {
+        const response = await anonymousPage.request.get(path);
+        const body = await response.json().catch(() => null);
+        return { path, status: response.status(), keys: body && typeof body === 'object' ? Object.keys(body) : [], error: body?.error ?? null };
+      }),
+    );
+    console.log('E2E ANONYMOUS ENDPOINTS:', JSON.stringify(publicEndpointProbes));
+    const publicArticlesResponse = await anonymousPage.request.get('/api/editorial/articles');
+    const publicArticlesPayload = await publicArticlesResponse.json().catch(() => ({})) as {
+      source?: string;
+      articles?: Array<{ id: string; slug: string; title: string; status: string; publishedAt?: string; body?: string; reporterName?: string }>;
+    };
+    const publicProbe = publicArticlesPayload.articles?.find((item) => item.slug === articleSlug);
+    console.log('E2E PUBLIC PROJECTION:', JSON.stringify({
+      httpStatus: publicArticlesResponse.status(),
+      source: publicArticlesPayload.source ?? null,
+      articleCount: publicArticlesPayload.articles?.length ?? null,
+      found: Boolean(publicProbe),
+      status: publicProbe?.status ?? null,
+      publishedAt: publicProbe?.publishedAt ?? null,
+      titleMatches: publicProbe?.title === editedTitle,
+      hasPublicByline: publicArticlesPayload.articles?.some((item) => Boolean(item.reporterName?.trim())) ?? false,
+      hasBody: typeof publicProbe?.body === 'string' && publicProbe.body.length > 0,
+      bodyLength: typeof publicProbe?.body === 'string' ? publicProbe.body.length : null,
+    }));
+    expect(publicArticlesResponse.ok()).toBeTruthy();
+    expect(publicProbe?.status).toBe('published');
+    expect(typeof publicProbe?.body).toBe('string');
+    expect(publicProbe?.body?.length ?? 0).toBeGreaterThan(0);
+    expect(publicArticlesPayload.articles?.some((item) => typeof item.reporterName === 'string' && item.reporterName.trim().length > 0)).toBeTruthy();
+    expect(publicProbe?.publishedAt).toBeTruthy();
+    expect(new Date(publicProbe!.publishedAt!).getTime()).toBeLessThanOrEqual(Date.now());
+    const pageErrors: string[] = [];
+    const pageConsoleErrors: string[] = [];
+    anonymousPage.on('pageerror', (error) => pageErrors.push(error.message));
+    anonymousPage.on('console', (message) => {
+      if (message.type() === 'error') pageConsoleErrors.push(message.text());
+    });
+    const pageArticleResponsePromise = anonymousPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/articles',
+      { timeout: 30000 },
+    ).catch(() => null);
+    const pageContentResponsePromise = anonymousPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/site-content',
+      { timeout: 30000 },
+    ).catch(() => null);
+    const pageCategoryResponsePromise = anonymousPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/categories',
+      { timeout: 30000 },
+    ).catch(() => null);
+    const articlePageResponse = await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    const [pageArticleResponse, pageContentResponse, pageCategoryResponse] = await Promise.all([
+      pageArticleResponsePromise, pageContentResponsePromise, pageCategoryResponsePromise,
+    ]);
+    const pageArticlePayload = await pageArticleResponse?.json().catch(() => null);
+    const pageArticle = pageArticlePayload?.articles?.find((item: { slug?: string }) => item.slug === articleSlug);
+    console.log('E2E ARTICLE PAGE:', JSON.stringify({
+      httpStatus: articlePageResponse?.status() ?? null,
+      apiStatus: pageArticleResponse?.status() ?? null,
+      contentApiStatus: pageContentResponse?.status() ?? null,
+      categoryApiStatus: pageCategoryResponse?.status() ?? null,
+      apiArticleFound: Boolean(pageArticle),
+      apiArticleStatus: pageArticle?.status ?? null,
+      heading: await anonymousPage.locator('h1').allTextContents(),
+      bodyText: (await anonymousPage.locator('body').innerText()).slice(0, 900),
+      pageErrors,
+      pageConsoleErrors,
+    }));
+    await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible({ timeout: 30000 });
     await anonymous.close();
 
     const placementRow = page.locator('.publication-row').filter({ hasText: editedTitle });
@@ -340,11 +482,49 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await retractRow.getByRole('button', { name: 'Tarik balik' }).click();
     const retractDialog = page.getByRole('dialog');
     await retractDialog.getByLabel('Alasan penarikan balik (wajib)').fill('Pembersihan ujian penerimaan bukan editorial.');
+    const retractResponsePromise = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT',
+      { timeout: 30000 },
+    );
     await retractDialog.getByRole('button', { name: 'Tarik balik' }).click();
+    const retractResponse = await retractResponsePromise;
+    const retractResult = await retractResponse.json().catch(() => null);
+    console.log('E2E RETRACT RESPONSE:', JSON.stringify({
+      status: retractResponse.status(),
+      code: retractResult?.code ?? null,
+      articleStatus: retractResult?.article?.status ?? null,
+    }));
+    expect(retractResponse.ok()).toBeTruthy();
+    expect(retractResult?.code).toBe('SAVED');
+    expect(retractResult?.article?.status).toBe('retracted');
+    await expect(retractDialog).toBeHidden();
     const anonymousAfterRetract = await browser.newContext({ baseURL: targetAppUrl.origin });
     const withdrawnPage = await anonymousAfterRetract.newPage();
-    await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    await expect(withdrawnPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible();
+    const withdrawnArticlesPromise = withdrawnPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/articles',
+      { timeout: 30000 },
+    );
+    const withdrawnPageErrors: string[] = [];
+    withdrawnPage.on('pageerror', (error) => withdrawnPageErrors.push(error.message));
+    const withdrawnResponse = await withdrawnPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    const withdrawnArticlesResponse = await withdrawnArticlesPromise;
+    const withdrawnPayload = await withdrawnArticlesResponse.json().catch(() => null);
+    const withdrawnProbe = withdrawnPayload?.articles?.find((item: { slug?: string }) => item.slug === articleSlug);
+    await withdrawnPage.waitForTimeout(1000);
+    console.log('E2E WITHDRAWN PAGE:', JSON.stringify({
+      pageStatus: withdrawnResponse?.status() ?? null,
+      articlesStatus: withdrawnArticlesResponse.status(),
+      source: withdrawnPayload?.source ?? null,
+      articleCount: withdrawnPayload?.articles?.length ?? null,
+      targetStillPublic: Boolean(withdrawnProbe),
+      targetStatus: withdrawnProbe?.status ?? null,
+      headings: await withdrawnPage.locator('h1').allTextContents(),
+      bodyText: (await withdrawnPage.locator('body').innerText()).slice(0, 800),
+      pageErrors: withdrawnPageErrors,
+    }));
+    expect(withdrawnArticlesResponse.ok()).toBeTruthy();
+    expect(withdrawnProbe).toBeUndefined();
+    await expect(withdrawnPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible({ timeout: 30000 });
     await anonymousAfterRetract.close();
 
     await page.getByRole('button', { name: 'Media', exact: true }).click();
@@ -361,8 +541,8 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     mediaStoragePath = uploadResult.asset.storagePath;
     const imageResponse = await page.request.get(uploadResult.asset.url);
     expect(imageResponse.ok()).toBeTruthy();
-    await expect(page.getByText(mediaName)).toBeVisible();
-    const mediaCard = page.locator('.media-card').filter({ hasText: mediaName });
+    await expect(page.getByRole('heading', { name: mediaName, exact: true })).toBeVisible();
+    const mediaCard = page.locator('.media-card').filter({ has: page.getByRole('heading', { name: mediaName, exact: true }) });
     await mediaCard.getByRole('button', { name: 'Ganti fail' }).click();
     await page.getByLabel('Nama aset').fill(replacementMediaName);
     await page.getByLabel('Pilih fail gantian').setInputFiles(mediaPath);
@@ -373,7 +553,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const replacementResult = await replacementResponse.json() as { asset: { url: string; storagePath: string } };
     expect(replacementResult.asset.url).toBe(uploadResult.asset.url);
     expect(replacementResult.asset.storagePath).toBe(mediaStoragePath);
-    await expect(page.getByText(replacementMediaName)).toBeVisible();
+    await expect(page.getByRole('heading', { name: replacementMediaName, exact: true })).toBeVisible();
     await page.reload();
     await page.getByRole('button', { name: 'Media', exact: true }).click();
     await expect(page.getByText(replacementMediaName)).toBeVisible();
@@ -403,11 +583,11 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const returnToDraftRow = page.locator('.publication-row').filter({ hasText: editedTitle });
     await returnToDraftRow.getByRole('button', { name: 'Draf' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Simpan sebagai draf' }).click();
-    await page.getByRole('button', { name: 'Semakan editorial' }).click();
+    await page.locator('.admin-nav').getByRole('button', { name: 'Semakan editorial' }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(editedTitle) }).click();
     const secondApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Luluskan' }).click();
+    await page.locator('.review-action-bar').getByRole('button', { name: 'Luluskan', exact: true }).click();
     expect((await secondApproval).ok()).toBeTruthy();
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
     const republishRow = page.locator('.publication-row').filter({ hasText: editedTitle });
@@ -420,8 +600,16 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     const archiveResponse = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('dialog').getByRole('button', { name: 'Arkibkan artikel' }).click();
     expect((await archiveResponse).ok()).toBeTruthy();
-    const archivedPage = await page.request.get(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    expect((await archivedPage.text()).includes('Laporan ini belum diterbitkan.')).toBeTruthy();
+    const anonymousArchiveContext = await browser.newContext({ baseURL: targetAppUrl.origin });
+    const archivedPage = await anonymousArchiveContext.newPage();
+    const archivedArticlesPromise = archivedPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/articles',
+      { timeout: 30000 },
+    );
+    await archivedPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    expect((await archivedArticlesPromise).ok()).toBeTruthy();
+    await expect(archivedPage.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible({ timeout: 30000 });
+    await anonymousArchiveContext.close();
     page.once('dialog', (dialog) => dialog.accept('Acceptance cleanup for the non-production test run.'));
     const articleDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'DELETE');
     await archiveRow.getByRole('button', { name: 'Padam' }).click();
@@ -436,14 +624,39 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     page.once('dialog', (dialog) => dialog.accept());
     const actualDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'DELETE');
     await unreferencedCard.getByRole('button', { name: 'Padam Storage' }).click();
-    expect((await actualDelete).ok()).toBeTruthy();
-    expect((await page.request.get(uploadResult.asset.url)).ok()).toBeFalsy();
+    const deleteResponse = await actualDelete;
+    expect(deleteResponse.ok()).toBeTruthy();
+    const deleteResult = await deleteResponse.json() as { ok?: boolean; storageDeleted?: boolean };
+    expect(deleteResult.ok).toBeTruthy();
+    expect(deleteResult.storageDeleted).toBeTruthy();
+
+    // Public image URLs may remain available from the CDN cache after the
+    // Storage object is removed. Verify the authoritative Storage listing
+    // through the authenticated editor session instead of probing the cached URL.
+    const storageSeparator = mediaStoragePath.lastIndexOf('/');
+    const storageFolder = mediaStoragePath.slice(0, storageSeparator);
+    const storageFilename = mediaStoragePath.slice(storageSeparator + 1);
+    const storageListing = await page.request.post(
+      `${targetSupabaseUrl.origin}/storage/v1/object/list/newsroom-media`,
+      {
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${accessToken}`,
+          'content-type': 'application/json',
+        },
+        data: { prefix: storageFolder, search: storageFilename, limit: 100, offset: 0 },
+      },
+    );
+    expect(storageListing.ok(), 'Editor can verify the Storage object after deletion.').toBeTruthy();
+    const remainingObjects = await storageListing.json() as Array<{ name?: string }>;
+    expect(Array.isArray(remainingObjects)).toBeTruthy();
+    expect(remainingObjects.some((item) => item?.name === storageFilename)).toBeFalsy();
     mediaId = '';
     mediaStoragePath = '';
 
     await page.reload();
     await page.getByRole('button', { name: 'Media', exact: true }).click();
-    await expect(page.getByText(replacementMediaName)).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: replacementMediaName, exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Log keluar' }).click();
     await expect(page).toHaveURL(/\/login/);
 

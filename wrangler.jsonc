@@ -29,6 +29,8 @@
       },
       "vars": {
         "BBK_DEPLOYMENT_ENVIRONMENT": "staging",
+        "BBK_WORKER_TARGET_NAME": "bbk-editorial-staging",
+        "BBK_EDITORIAL_RBAC_V2": "true",
         "SUPABASE_MEDIA_BUCKET": "newsroom-media"
       }
     }

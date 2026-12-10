@@ -1,5 +1,5 @@
 // OpenNext's generated handler remains the only fetch implementation. This thin
-// wrapper adds a staging-only Cron trigger for the authenticated outbox worker.
+// wrapper adds a project-pinned Cron trigger for the authenticated outbox worker.
 import openNextWorker from './.open-next/worker.js';
 import { dispatchEditorialOutbox } from './lib/editorial/outbox-cron.mjs';
 

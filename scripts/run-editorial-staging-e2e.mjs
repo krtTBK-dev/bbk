@@ -4,6 +4,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertEditorialAppRuntimeIdentity, assertSafeEditorialStagingTarget } from '../lib/editorial/staging-target-guard.mjs';
+import { createActiveChiefSession } from './staging-active-chief-session.mjs';
 
 const productionRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -14,6 +15,14 @@ function required(name) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing required environment variable: ${name}`);
   return value;
+}
+
+function recoveryServiceHeaders(serviceKey) {
+  const headers = { apikey: serviceKey };
+  // Supabase opaque secret keys are API keys, not JWTs: send them only in apikey.
+  // Keep Bearer for legacy service_role JWT keys used by older staging environments.
+  if (!serviceKey.startsWith('sb_secret_')) headers.Authorization = `Bearer ${serviceKey}`;
+  return headers;
 }
 
 function parseHttpsUrl(name, value) {
@@ -60,7 +69,7 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
-  const serviceHeaders = { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` };
+  const serviceHeaders = recoveryServiceHeaders(recoveryServiceKey);
   const fail = (message, status) => {
     failed = true;
     console.error(`RECOVERY FAILURE: ${message}${status ? ` (HTTP ${status})` : ''}.`);
@@ -137,14 +146,36 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
       safeToRemoveMediaMetadata = false;
       continue;
     }
-    const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
+    const pathParts = storagePath.split('/');
+    const folder = pathParts.slice(0, -1).join('/');
+    const filename = pathParts.at(-1);
+    const encodedPath = pathParts.map(encodeURIComponent).join('/');
+    const listUrl = `${supabaseUrl.origin}/storage/v1/object/list/newsroom-media`;
+    const listOptions = {
+      method: 'POST',
+      headers: { ...serviceHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ prefix: folder, search: filename, limit: 100, offset: 0 }),
+    };
     try {
+      const listed = await requestJson(listUrl, listOptions);
+      if (!listed.response.ok || !Array.isArray(listed.body)) {
+        fail(`could not verify test Storage object ${storagePath} before cleanup`, listed.response.status);
+        safeToRemoveMediaMetadata = false;
+        continue;
+      }
+      const exists = listed.body.some((item) => item && item.name === filename);
+      if (!exists) continue; // Idempotent recovery: the browser test already removed it.
       const removed = await fetch(`${supabaseUrl.origin}/storage/v1/object/newsroom-media/${encodedPath}`, {
-        method: 'DELETE', headers: editorHeaders, signal: AbortSignal.timeout(15_000),
+        method: 'DELETE', headers: serviceHeaders, signal: AbortSignal.timeout(15_000),
       });
       if (!removed.ok && removed.status !== 404) {
-        fail(`could not remove test Storage object ${storagePath}`, removed.status);
-        safeToRemoveMediaMetadata = false;
+        const verified = await requestJson(listUrl, listOptions);
+        const stillExists = verified.response.ok && Array.isArray(verified.body)
+          && verified.body.some((item) => item && item.name === filename);
+        if (!verified.response.ok || stillExists) {
+          fail(`could not remove test Storage object ${storagePath}`, removed.status);
+          safeToRemoveMediaMetadata = false;
+        }
       }
     } catch {
       fail(`could not remove test Storage object ${storagePath}`);
@@ -203,15 +234,10 @@ async function main() {
   const expectedRef = required('BBK_E2E_PROJECT_REF');
   const anonKey = required('BBK_E2E_SUPABASE_ANON_KEY');
   const recoveryServiceKey = required('BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY');
-  const email = required('BBK_E2E_EDITOR_EMAIL');
-  const password = required('BBK_E2E_EDITOR_PASSWORD');
   const projectRef = assertSafeEditorialStagingTarget({
     appUrl, supabaseUrl, expectedProjectRef: expectedRef, stagingAppHost,
     productionAppHosts, productionProjectRef: productionRef, productionWorkerHost,
   });
-  if (email.trim().toLowerCase() === 'krtbukitkepayang@gmail.com') {
-    throw new Error('Production Chief identity is forbidden in staging E2E; provide a confirmed staging-only Chief test account.');
-  }
 
   const recoveryOnly = process.env.BBK_E2E_STAGING_RECOVER_ONLY === '1';
   let pendingRecovery = null;
@@ -241,33 +267,41 @@ async function main() {
   let originalSiteContent;
   let originalUserMetadata;
   let categorySnapshot;
+  let chiefSession;
   const runId = recoveryOnly ? pendingRecovery.runId : `bbk-e2e-${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   let testExitCode = 1;
   let cleanupFailed = false;
 
   try {
-    const authResult = await requestJson(`${supabaseUrl.origin}/auth/v1/token?grant_type=password`, {
-      method: 'POST',
-      headers: { apikey: anonKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ email, password }),
+    chiefSession = await createActiveChiefSession({
+      supabaseUrl: supabaseUrl.origin,
+      anonKey,
+      serviceRoleKey: recoveryServiceKey,
+      expectedProjectRef: expectedRef,
     });
-    if (!authResult.response.ok || !authResult.body?.access_token
-        || authResult.body.user?.email?.toLowerCase() !== email.toLowerCase()
-        || !authResult.body.user?.email_confirmed_at) {
-      throw new Error('The selected non-production project did not confirm the Chief Editor identity.');
+    const activeChiefEmail = chiefSession.user.email?.toLowerCase();
+    const configuredEmail = process.env.BBK_E2E_EDITOR_EMAIL?.trim().toLowerCase();
+    if (!activeChiefEmail || (configuredEmail && configuredEmail !== activeChiefEmail)) {
+      throw new Error('The active staging Chief does not match the configured acceptance identity.');
     }
-    accessToken = authResult.body.access_token;
-    originalUserMetadata = recoveryOnly ? pendingRecovery.userMetadata : authResult.body.user.user_metadata ?? {};
+    accessToken = chiefSession.session.access_token;
+    const authUser = chiefSession.user;
+    originalUserMetadata = recoveryOnly ? pendingRecovery.userMetadata : authUser.user_metadata ?? {};
     const headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
 
-    const roleResult = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=role&user_id=eq.${encodeURIComponent(authResult.body.user.id)}`, { headers });
-    if (!roleResult.response.ok || !Array.isArray(roleResult.body) || !roleResult.body.some((row) => row.role === 'chief_editor')) {
-      throw new Error('The authenticated E2E identity is not a Chief Editor in the selected non-production project.');
+    const roleResult = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=role,status&user_id=eq.${encodeURIComponent(authUser.id)}`, { headers });
+    if (!roleResult.response.ok || !Array.isArray(roleResult.body)
+        || !roleResult.body.some((row) => row.role === 'chief_editor' && row.status === 'active')) {
+      throw new Error('The authenticated staging identity is not the sole active Chief Editor.');
     }
-    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_media?select=id&limit=0`, {
-      headers: { apikey: recoveryServiceKey, Authorization: `Bearer ${recoveryServiceKey}` },
+    // service_role intentionally has no direct table grants on editorial_media;
+    // validate the staging API key against editorial_roles, which explicitly grants SELECT.
+    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=user_id&limit=0`, {
+      headers: recoveryServiceHeaders(recoveryServiceKey),
     });
-    if (!recoveryProbe.response.ok) throw new Error('The staging-only recovery key is not valid for the selected non-production project.');
+    if (!recoveryProbe.response.ok) {
+      throw new Error(`The staging-only recovery key cannot read the service-role validation resource (HTTP ${recoveryProbe.response.status}).`);
+    }
 
     if (recoveryOnly) {
       originalSiteContent = pendingRecovery.siteContent;
@@ -291,7 +325,6 @@ async function main() {
         ...(categoryRow.bureau_id ? { bureauId: categoryRow.bureau_id } : {}),
         active: categoryRow.active === true, sortOrder: Number(categoryRow.sort_order ?? 0),
       };
-      originalUserMetadata = authResult.body.user.user_metadata ?? {};
       writeFileSync(recoveryFile, JSON.stringify({
         projectRef: expectedRef, runId, siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot,
       }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
@@ -309,8 +342,9 @@ async function main() {
         BBK_E2E_PROJECT_REF: expectedRef,
         BBK_E2E_SUPABASE_URL: supabaseUrl.origin,
         BBK_E2E_SUPABASE_ANON_KEY: anonKey,
-        BBK_E2E_EDITOR_EMAIL: email,
-        BBK_E2E_EDITOR_PASSWORD: password,
+        BBK_E2E_EDITOR_EMAIL: activeChiefEmail,
+        BBK_E2E_EDITOR_ACCESS_TOKEN: accessToken,
+        BBK_E2E_SESSION_BOOTSTRAP_SECRET: required('BBK_E2E_SESSION_BOOTSTRAP_SECRET'),
         BBK_E2E_RUN_ID: runId,
         BBK_E2E_CATEGORY_SNAPSHOT: JSON.stringify(categorySnapshot),
       };
@@ -335,6 +369,10 @@ async function main() {
     }
   }
 
+  if (chiefSession?.client) {
+    const { error } = await chiefSession.client.auth.signOut({ scope: 'local' });
+    if (error) { console.error('SESSION CLEANUP FAILURE: temporary staging Chief E2E session could not be revoked locally.'); cleanupFailed = true; }
+  }
   process.exitCode = cleanupFailed ? 1 : testExitCode;
 }
 

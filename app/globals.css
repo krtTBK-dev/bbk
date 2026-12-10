@@ -1136,6 +1136,8 @@ input, select, textarea { font: inherit; color: inherit; }
 
 .editorial-form { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--line); background: var(--white); }
 .editorial-form h2 { font-size: var(--step-3); }
+.editorial-honeypot { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.form-error { color: var(--danger); font-size: .8125rem; }
 .editorial-form label, .admin-modal label, .settings-page label { display: grid; gap: 5px; font-size: .75rem; font-weight: 700; letter-spacing: .03em; color: #414A44; }
 .editorial-form input, .editorial-form select, .editorial-form textarea, .admin-modal input, .admin-modal select, .admin-modal textarea, .settings-page input, .settings-page select, .settings-page textarea, .report-editor input, .report-editor select, .report-editor textarea, .review-editor-panel input, .review-editor-panel select, .review-editor-panel textarea, .admin-filter-bar select, .admin-search-field input, .announcement-form textarea {
   width: 100%; padding: 9px 11px; background: var(--white); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-family: var(--font-sans); font-size: .875rem; font-weight: 400; color: var(--charcoal); letter-spacing: 0; transition: border-color .16s, box-shadow .16s;
@@ -4093,3 +4095,89 @@ input, select, textarea { font: inherit; color: inherit; }
 .admin-session-note span { font: 700 9.5px/1 var(--font-brand); letter-spacing: .18em; text-transform: uppercase; color: rgba(214, 181, 109, .95); }
 .admin-session-note strong { font: 700 13px/1.3 var(--font-sans); color: #fff; }
 .admin-session-note em { font: 500 10.5px/1.3 var(--font-sans); font-style: normal; color: rgba(255, 255, 255, .62); letter-spacing: .02em; }
+
+/* Public complaint tracking and role-gated newsroom inbox */
+.complaint-tracker { margin-top: 26px; padding: 22px; border: 1px solid var(--line); background: #fff; }
+.complaint-tracker-heading { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 16px; color: var(--forest); }
+.complaint-tracker-heading h2 { font-size: 1.25rem; margin: 0 0 5px; }
+.complaint-tracker-heading p { margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.5; }
+.complaint-tracker form { display: grid; gap: 12px; }
+.complaint-track-result { margin-top: 18px; padding: 16px; background: var(--pale); border-left: 3px solid var(--forest); }
+.complaint-track-result > p:first-child { display: flex; align-items: center; gap: 7px; }
+.complaint-track-result article { border-top: 1px solid var(--line); padding: 10px 0 0; margin-top: 10px; }
+.complaint-track-result article small { color: var(--muted); }
+.complaint-reference { display: grid; grid-template-columns: minmax(130px, .5fr) 1fr; gap: 8px; width: 100%; padding: 14px; background: #fff; border: 1px solid var(--line); }
+.complaint-reference dt { color: var(--muted); font-size: .8rem; }
+.complaint-reference dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.complaint-reference code { font-size: .75rem; overflow-wrap: anywhere; user-select: all; }
+.complaint-inbox { display: grid; gap: 18px; }
+.complaint-inbox-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; background: #fff; border: 1px solid var(--line); }
+.complaint-inbox-head h2 { display: flex; align-items: center; gap: 12px; margin: 5px 0; font-size: 1.35rem; }
+.complaint-inbox-head p { margin: 0; color: var(--muted); font-size: .85rem; }
+.complaint-inbox-grid { display: grid; grid-template-columns: minmax(260px, .72fr) minmax(0, 1.5fr); gap: 16px; align-items: start; }
+.complaint-list, .complaint-detail { min-width: 0; border: 1px solid var(--line); background: #fff; }
+.complaint-list { display: grid; max-height: 74vh; overflow-y: auto; }
+.complaint-list > button { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; padding: 14px; border: 0; border-bottom: 1px solid var(--line); background: #fff; text-align: left; cursor: pointer; color: var(--ink); }
+.complaint-list > button.selected { background: #F0F5F1; box-shadow: inset 3px 0 var(--forest); }
+.complaint-list > button span { display: grid; gap: 5px; min-width: 0; }
+.complaint-list > button strong { overflow-wrap: anywhere; }
+.complaint-list > button em, .complaint-list > button small { color: var(--muted); font-size: .75rem; font-style: normal; }
+.complaint-detail { padding: 20px; }
+.complaint-detail > header { border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+.complaint-detail > header h3 { margin: 6px 0; font-size: 1.35rem; }
+.complaint-detail > header p { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.complaint-detail blockquote { margin: 18px 0; padding: 14px; border-left: 3px solid var(--gold-deep); background: var(--pale); white-space: pre-wrap; overflow-wrap: anywhere; }
+.complaint-history article { padding: 12px; margin: 10px 0; border: 1px solid var(--line); }
+.complaint-history article.internal { background: #FFF9EC; border-left: 3px solid var(--gold-deep); }
+.complaint-history article.public { background: #F2F7F3; border-left: 3px solid var(--forest); }
+.complaint-history article header { display: grid; gap: 4px; }
+.complaint-history article small { color: var(--muted); }
+.complaint-history article p { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.complaint-action-form { display: grid; gap: 12px; padding-top: 15px; border-top: 1px solid var(--line); }
+.complaint-action-form h4, .complaint-history h4 { margin: 0 0 5px; }
+@media (max-width: 800px) { .complaint-inbox-grid { grid-template-columns: 1fr; } .complaint-list { max-height: 34vh; } .complaint-inbox-head { align-items: flex-start; flex-direction: column; } }
+
+
+/* Homepage Visual Manager */
+.homepage-layout-zone { margin: 12px 14px; overflow: hidden; }
+.homepage-layout-row {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 14px; padding: 14px; border-bottom: 1px solid var(--line);
+  background: var(--white);
+}
+.homepage-layout-row:last-child { border-bottom: 0; }
+.homepage-layout-fields { display: grid; gap: 9px; min-width: 0; flex: 1; }
+.homepage-layout-fields > p { color: var(--muted); font-size: .75rem; line-height: 1.5; }
+.homepage-layout-title-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.homepage-layout-title-row > strong { color: var(--ink); font-size: .875rem; }
+.homepage-layout-fields label {
+  display: grid; gap: 5px; color: #414A44; font-size: .75rem; font-weight: 700;
+}
+.homepage-layout-fields label:has(input[type="checkbox"]) {
+  display: flex; align-items: center; gap: 7px; font-weight: 600;
+}
+.homepage-layout-fields input:not([type="checkbox"]) {
+  width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm); background: var(--white); color: var(--charcoal); font: inherit;
+}
+.homepage-layout-fields input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--forest); }
+.homepage-layout-toggles { display: flex; flex-wrap: wrap; gap: 14px; }
+.homepage-layout-picks {
+  display: grid; gap: 8px; min-width: 0; margin: 5px 0 0; padding: 12px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--pale);
+}
+.homepage-layout-picks legend { padding: 0 5px; color: var(--ink); font-size: .75rem; font-weight: 800; }
+.homepage-layout-picks label { display: flex; align-items: flex-start; gap: 8px; font-weight: 500; line-height: 1.45; }
+.homepage-layout-picks input { flex: 0 0 auto; margin-top: 2px; accent-color: var(--forest); }
+.homepage-layout-order { display: flex; gap: 5px; flex: 0 0 auto; }
+.admin-panel-actions {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px;
+  padding: 14px; border-top: 1px solid var(--line);
+}
+@media (max-width: 640px) {
+  .homepage-layout-zone { margin: 10px 8px; }
+  .homepage-layout-row { padding: 11px; gap: 8px; }
+  .homepage-layout-order { flex-direction: column; }
+  .admin-panel-actions { justify-content: stretch; }
+  .admin-panel-actions button { flex: 1 1 100%; justify-content: center; }
+}
