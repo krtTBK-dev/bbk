@@ -48,7 +48,9 @@ BEGIN
   IF EXISTS (
     SELECT 1
     FROM pg_catalog.pg_class c
-    WHERE c.relkind IN ('r','p','S','v','m','f')
+    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection','auth','storage')
+      AND c.relkind IN ('r','p','S','v','m','f')
       AND (
         c.relowner = r.oid
         OR (c.relkind = 'S' AND pg_catalog.has_sequence_privilege(current_user, c.oid, 'UPDATE'))
