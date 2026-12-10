@@ -58,9 +58,13 @@ for (const [sourceName, targetName] of migrations.slice(0, 5)) {
   const copy = `cp supabase/staging/${sourceName} "$workdir/supabase/migrations/${targetName}"`;
   assert.ok(rbacJob.includes(copy), `RBAC prefix job must include ${targetName}`);
 }
+let previousCopyIndex = -1;
 for (const [sourceName, targetName] of migrations) {
   const copy = `cp supabase/staging/${sourceName} "$workdir/supabase/migrations/${targetName}"`;
-  assert.ok(followUpJob.includes(copy), `full-chain job must include ${targetName}`);
+  const copyIndex = followUpJob.indexOf(copy);
+  assert.ok(copyIndex >= 0, `full-chain job must include ${targetName}`);
+  assert.ok(copyIndex > previousCopyIndex, `full-chain job must copy ${targetName} in timestamp order`);
+  previousCopyIndex = copyIndex;
 }
 assert.doesNotMatch(workflow, /cp supabase\/staging\/[^\n]*DRAFT/i,
   'the unused RBAC draft must never enter a migration workdir');
