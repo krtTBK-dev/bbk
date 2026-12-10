@@ -289,28 +289,40 @@ fi
 # Supabase CLI's stock db dump forces --role postgres. Use a PostgreSQL 17.12
 # pg_dump client directly instead. It is pinned to the BBK application schema
 # allowlist; managed auth/storage/extension schemas are not part of this dump.
-python3 - "$BBK_SUPABASE_DB_URL" "$LOCAL_DIR/remote.pgpass" <<'PY'
-import pathlib, sys
-from urllib.parse import urlsplit, unquote
+python3 - "$BBK_SUPABASE_DB_URL" "$LOCAL_DIR/remote.pgpass" "$LOCAL_DIR/remote.pg.env" <<'PY'
+import pathlib, shlex, sys
+from urllib.parse import urlsplit, unquote, parse_qs
 u = urlsplit(sys.argv[1])
 def esc(v):
     return v.replace('\\', '\\\\').replace(':', '\\:')
-line = ':'.join(esc(v) for v in [
+pgpass_line = ':'.join(esc(v) for v in [
     u.hostname or '', str(u.port or 5432), unquote((u.path or '/postgres').lstrip('/')),
     unquote(u.username or ''), unquote(u.password or '')
 ])
-p = pathlib.Path(sys.argv[2])
-p.write_text(line + '\\n')
-p.chmod(0o600)
+pass_file = pathlib.Path(sys.argv[2])
+pass_file.write_text(pgpass_line + '\n')
+pass_file.chmod(0o600)
+values = {
+    'PGHOST': u.hostname or '',
+    'PGPORT': str(u.port or 5432),
+    'PGUSER': unquote(u.username or ''),
+    'PGDATABASE': unquote((u.path or '/postgres').lstrip('/')),
+    'PGSSLMODE': parse_qs(u.query).get('sslmode', ['require'])[0],
+}
+env_file = pathlib.Path(sys.argv[3])
+env_file.write_text('\n'.join(f'{key}={shlex.quote(value)}' for key, value in values.items()) + '\n')
+env_file.chmod(0o600)
 PY
-export PGHOST PGPORT PGUSER PGDATABASE PGSSLMODE
+set -a
+source "$LOCAL_DIR/remote.pg.env"
+set +a
 if ! docker run --rm --network host --user "$(id -u):$(id -g)" \
     -v "$RAW_DIR:/backup:rw" -v "$LOCAL_DIR:/run/bbk-secrets:ro" \
     -e PGHOST -e PGPORT -e PGUSER -e PGDATABASE -e PGSSLMODE -e PGOPTIONS \
     -e PGPASSFILE=/run/bbk-secrets/remote.pgpass \
     postgres:17.12-bookworm pg_dump \
       --schema=public --schema=bbk_internal --schema=bbk_public_projection \
-      --file=/backup/database.sql --format=plain --verbose \
+      --lock-wait-timeout=30s --file=/backup/database.sql --format=plain --verbose \
     > "$LOG_DIR/dump-application-schemas.log" 2>&1; then
   mark_failed backup
   write_result
@@ -338,9 +350,9 @@ fi
 # Keep remote commands read-only; local migration rehearsal needs local write access.
 unset PGOPTIONS
 
-# Restore only into Supabase Local Stack. Supabase CLI deliberately strips event
-# triggers, so reconstruct the audited known event trigger locally from the
-# immutable source profile; never execute this DDL on the remote DB.
+# Restore only into Supabase Local Stack. Recreate the audited event trigger
+# from the source profile after restore, regardless of whether pg_dump included
+# it in this PostgreSQL-version-specific application-schema snapshot.
 cat > "$LOCAL_DIR/restore-ensure-rls-local-only.sql" <<'SQL'
 DROP EVENT TRIGGER IF EXISTS ensure_rls;
 CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
