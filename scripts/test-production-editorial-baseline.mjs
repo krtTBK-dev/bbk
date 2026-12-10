@@ -85,6 +85,7 @@ try {
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_site_content WHERE id='global'")).rows[0].n, 1);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM storage.buckets WHERE id='newsroom-media'")).rows[0].n, 1);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_policy WHERE polrelid='storage.objects'::regclass")).rows[0].n, 0);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_articles','SELECT')")).rows[0].has_table_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.editorial_complaints','SELECT')")).rows[0].has_table_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_complaints','INSERT')")).rows[0].has_table_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.manage_editorial_complaint(uuid,text,text,text,uuid,text)','EXECUTE')")).rows[0].has_function_privilege, false);
