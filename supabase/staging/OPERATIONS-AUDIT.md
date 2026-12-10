@@ -139,3 +139,25 @@ This run validates that the checked-in 15-file source mapping, the pending addit
 **Not covered by this run:** live `supabase db push --dry-run`, staging SQL application, Worker deployment, or browser E2E. At the time of this addendum, staging still reports 14 applied migrations and production reports zero. The new FK-index migration is source-controlled but pending; no staging or production database was changed by this CI run.
 
 Workflow run: https://github.com/krtTBK-dev/bbk/actions/runs/48634579483
+
+
+## Addendum — successful live staging remote dry-run (2026-12-11)
+
+A separate read-only workflow was added at `.github/workflows/staging-sql-dry-run.yml`. It runs on changes to staging migration sources, performs all local rehearsal checks, constructs the exact 15-file timestamped migration directory, and calls only `supabase db push --dry-run` against the fixed staging ref `xoilwpfffnhzemvftwxs`. It has no `db push --yes` command.
+
+**Live GitHub Actions result:**
+
+- Run: `48635780607`
+- Tested commit: `571ee72ac981db19f55aa98dc9012a232b57a61f`
+- Conclusion: `success`
+- Target: `xoilwpfffnhzemvftwxs` (`bbk-staging`)
+- Local checks passed: migration-chain mapping; PGlite FK-index migration execution and idempotency; base editorial migration rehearsal; RBAC/Storage-policy migration rehearsal.
+- Supabase CLI output: `DRY RUN: migrations will not be pushed to the database.`
+- Supabase CLI reported exactly one pending migration: `20261211034500_bbk_fk_supporting_indexes.sql`.
+- CLI completed successfully without requesting database writes.
+
+**Independent post-run read-only verification:** project remains `ACTIVE_HEALTHY`; staging ledger still has exactly the original 14 applied versions; the ten new FK-supporting indexes are still absent (catalog count `0`). This confirms the dry-run did not change the database.
+
+The operator's next write operation remains a separate manual choice, `apply-followup-migrations`, in GitHub Actions → Editorial staging, with branch `bbk-mvp-staging`. That operation re-runs the full local checks and dry-run before its guarded `db push --yes`. Do not use the prefix-only `apply-rbac-schema` operation on the existing staging project. Do not choose `deploy-and-e2e` until migration application has passed and its result is reviewed.
+
+Workflow run: https://github.com/krtTBK-dev/bbk/actions/runs/48635780607
