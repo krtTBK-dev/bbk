@@ -122,3 +122,20 @@ A fresh Supabase project issue scan on staging (xoilwpfffnhzemvftwxs) completed 
 A new additive, staging-only source migration 20261211034500_bbk_fk_supporting_indexes.sql creates exactly the ten missing FK indexes with IF NOT EXISTS. The full migration-chain workflow and static migration-chain test have been extended to include this fifteenth file after the 14 already-applied versions.
 
 **Verification status:** this migration is committed as a pending staging change only. It has not been applied. The 14-version live ledger remains unchanged until the staging workflow is dispatched. The static test, remote dry-run, and post-migration linter scan remain outstanding. No production SQL, dashboard settings or deployment were changed by this addendum.
+
+
+## Addendum — successful GitHub Actions SQL source and local rehearsal CI (2026-12-11)
+
+A secret-free GitHub Actions workflow was added at `.github/workflows/staging-sql-static-checks.yml` and executed on branch `bbk-mvp-staging`.
+
+- **Run:** `48634579483`
+- **Commit tested:** `a8168268209a14a4d1091a65195ed5106e18c3d5`
+- **Conclusion:** `success`
+- **Job:** `static-and-local-postgres-rehearsal`
+- **Steps passed:** `npm ci`; `npm run test:staging:migration-chain`; `npm run test:migration`; `npm run test:editorial:rbac:migration`.
+
+This run validates that the checked-in 15-file source mapping, the pending additive FK-index migration, the base editorial migration rehearsal and the RBAC/Storage-policy migration rehearsal all pass in GitHub's isolated runner. The workflow has no Supabase access token or database password and does not connect to either Supabase project.
+
+**Not covered by this run:** live `supabase db push --dry-run`, staging SQL application, Worker deployment, or browser E2E. At the time of this addendum, staging still reports 14 applied migrations and production reports zero. The new FK-index migration is source-controlled but pending; no staging or production database was changed by this CI run.
+
+Workflow run: https://github.com/krtTBK-dev/bbk/actions/runs/48634579483
