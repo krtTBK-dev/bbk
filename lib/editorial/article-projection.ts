@@ -26,3 +26,18 @@ export function toEditorialArticlePayload(row: EditorialArticleRow): Record<stri
     ...(typeof publishedAt === 'string' && publishedAt ? { publishedAt } : {}),
   };
 }
+
+
+/**
+ * RPC writes return the saved JSON payload rather than the relational row.
+ * PostgreSQL JSONB preserves an explicit publishedAt: null, but the strict
+ * application contract represents an unset optional timestamp by omission.
+ */
+export function toEditorialArticleRpcPayload(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError('Editorial article RPC returned a non-object payload.');
+  }
+  const payload = { ...(value as Record<string, unknown>) };
+  if (payload.publishedAt === null) delete payload.publishedAt;
+  return payload;
+}
