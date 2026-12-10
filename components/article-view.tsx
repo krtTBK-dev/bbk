@@ -51,7 +51,7 @@ export function ArticleView({ slug }: { slug: string }) {
   }
 
   const articleBody = typeof article.body === 'string' ? article.body : '';
-  const reporterName = typeof reporterName === 'string' && reporterName.trim() ? reporterName : 'Meja Berita BBK';
+  const reporterName = typeof article.reporterName === 'string' && article.reporterName.trim() ? article.reporterName : 'Meja Berita BBK';
   const paragraphs = articleBody.split(/\n\s*\n/).filter(Boolean);
   const related = publishedArticles.filter((item) => item.id !== article.id && item.category === article.category).slice(0, 3);
   const moreNews = publishedArticles.filter((item) => item.id !== article.id && item.category !== article.category).slice(0, 2);
