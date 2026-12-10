@@ -358,6 +358,14 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
 
     const anonymous = await browser.newContext({ baseURL: targetAppUrl.origin });
     const anonymousPage = await anonymous.newPage();
+    const publicEndpointProbes = await Promise.all(
+      ['/api/editorial/articles', '/api/editorial/site-content', '/api/editorial/categories'].map(async (path) => {
+        const response = await anonymousPage.request.get(path);
+        const body = await response.json().catch(() => null);
+        return { path, status: response.status(), keys: body && typeof body === 'object' ? Object.keys(body) : [], error: body?.error ?? null };
+      }),
+    );
+    console.log('E2E ANONYMOUS ENDPOINTS:', JSON.stringify(publicEndpointProbes));
     const publicArticlesResponse = await anonymousPage.request.get('/api/editorial/articles');
     const publicArticlesPayload = await publicArticlesResponse.json().catch(() => ({})) as {
       source?: string;
@@ -377,7 +385,16 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect(publicProbe?.status).toBe('published');
     expect(publicProbe?.publishedAt).toBeTruthy();
     expect(new Date(publicProbe!.publishedAt!).getTime()).toBeLessThanOrEqual(Date.now());
-    await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    const pageErrors: string[] = [];
+    anonymousPage.on('pageerror', (error) => pageErrors.push(error.message));
+    const articlePageResponse = await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
+    await anonymousPage.waitForTimeout(1500);
+    console.log('E2E ARTICLE PAGE:', JSON.stringify({
+      httpStatus: articlePageResponse?.status() ?? null,
+      heading: await anonymousPage.locator('h1').allTextContents(),
+      bodyText: (await anonymousPage.locator('body').innerText()).slice(0, 900),
+      pageErrors,
+    }));
     await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible();
     await anonymous.close();
 
