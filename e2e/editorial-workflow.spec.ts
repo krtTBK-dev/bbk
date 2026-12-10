@@ -134,10 +134,14 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       `Profile API returned HTTP ${profileSaveResponse.status()}: ${profileSaveBody.code ?? 'NO_CODE'} ${profileSaveBody.error ?? ''}`,
     ).toBeTruthy();
     expect(profileSaveBody.code).toBe('SAVED');
-    expect(profileSaveBody.profile?.displayName).toBe(testDisplayName);
+    // Diagnostic split: compare the PUT response with an independent GET before
+    // asserting either value. Log display names only; never log credentials/tokens.
+    console.info('[profile-acceptance] PUT', JSON.stringify({ status: profileSaveResponse.status(), code: profileSaveBody.code, displayName: profileSaveBody.profile?.displayName, expected: testDisplayName }));
+    expect.soft(profileSaveBody.profile?.displayName).toBe(testDisplayName);
     const profileReadback = await page.request.get('/api/editorial/profile', { headers: { 'cache-control': 'no-cache' } });
     expect(profileReadback.ok()).toBeTruthy();
     const profileReadbackBody = await profileReadback.json() as { profile?: { displayName?: string } };
+    console.info('[profile-acceptance] independent GET', JSON.stringify({ status: profileReadback.status(), displayName: profileReadbackBody.profile?.displayName, expected: testDisplayName }));
     expect(profileReadbackBody.profile?.displayName).toBe(testDisplayName);
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
     await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
