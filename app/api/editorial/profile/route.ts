@@ -31,7 +31,10 @@ export async function GET() {
   if (!user) {
     return NextResponse.json({ error: 'Profil Auth tidak dapat disahkan daripada rekod pengguna.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
-  return NextResponse.json({ profile: profilePayload(user, auth.editor.role) }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json(
+    { profile: profilePayload(user, auth.editor.role) },
+    { headers: { 'Cache-Control': 'no-store', 'X-BBK-Build-SHA': process.env.BBK_BUILD_SHA ?? 'unknown' } },
+  );
 }
 
 export async function PUT(request: Request) {
@@ -75,5 +78,8 @@ export async function PUT(request: Request) {
     }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
 
-  return NextResponse.json({ profile: profilePayload(verifiedUser, auth.editor.role), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json(
+    { profile: profilePayload(verifiedUser, auth.editor.role), code: 'SAVED' },
+    { headers: { 'Cache-Control': 'no-store', 'X-BBK-Build-SHA': process.env.BBK_BUILD_SHA ?? 'unknown' } },
+  );
 }
