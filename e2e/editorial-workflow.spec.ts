@@ -623,8 +623,33 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     page.once('dialog', (dialog) => dialog.accept());
     const actualDelete = page.waitForResponse((response) => response.url().includes('/api/editorial/media') && response.request().method() === 'DELETE');
     await unreferencedCard.getByRole('button', { name: 'Padam Storage' }).click();
-    expect((await actualDelete).ok()).toBeTruthy();
-    expect((await page.request.get(uploadResult.asset.url)).ok()).toBeFalsy();
+    const deleteResponse = await actualDelete;
+    expect(deleteResponse.ok()).toBeTruthy();
+    const deleteResult = await deleteResponse.json() as { ok?: boolean; storageDeleted?: boolean };
+    expect(deleteResult.ok).toBeTruthy();
+    expect(deleteResult.storageDeleted).toBeTruthy();
+
+    // Public image URLs may remain available from the CDN cache after the
+    // Storage object is removed. Verify the authoritative Storage listing
+    // through the authenticated editor session instead of probing the cached URL.
+    const storageSeparator = mediaStoragePath.lastIndexOf('/');
+    const storageFolder = mediaStoragePath.slice(0, storageSeparator);
+    const storageFilename = mediaStoragePath.slice(storageSeparator + 1);
+    const storageListing = await page.request.post(
+      `${targetSupabaseUrl.origin}/storage/v1/object/list/newsroom-media`,
+      {
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${accessToken}`,
+          'content-type': 'application/json',
+        },
+        data: { prefix: storageFolder, search: storageFilename, limit: 100, offset: 0 },
+      },
+    );
+    expect(storageListing.ok(), 'Editor can verify the Storage object after deletion.').toBeTruthy();
+    const remainingObjects = await storageListing.json() as Array<{ name?: string }>;
+    expect(Array.isArray(remainingObjects)).toBeTruthy();
+    expect(remainingObjects.some((item) => item?.name === storageFilename)).toBeFalsy();
     mediaId = '';
     mediaStoragePath = '';
 
