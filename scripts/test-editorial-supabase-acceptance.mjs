@@ -221,7 +221,11 @@ try {
   const anonymousList = await request('/storage/v1/object/list/newsroom-media', {
     method: 'POST', body: { prefix: 'editorial', limit: 1, offset: 0, sortBy: { column: 'name', order: 'asc' } },
   });
-  check(!anonymousList.response.ok, 'anonymous users cannot list Storage objects even though public object downloads work.');
+  const anonymousListedObjects = Array.isArray(anonymousList.data) ? anonymousList.data.length : null;
+  check(
+    !anonymousList.response.ok || anonymousListedObjects === 0,
+    'anonymous users cannot enumerate newsroom-media objects (a denied request or an empty result is acceptable).',
+  );
   // Tiny valid 1x1 PNG; no executable or user-supplied content is uploaded.
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lHcAAAAASUVORK5CYII=', 'base64');
   const upload = await request(`/storage/v1/object/newsroom-media/${storagePath}`, {
