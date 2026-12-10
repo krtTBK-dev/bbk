@@ -235,7 +235,7 @@ Source commits:
 - Provisioner recovery guard: `5c3d0fbbf51b2211cd625ea2ad1dfba27e2ac758`
 - CI syntax-check workflow: `0adbf5896c3c570ef7b63f9e377de6939eaab21c`
 
-CI run `48638944337` was created for the latest commit and was still in progress when this addendum was written. Its final conclusion must be checked before treating the source correction as CI-verified.
+CI run `48638944337` completed with conclusion **success** on commit `0adbf5896c3c570ef7b63f9e377de6939eaab21c`. The run passed `node --check scripts/provision-editorial-staging-acceptance.mjs`, the full migration source/order check, the PGlite FK-index execution/coverage/idempotency check, and the base editorial plus RBAC/Storage local rehearsals. This verifies syntax and isolated local SQL behavior only; it does not execute the live fixture-recovery RPC, change Supabase role state, or rerun E2E.
 
 **Next release gate:** an operator must reconcile the existing active Chief identity with the dedicated acceptance fixture without violating the one-Chief rule. Once the staging identity state has been explicitly resolved through the approved RBAC process, re-dispatch `deploy-and-e2e` to rerun provisioning, browser-to-API acceptance, and live Auth/RBAC/RLS/Storage tests. Until those tests pass, staging remains **deployed, not release-accepted**.
 
