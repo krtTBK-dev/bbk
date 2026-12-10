@@ -13,7 +13,7 @@ The live Supabase organization is on the **Free** plan (verified through the con
 
 This is deliberately an **application-schema logical backup**, not a full Supabase project backup. It is designed for BBK's pre-launch state. It does not back up Auth users, Storage buckets/objects, global database roles, project secrets, OAuth provider configuration, Edge Functions, DNS or Cloudflare configuration. The workflow fails closed if it detects any Auth users, Storage buckets, Storage objects or PostgreSQL large objects.
 
-The workflow is manual-only, restricted to `main`, requires a fixed confirmation string, a change reference and the `bbk-backup-restore-approval` GitHub Environment. A backup run does not authorize production migration or deployment.
+The workflow is manual-only, restricted to `main`, requires a fixed confirmation string, a change reference and the `bbk-backup-restore-approval` GitHub Environment. GitHub requires a `workflow_dispatch` workflow file to exist on the repository's default branch before it can be launched. At the time of this report the backup workflow exists on the operations branch, not on `main`; PR #6 (`Add manually gated backup workflow trigger to main`) adds a one-file trigger-only workflow to `main`, pinned to CI-passed implementation commit `b2df03f403499aac7f22939e55955a4ec8a32664`. PR #6 remains draft and must be independently reviewed/approved/merged before any dispatch is possible. It does not merge the portal or apply SQL. A backup run does not authorize production migration or deployment.
 
 ## Why the backup method changed
 
