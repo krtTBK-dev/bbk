@@ -101,11 +101,14 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       body: JSON.stringify({ email, password }),
     });
     if (!authResponse.ok) throw new Error('E2E identity could not authenticate against the selected non-production Supabase project.');
-    const auth = await authResponse.json() as { access_token: string; user?: { email?: string; email_confirmed_at?: string | null } };
+    const auth = await authResponse.json() as { access_token: string; user?: { id?: string; email?: string; email_confirmed_at?: string | null } };
     if (auth.user?.email?.toLowerCase() !== email.trim().toLowerCase() || !auth.user.email_confirmed_at) {
       throw new Error('E2E account is not the confirmed official Chief Editor.');
     }
     accessToken = auth.access_token;
+    if (!auth.user?.id) throw new Error('E2E identity response did not include a user id for direct Auth verification.');
+    const stagingServiceRoleKey = process.env.BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY ?? '';
+    if (!stagingServiceRoleKey) throw new Error('Direct Auth verification requires the staging-only service role key.');
 
     await signIn();
 
@@ -136,12 +139,42 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect(profileSaveBody.code).toBe('SAVED');
     // Diagnostic split: compare the PUT response with an independent GET before
     // asserting either value. Log display names only; never log credentials/tokens.
-    console.info('[profile-acceptance] PUT', JSON.stringify({ status: profileSaveResponse.status(), code: profileSaveBody.code, displayName: profileSaveBody.profile?.displayName, expected: testDisplayName }));
+    console.info('[profile-acceptance] PUT', JSON.stringify({ status: profileSaveResponse.status(), code: profileSaveBody.code, displayName: profileSaveBody.profile?.displayName, expected: testDisplayName, buildSha: profileSaveResponse.headers()['x-bbk-build-sha'] ?? 'missing' }));
+    expect.soft(profileSaveResponse.headers()['x-bbk-build-sha']).toBe(process.env.GITHUB_SHA);
     expect.soft(profileSaveBody.profile?.displayName).toBe(testDisplayName);
+
+    // Independent third read: query Supabase Auth Admin directly, bypassing the
+    // Worker application/session path. Never log the service-role key or user id.
+    const directAdminResponse = await fetch(
+      `${targetSupabaseUrl}/auth/v1/admin/users/${encodeURIComponent(auth.user.id)}`,
+      {
+        headers: {
+          apikey: stagingServiceRoleKey,
+          Authorization: `Bearer ${stagingServiceRoleKey}`,
+        },
+        cache: 'no-store',
+      },
+    );
+    const directAdminBody = await directAdminResponse.json().catch(() => ({})) as {
+      user?: { user_metadata?: { display_name?: unknown } };
+      user_metadata?: { display_name?: unknown };
+    };
+    const directAdminName = directAdminBody.user?.user_metadata?.display_name
+      ?? directAdminBody.user_metadata?.display_name;
+    console.info('[profile-acceptance] direct Auth Admin GET', JSON.stringify({
+      status: directAdminResponse.status,
+      displayName: typeof directAdminName === 'string' ? directAdminName : 'missing',
+      expected: testDisplayName,
+      projectRef: targetSupabaseUrl.hostname.split('.')[0],
+    }));
+    expect(directAdminResponse.ok()).toBeTruthy();
+    expect(directAdminName).toBe(testDisplayName);
+
     const profileReadback = await page.request.get('/api/editorial/profile', { headers: { 'cache-control': 'no-cache' } });
     expect(profileReadback.ok()).toBeTruthy();
     const profileReadbackBody = await profileReadback.json() as { profile?: { displayName?: string } };
-    console.info('[profile-acceptance] independent GET', JSON.stringify({ status: profileReadback.status(), displayName: profileReadbackBody.profile?.displayName, expected: testDisplayName }));
+    console.info('[profile-acceptance] independent GET', JSON.stringify({ status: profileReadback.status(), displayName: profileReadbackBody.profile?.displayName, expected: testDisplayName, buildSha: profileReadback.headers()['x-bbk-build-sha'] ?? 'missing' }));
+    expect.soft(profileReadback.headers()['x-bbk-build-sha']).toBe(process.env.GITHUB_SHA);
     expect(profileReadbackBody.profile?.displayName).toBe(testDisplayName);
     await expect(page.getByText('Profil disimpan ke Supabase Auth.')).toBeVisible();
     await expect(page.getByLabel('Nama paparan')).toHaveValue(testDisplayName);
