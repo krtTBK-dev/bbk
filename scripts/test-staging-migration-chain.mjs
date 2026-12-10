@@ -123,7 +123,7 @@ for (const indexName of [
   assert.match(fkIndexMigration, new RegExp('CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+' + indexName + '\\b', 'i'),
     'FK supporting index is present: ' + indexName);
 }
-assert.match(fkIndexMigration, /^BEGIN;/);
+assert.match(fkIndexMigration, /^BEGIN;/m, 'the migration must wrap index creation in a transaction');
 assert.match(fkIndexMigration, /COMMIT;\s*$/);
 assert.doesNotMatch(fkIndexMigration, /\b(DROP|TRUNCATE|GRANT|REVOKE)\b/i,
   'the FK-index migration must remain additive and must not change data or privileges');
