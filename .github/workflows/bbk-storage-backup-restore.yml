@@ -31,8 +31,6 @@ jobs:
       BBK_STORAGE_SUPABASE_URL: ${{ vars.BBK_STORAGE_SUPABASE_URL }}
       BBK_STORAGE_BACKUP_EMAIL: ${{ vars.BBK_STORAGE_BACKUP_EMAIL }}
       BBK_BACKUP_AGE_RECIPIENT: ${{ vars.BBK_BACKUP_AGE_RECIPIENT }}
-      BBK_STORAGE_WORK_ROOT: ${{ runner.temp }}/bbk-storage-backup-${{ github.run_id }}
-      BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-storage-local-${{ github.run_id }}
     steps:
       - name: Checkout reviewed main revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -79,6 +77,8 @@ jobs:
           BBK_SUPABASE_DB_URL: ${{ secrets.BBK_SUPABASE_DB_URL }}
           BBK_SUPABASE_ANON_KEY: ${{ secrets.BBK_SUPABASE_ANON_KEY }}
           BBK_STORAGE_BACKUP_PASSWORD: ${{ secrets.BBK_STORAGE_BACKUP_PASSWORD }}
+          BBK_STORAGE_WORK_ROOT: ${{ runner.temp }}/bbk-storage-backup-${{ github.run_id }}
+          BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-storage-local-${{ github.run_id }}
         run: bash scripts/ci/run-bbk-storage-backup-restore.sh
 
       - name: Upload encrypted Storage backup and safe result summary
@@ -98,6 +98,9 @@ jobs:
       - name: Remove runner-local work directories
         if: always()
         shell: bash
+        env:
+          BBK_STORAGE_WORK_ROOT: ${{ runner.temp }}/bbk-storage-backup-${{ github.run_id }}
+          BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-storage-local-${{ github.run_id }}
         run: |
           set -uo pipefail
           cleanup_status=0
