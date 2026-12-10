@@ -1,0 +1,83 @@
+name: BBK production public snapshot import
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type exactly: BBK-PRODUCTION-SNAPSHOT-IMPORT"
+        required: true
+        type: string
+      backup_restore_verified:
+        description: "Type YES only after a restore rehearsal is verified"
+        required: true
+        type: string
+      cto_approval:
+        description: "Type YES only with explicit change approval"
+        required: true
+        type: string
+      editorial_writes_frozen:
+        description: "Type YES only while editorial writes are frozen"
+        required: true
+        type: string
+      change_reference:
+        description: "Approved change/ticket reference"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-production-snapshot-import
+  cancel-in-progress: false
+
+jobs:
+  import-reviewed-public-snapshot:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'BBK-PRODUCTION-SNAPSHOT-IMPORT' &&
+      inputs.backup_restore_verified == 'YES' &&
+      inputs.cto_approval == 'YES' &&
+      inputs.editorial_writes_frozen == 'YES'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: bbk-production
+    env:
+      SUPABASE_URL: https://mplzoqudbzrevhehghbc.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.BBK_PRODUCTION_SUPABASE_ANON_KEY }}
+      BBK_EXPECTED_PROJECT_REF: mplzoqudbzrevhehghbc
+      BBK_IMPORT_EDITOR_PASSWORD: ${{ secrets.BBK_PRODUCTION_IMPORT_EDITOR_PASSWORD }}
+      BBK_SNAPSHOT_IMPORT_CONFIRMATION: I_APPROVE_BBK_SNAPSHOT_IMPORT
+      BBK_EDITORIAL_WRITES_FROZEN: YES
+      BBK_PRODUCTION_BACKUP_RESTORE_VERIFIED: YES
+      BBK_PRODUCTION_CTO_APPROVAL: YES
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Validate pinned production target and required secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test "$SUPABASE_URL" = 'https://mplzoqudbzrevhehghbc.supabase.co'
+          test "$BBK_EXPECTED_PROJECT_REF" = 'mplzoqudbzrevhehghbc'
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          test -n "$BBK_IMPORT_EDITOR_PASSWORD"
+          test "$BBK_PRODUCTION_BACKUP_RESTORE_VERIFIED" = 'YES'
+          test "$BBK_PRODUCTION_CTO_APPROVAL" = 'YES'
+          test "$BBK_EDITORIAL_WRITES_FROZEN" = 'YES'
+      - run: npm ci
+      - name: Verify snapshot assets and importer safety tests
+        run: npm run test:public-snapshot-import
+      - name: Dry-run exact 14 article / 2 announcement import
+        run: npm run import:public-snapshot -- --dry-run
+      - name: Apply reviewed snapshot through official Chief Editor session
+        run: npm run import:public-snapshot -- --apply
+      - name: Verify import is idempotent and all content matches
+        run: npm run import:public-snapshot -- --dry-run
