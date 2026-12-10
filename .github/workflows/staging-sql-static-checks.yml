@@ -14,6 +14,7 @@ on:
       - 'scripts/test-staging-migration-chain.mjs'
       - 'scripts/test-staging-fk-index-migration.mjs'
       - 'scripts/provision-editorial-staging-acceptance.mjs'
+      - 'scripts/run-editorial-staging-e2e.mjs'
       - 'supabase/staging/**'
   pull_request:
     paths:
@@ -50,8 +51,10 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
-      - name: Syntax-check staging acceptance provisioner
-        run: node --check scripts/provision-editorial-staging-acceptance.mjs
+      - name: Syntax-check staging identity provisioner and E2E recovery runner
+        run: |
+          node --check scripts/provision-editorial-staging-acceptance.mjs
+          node --check scripts/run-editorial-staging-e2e.mjs
       - name: Verify all applied migration sources and the pending index migration
         run: npm run test:staging:migration-chain
       - name: Rehearse the additive FK supporting-index migration locally
