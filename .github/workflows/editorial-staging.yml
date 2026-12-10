@@ -338,4 +338,6 @@ jobs:
           BBK_ACCEPTANCE_ASSISTANT_PASSWORD: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_PASSWORD }}
           BBK_ACCEPTANCE_JOURNALIST_EMAIL: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_EMAIL }}
           BBK_ACCEPTANCE_JOURNALIST_PASSWORD: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_PASSWORD }}
-        run: npm run test:editorial:supabase-acceptance
+        run: |
+          node --check scripts/test-editorial-supabase-acceptance.mjs
+          npm run test:editorial:supabase-acceptance
