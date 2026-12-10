@@ -121,7 +121,7 @@ for (const indexName of [
   'editorial_site_content_updated_by_idx',
 ]) {
   assert.match(fkIndexMigration, new RegExp('CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+' + indexName + '\\b', 'i'),
-    \`FK supporting index is present: \${indexName}\`);
+    'FK supporting index is present: ' + indexName);
 }
 assert.match(fkIndexMigration, /^BEGIN;/);
 assert.match(fkIndexMigration, /COMMIT;\s*$/);
