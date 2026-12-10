@@ -42,6 +42,25 @@ GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO bbk_backup_reader;
 GRANT SELECT ON TABLE auth.users TO bbk_backup_reader;
 GRANT SELECT ON TABLE storage.buckets, storage.objects TO bbk_backup_reader;
 
+-- If the principal is provisioned after the BBK baseline exists, grant it
+-- access to the current private application schemas as well. If provisioned
+-- before the baseline, the migration grants USAGE and global default ACLs
+-- cover the tables created afterwards.
+DO $private_backup_reader_access$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='bbk_internal') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
+    EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA bbk_internal TO bbk_backup_reader';
+    EXECUTE 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA bbk_internal TO bbk_backup_reader';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='bbk_public_projection') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA bbk_public_projection TO bbk_backup_reader';
+    EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA bbk_public_projection TO bbk_backup_reader';
+    EXECUTE 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA bbk_public_projection TO bbk_backup_reader';
+  END IF;
+END;
+$private_backup_reader_access$;
+
 -- Future objects created by postgres in the application schemas remain
 -- readable, but the role still cannot CREATE or mutate any object.
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres
