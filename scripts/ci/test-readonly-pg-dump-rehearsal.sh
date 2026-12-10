@@ -244,6 +244,10 @@ grep -Fq 'private-row' "$RAW_DIR/database.sql"
 grep -Fq 'projection-row' "$RAW_DIR/database.sql"
 grep -Fq 'future-default-grant' "$RAW_DIR/database.sql"
 
+# The read-only setting applies only to the backup-reader and pg_dump phase.
+# Restore setup is deliberately writable, but remains confined to Local Stack.
+unset PGOPTIONS
+
 stage="create isolated restore database"
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   -c 'CREATE DATABASE bbk_backup_restore_test' \
@@ -259,7 +263,6 @@ psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA public CASCADE' \
   >"$LOG_ROOT/drop-restore-public.log" 2>&1
 stage="restore application-schema SQL dump locally"
-unset PGOPTIONS
 psql "$RESTORE_URL" -X --single-transaction -v ON_ERROR_STOP=1 \
   --file "$RAW_DIR/database.sql" \
   >"$LOG_ROOT/restore.sql.log" 2>&1
