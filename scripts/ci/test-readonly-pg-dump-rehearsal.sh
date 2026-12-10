@@ -247,7 +247,6 @@ CREATE TABLE auth.users(id uuid PRIMARY KEY);
 CREATE SCHEMA storage;
 CREATE TABLE storage.buckets(id text PRIMARY KEY);
 CREATE TABLE storage.objects(id uuid PRIMARY KEY, bucket_id text);
-CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 SQL
 psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA public CASCADE' \
@@ -308,6 +307,14 @@ restored_private_default_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_
 [[ "$restored_default_count" == '1' && "$restored_private_default_count" == '1' ]] || {
   printf 'Restored default SELECT ACLs for future public/private tables did not survive.\n' >&2
   exit 28
+}
+
+restore_inventory_counts="$(psql "$RESTORE_READER_URL" -X -A -t -q -F '|' -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 \
+  -c 'SELECT auth_user_count,storage_bucket_count,storage_object_count,large_object_count FROM bbk_internal.bbk_backup_platform_inventory()')"
+[[ "$restore_inventory_counts" =~ ^[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+$ ]] || {
+  printf 'Restored backup reader cannot call the platform inventory function.\n' >&2
+  exit 35
 }
 
 reader_restore_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_reader \
