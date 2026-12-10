@@ -1,6 +1,9 @@
 name: Editorial staging
 
 on:
+  push:
+    branches:
+      - bbk-mvp-staging
   workflow_dispatch:
     inputs:
       operation:
@@ -166,7 +169,7 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   apply-followup-migrations:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'dry-run-followup-migrations' || inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (github.event_name == 'push' || inputs.operation == 'dry-run-followup-migrations' || inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 30
@@ -224,7 +227,7 @@ jobs:
           fi
 
   deploy-and-e2e:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'deploy-and-e2e'
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (github.event_name == 'push' || inputs.operation == 'deploy-and-e2e')
     needs: apply-followup-migrations
     runs-on: ubuntu-latest
     environment: editorial-staging
@@ -333,10 +336,10 @@ jobs:
             fi
           done
       - name: Install Playwright Chromium
-        if: ${{ inputs.recovery_run_id == '' }}
+        if: ${{ github.event_name == 'push' || inputs.recovery_run_id == '' }}
         run: npx playwright install --with-deps chromium
       - name: Validate retained recovery run ID
-        if: ${{ inputs.recovery_run_id != '' }}
+        if: ${{ github.event_name != 'push' && inputs.recovery_run_id != '' }}
         env:
           RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
         run: |
@@ -345,7 +348,7 @@ jobs:
             exit 2
           fi
       - name: Download retained staging recovery snapshot
-        if: ${{ inputs.recovery_run_id != '' }}
+        if: ${{ github.event_name != 'push' && inputs.recovery_run_id != '' }}
         uses: actions/download-artifact@v4
         with:
           name: bbk-editorial-staging-recovery-${{ inputs.recovery_run_id }}
@@ -353,7 +356,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: .
       - name: Provision confirmed staging-only editorial acceptance identities
-        if: ${{ inputs.recovery_run_id == '' }}
+        if: ${{ github.event_name == 'push' || inputs.recovery_run_id == '' }}
         env:
           BBK_STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
           BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
