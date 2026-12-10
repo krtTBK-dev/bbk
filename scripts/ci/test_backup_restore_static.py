@@ -177,9 +177,14 @@ def main() -> int:
 
     if storage_restore.is_file():
         source = storage_restore.read_text(encoding="utf-8")
-        if "BBK_STORAGE_RESTORE_TARGET" not in source or "production" in source and "target === 'production'" in source:
+        if ("BBK_STORAGE_RESTORE_TARGET" not in source
+            or "target === 'local'" not in source
+            or "target === 'recovery'" not in source
+            or "production restore is never permitted" not in source):
             failures.append("Storage restore target must be explicit and production must be refused")
-        if "mplzoqudbzrevhehghbc" not in source or "local" not in source or "recovery" not in source:
+        if ("mplzoqudbzrevhehghbc" not in source
+            or "projectRef === 'mplzoqudbzrevhehghbc'" not in source
+            or "local" not in source or "recovery" not in source):
             failures.append("Storage restore must be pinned to local or a non-production recovery target")
         if "SHA256SUMS" not in source or "upsert: false" not in source:
             failures.append("Storage restore must verify checksums and refuse object overwrite")
