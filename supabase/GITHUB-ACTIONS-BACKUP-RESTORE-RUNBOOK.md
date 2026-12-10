@@ -73,7 +73,7 @@ A separate Storage object backup/restore implementation is still required before
 6. Repeats the catalog audit; any drift during the dump fails the run.
 7. Prepares a portable restore dump before restore. Supabase's pg_dump output can include `ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin` (and other managed owners). Those are platform-owned defaults, not BBK application ACLs, and a database operator must not join those platform roles just to replay them. `scripts/ci/prepare-local-restore-dump.py` keeps every `postgres`-owned default ACL, removes only the explicit platform owners `supabase_admin`, `supabase_auth_admin` and `supabase_storage_admin`, and rejects unknown or multiline owner statements. The original raw dump stays temporary; the portable SQL (plus its SHA-256) is what gets encrypted. It then restores that file into the disposable Supabase Local Stack, keeping the managed local Auth/Storage/extension schemas and re-establishing the reviewed `ensure_rls` event trigger locally.
 8. Compares the restored application catalog with the source fingerprint.
-9. Applies the current production baseline and the four Storage policy definitions to the local stack only, then runs the native postflight.
+9. Applies the current production baseline and the five Storage policy definitions to the local stack only, then runs the native postflight.
 10. Encrypts the logical dump and safe metadata with `age`; only ciphertext, ciphertext checksum and a status summary are uploaded.
 
 The dump does not contain global role passwords or credentials. The no-login local role is only a restore-time placeholder for ACL/default-privilege statements; it has no password and cannot connect.
@@ -117,9 +117,11 @@ Only after a CTO/DBA approval for this read-only operation and after the princip
 
 This workflow does not apply production SQL, modify Auth/Storage, or deploy the Cloudflare Worker.
 
+- Post-baseline media backup is handled separately by `.github/workflows/bbk-storage-backup-restore.yml` and `scripts/ci/run-bbk-storage-backup-restore.sh`. It is manual-only, not yet on `main`, not dispatched and still requires its own GitHub Environment, production Auth backup identity, backup-reader credential, ciphertext custody, offline decryption and independent retention. See `supabase/PRODUCTION-ACTIVATION-RUNBOOK.md` section 13.
+
 ## Current evidence and blockers
 
-- Latest full production rehearsal CI passed on GitHub Actions run [48509910654](https://github.com/krtTBK-dev/bbk/actions/runs/48509910654), commit `349f6e00ade3b7534ff297e8c4c952913d607f37`. It passed native Supabase Local Stack baseline + four local Storage policies + readiness, PostgreSQL 17.12 dump/restore regression, PGlite, 14/2/11 importer, outbox and TypeScript.
+- Latest complete local rehearsal CI passed on GitHub Actions run [48591546856](https://github.com/krtTBK-dev/bbk/actions/runs/48591546856), tested head `722204e`. It passed native Supabase Local Stack baseline + five local Storage policies + readiness, list-only media backup identity and media backup/restore SHA-256 round-trip, PostgreSQL 17.12 dump/restore regression, PGlite, 14/2/11 importer, outbox/cron and TypeScript.
 - PostgreSQL 17 role-attribute regression passed: a non-superuser with `CREATEROLE+BYPASSRLS` can create a child role with BYPASSRLS; a CREATEROLE role without BYPASSRLS cannot. Production role attributes were checked read-only and match the positive case; this test did not modify production.
 - The PostgreSQL 17.12 dump/restore regression uses disposable synthetic rows. It verifies RLS reads, denied INSERT/SET ROLE, portable default-ACL filtering, restore of schema/data/ACL/RLS trigger and future public/private defaults. It is not a dump from production and does not prove offline decryption.
 - The production backup principal has **not** been created or activated. No production password, database URI secret or GitHub Environment secret has been provisioned.
