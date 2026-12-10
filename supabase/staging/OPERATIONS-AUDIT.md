@@ -22,3 +22,32 @@ Scope reviewed: SQL under `supabase/staging/`, `supabase/candidates/`, and `scri
 ## Safety boundary
 
 The workflow is now explicitly restricted to `bbk-mvp-staging` and the fixed staging Supabase project ref; its public Supabase URL is derived from that approved ref rather than a separately configured variable. No production trigger branch is accepted. Auth users, Storage objects, secrets, RLS, policy predicates, authenticated editor checks, and least-privilege grants are not made public or copied into the SQL artifact. The logical backup is intentionally partial; it no longer blocks migration/deployment merely because managed Auth/Storage data exists.
+
+## Addendum — live migration ledger reconciliation (2026-12-11)
+
+A fresh read-only query of staging project `xoilwpfffnhzemvftwxs` on 2026-12-11 returned **14 applied migration versions**, through `20261210115159_editorial_complaint_notification_outbox`:
+
+| Version | Applied migration |
+|---|---|
+| `20261206130000` | `bbk_editorial_staging_bootstrap` |
+| `20261207083702` | `editorial_staging_bootstrap_and_recovery` |
+| `20261207095402` | `bbk_mvp_public_projection` |
+| `20261208000000` | `bbk_editorial_rbac_onboarding_succession` |
+| `20261208010000` | `fix_initial_chief_service_role_bootstrap` |
+| `20261208051151` | `bbk_newsroom_media_editor_policies` |
+| `20261208060000` | `bbk_public_complaint_portal` |
+| `20261208070000` | `bbk_manage_editorial_complaint_acl` |
+| `20261208080000` | `bbk_staging_recovery_cleanup_acl` |
+| `20261209212120` | `editorial_homepage_visual_layout` |
+| `20261209213418` | `restore_orphaned_staging_chief_acceptance_fixture` |
+| `20261210004416` | `public_article_byline_projection` |
+| `20261210044143` | `service_role_article_source_count` |
+| `20261210115159` | `editorial_complaint_notification_outbox` |
+
+The GitHub directory `supabase/staging/` currently contains five numbered migration SQL files (`0001`–`0005`; it also contains an unused `0003` RBAC draft). The current `.github/workflows/editorial-staging.yml` temporary CLI workdir copies only the five numbered files above into its migration directory before calling `supabase db push`. The nine later applied versions listed above do not have corresponding numbered SQL files in `supabase/staging/`.
+
+**Operational consequence:** the previous paragraph in this audit describing `0004` as pending is superseded: live staging records `0004` and `0005` as applied. More importantly, the repository migration source and the live remote migration ledger are no longer demonstrated to be a complete, reproducible chain. A future `db push` can encounter remote migration versions missing from the local migration directory. Do not dispatch `apply-rbac-schema` or `deploy-and-e2e` until the nine later SQL definitions are recovered from their authoritative change records, reviewed, committed with their exact versions, and a non-mutating migration-list/dry-run confirms parity.
+
+Do **not** use `supabase migration repair` merely to silence this discrepancy: it changes migration tracking metadata, not database schema. Do not delete remote migration records, replay the five historical files, or reset the staging project to manufacture parity. The live project remains `ACTIVE_HEALTHY`; this addendum records a source-control/migration-history reproducibility issue, not proof that current staging tables are damaged.
+
+This finding is separate from production activation. Production project `mplzoqudbzrevhehghbc` remains at zero reported public tables and zero reported migration versions; production activation remains **NO-GO** pending independently verifiable database and Storage recovery evidence, final reviewed SQL hashes, and explicit CTO approval.
