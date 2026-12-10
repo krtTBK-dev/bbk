@@ -2252,10 +2252,14 @@ GRANT EXECUTE ON FUNCTION public.bbk_invite_initial_chief(text) TO service_role;
 REVOKE ALL ON FUNCTION public.bbk_set_chief_editor_status(uuid,text,text) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.bbk_set_chief_editor_status(uuid,text,text) TO service_role;
 
--- Keep PostgREST's public schema API stable while moving privileged
--- implementations out of the exposed schema. Public wrappers are SECURITY
--- INVOKER; the non-exposed bbk_internal implementations retain the narrow
--- SECURITY DEFINER boundary, fixed search_path, and in-body identity checks.
+-- Keep PostgREST's public schema API stable while moving ordinary callable
+-- SECURITY DEFINER implementations into the non-exposed bbk_internal schema.
+-- Trigger functions are deliberately retained in public: PostgreSQL binds
+-- table/event triggers to their function OIDs, and event-trigger functions must
+-- not be replaced with SQL wrappers. They are not RPC endpoints; revoke direct
+-- EXECUTE from API roles while preserving the live ensure_rls function path.
+-- Ordinary callable public wrappers remain SECURITY INVOKER, with the private
+-- implementation retaining fixed search_path and in-body identity checks.
 -- Never add bbk_internal or bbk_public_projection to PostgREST's exposed schemas.
 CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
 REVOKE ALL ON SCHEMA bbk_internal FROM PUBLIC, anon, authenticated, service_role;
@@ -2273,12 +2277,24 @@ BEGIN
     SELECT p.oid, p.proname, pg_catalog.pg_get_function_arguments(p.oid) AS args,
            pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
            pg_catalog.pg_get_function_result(p.oid) AS result_type,
-           p.provolatile, p.pronargs, p.proargmodes, p.prokind
+           p.provolatile, p.pronargs, p.proargmodes, p.prokind, p.prorettype
       FROM pg_catalog.pg_proc p
       JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
      WHERE n.nspname='public' AND p.prosecdef AND p.prokind='f'
      ORDER BY p.proname, p.oid
   LOOP
+    -- PostgreSQL cannot implement event/ordinary trigger functions as SQL
+    -- wrappers. Keep the original function OIDs and trigger bindings intact.
+    -- The event trigger preflight also requires public.rls_auto_enable() to
+    -- remain in its audited public schema location.
+    IF f.prorettype IN ('trigger'::regtype, 'event_trigger'::regtype) THEN
+      EXECUTE pg_catalog.format(
+        'REVOKE ALL ON FUNCTION public.%I(%s) FROM PUBLIC, anon, authenticated, service_role',
+        f.proname, f.identity_args
+      );
+      CONTINUE;
+    END IF;
+
     IF f.proargmodes IS NOT NULL AND EXISTS (
       SELECT 1 FROM pg_catalog.unnest(f.proargmodes) AS m(mode) WHERE m.mode NOT IN ('i','b','v')
     ) THEN
