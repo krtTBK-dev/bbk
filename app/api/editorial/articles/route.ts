@@ -4,7 +4,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import type { Article, EditorialReview } from '@/lib/types';
-import { validateArticleWrite } from '@/lib/editorial/validation';
+import { validateArticleWrite, validateEditorialArticle } from '@/lib/editorial/validation';
 import { runEditorialRpc } from '@/lib/editorial/rpc';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 
@@ -50,7 +50,11 @@ export async function PUT(request: Request) {
   if (!outcome.ok || !outcome.data) {
     return NextResponse.json({ error: 'Pangkalan data editorial gagal menyimpan artikel dan semakan; tiada perubahan disahkan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
-  const articlePayload = toEditorialArticleRpcPayload(outcome.data) as Article;
+  const normalizedPayload = toEditorialArticleRpcPayload(outcome.data);
+  if (!validateEditorialArticle(normalizedPayload)) {
+    return NextResponse.json({ error: 'Pangkalan data memulangkan struktur artikel yang tidak sah; perubahan tidak boleh disahkan.', code: 'INVALID_DATABASE_RESPONSE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  const articlePayload: Article = normalizedPayload;
   return NextResponse.json({ article: articlePayload, code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
