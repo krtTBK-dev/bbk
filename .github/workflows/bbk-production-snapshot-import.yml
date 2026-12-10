@@ -51,6 +51,7 @@ jobs:
       BBK_EDITORIAL_WRITES_FROZEN: YES
       BBK_PRODUCTION_BACKUP_RESTORE_VERIFIED: YES
       BBK_PRODUCTION_CTO_APPROVAL: YES
+      BBK_CHANGE_REFERENCE: ${{ inputs.change_reference }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +72,7 @@ jobs:
           test -n "$BBK_IMPORT_EDITOR_PASSWORD"
           test "$BBK_PRODUCTION_BACKUP_RESTORE_VERIFIED" = 'YES'
           test "$BBK_PRODUCTION_CTO_APPROVAL" = 'YES'
+          test -n "$BBK_CHANGE_REFERENCE"
           test "$BBK_EDITORIAL_WRITES_FROZEN" = 'YES'
       - run: npm ci
       - name: Verify snapshot assets and importer safety tests
