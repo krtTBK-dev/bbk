@@ -4,10 +4,8 @@ set +x
 umask 077
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-TMP_ROOT="$RUNNER_TEMP"
-if [[ -z "$TMP_ROOT" ]]; then TMP_ROOT="/tmp"; fi
-RUN_ID="$GITHUB_RUN_ID"
-if [[ -z "$RUN_ID" ]]; then RUN_ID="local"; fi
+TMP_ROOT="${RUNNER_TEMP:-/tmp}"
+RUN_ID="${GITHUB_RUN_ID:-local}"
 WORK_ROOT="$TMP_ROOT/bbk-readonly-pg-dump-$RUN_ID"
 LOG_ROOT="$TMP_ROOT/bbk-readonly-pg-dump-logs-$RUN_ID"
 DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
