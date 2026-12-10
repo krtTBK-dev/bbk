@@ -374,7 +374,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.getByRole('button', { name: 'Simpan suntingan' }).click();
     await expect(page.getByText('Suntingan disimpan dan direkodkan dalam sejarah editorial.')).toBeVisible();
     const firstApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Luluskan' }).click();
+    await page.getByRole('button', { name: 'Luluskan', exact: true }).click();
     expect((await firstApproval).ok()).toBeTruthy();
 
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
@@ -481,7 +481,7 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(editedTitle) }).click();
     const secondApproval = page.waitForResponse((response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Luluskan' }).click();
+    await page.getByRole('button', { name: 'Luluskan', exact: true }).click();
     expect((await secondApproval).ok()).toBeTruthy();
     await page.getByRole('button', { name: 'Artikel', exact: true }).click();
     const republishRow = page.locator('.publication-row').filter({ hasText: editedTitle });
