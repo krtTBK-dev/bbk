@@ -60,7 +60,7 @@ function runPlaywright(env) {
   });
 }
 
-async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, runId, categorySnapshot, siteContent, userMetadata }) {
+async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId, runId, categorySnapshot, siteContent, userMetadata }) {
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
@@ -167,15 +167,27 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     } catch { fail(`could not remove and verify all test media metadata for run ${runId}`); }
   }
 
-  // Restore the Auth profile metadata independently of the browser test's finally block.
+  // Restore profile metadata with the staging-only Auth Admin credential.
+  // This runs in the parent Node process, never inside Playwright or a browser trace.
   try {
-    const restoredProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, {
-      method: 'PUT', headers: editorJsonHeaders, body: JSON.stringify({ data: userMetadata }),
+    const adminUserUrl = `${supabaseUrl.origin}/auth/v1/admin/users/${encodeURIComponent(userId)}`;
+    const adminHeaders = { ...headersForService(recoveryServiceKey), 'content-type': 'application/json' };
+    const restoredProfile = await requestJson(adminUserUrl, {
+      method: 'PUT', headers: adminHeaders, body: JSON.stringify({ user_metadata: userMetadata }),
     });
-    if (!restoredProfile.response.ok || !isDeepStrictEqual(restoredProfile.body?.user_metadata, userMetadata)) {
-      fail('could not restore and verify Chief Editor profile metadata', restoredProfile.response.status);
+    const restoredUser = restoredProfile.body?.user ?? restoredProfile.body;
+    if (!restoredProfile.response.ok || restoredUser?.id !== userId
+        || !isDeepStrictEqual(restoredUser?.user_metadata, userMetadata)) {
+      fail('could not restore Chief Editor profile metadata with the staging Auth Admin API', restoredProfile.response.status);
+    } else {
+      const verification = await requestJson(adminUserUrl, { headers: headersForService(recoveryServiceKey) });
+      const verifiedUser = verification.body?.user ?? verification.body;
+      if (!verification.response.ok || verifiedUser?.id !== userId
+          || !isDeepStrictEqual(verifiedUser?.user_metadata, userMetadata)) {
+        fail('staging Auth Admin read-back did not confirm restored Chief Editor profile metadata', verification.response.status);
+      }
     }
-  } catch { fail('could not restore and verify Chief Editor profile metadata'); }
+  } catch { fail('could not restore and verify Chief Editor profile metadata with the staging Auth Admin API'); }
 
   // Restore the complete site-content singleton and read it back; RPC success alone is insufficient.
   try {
@@ -226,6 +238,7 @@ async function main() {
     if (pendingRecovery?.projectRef !== expectedRef || !/^bbk-e2e-[a-f0-9]{12}$/.test(pendingRecovery?.runId ?? '')
         || !pendingRecovery?.siteContent || typeof pendingRecovery.siteContent !== 'object'
         || !pendingRecovery?.userMetadata || typeof pendingRecovery.userMetadata !== 'object'
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pendingRecovery?.userId ?? '')
         || !pendingRecovery?.category || typeof pendingRecovery.category !== 'object') {
       throw new Error('The recovery snapshot does not match the selected non-production project or is incomplete; no request was sent.');
     }
@@ -242,6 +255,7 @@ async function main() {
   }
 
   let accessToken;
+  let authenticatedUserId = '';
   let originalSiteContent;
   let originalUserMetadata;
   let categorySnapshot;
@@ -261,6 +275,10 @@ async function main() {
       throw new Error('The selected non-production project did not confirm the Chief Editor identity.');
     }
     accessToken = authResult.body.access_token;
+    authenticatedUserId = authResult.body.user.id;
+    if (recoveryOnly && authenticatedUserId !== pendingRecovery.userId) {
+      throw new Error('The recovery snapshot belongs to a different staging identity; no recovery request was sent.');
+    }
     originalUserMetadata = recoveryOnly ? pendingRecovery.userMetadata : authResult.body.user.user_metadata ?? {};
     const headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
 
@@ -307,7 +325,8 @@ async function main() {
       };
       originalUserMetadata = authResult.body.user.user_metadata ?? {};
       writeFileSync(recoveryFile, JSON.stringify({
-        projectRef: expectedRef, runId, siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot,
+        projectRef: expectedRef, runId, userId: authenticatedUserId,
+        siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot,
       }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     }
 
@@ -337,7 +356,7 @@ async function main() {
     testExitCode = 1;
   } finally {
     if (originalSiteContent && originalUserMetadata && accessToken) {
-      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata });
+      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId: authenticatedUserId, runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata });
       if (!cleanupFailed) {
         try { unlinkSync(recoveryFile); }
         catch {
