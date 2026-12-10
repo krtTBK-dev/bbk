@@ -16,6 +16,7 @@ LOCAL_PGPASS="$WORK_ROOT/local.pgpass"
 READER_PGPASS="$WORK_ROOT/reader.pgpass"
 RAW_DIR="$WORK_ROOT/raw"
 LOCAL_DIR="$WORK_ROOT/local"
+stage="runner setup"
 
 show_sql_diagnostic() {
   local log_file="$1"
@@ -27,6 +28,16 @@ show_sql_diagnostic() {
 cleanup() {
   local status=$?
   set +e
+  if (( status != 0 )); then
+    printf 'Local PostgreSQL backup/restore rehearsal failed at stage: %s (exit %s)\n' "$stage" "$status" >&2
+    for log_file in "$LOG_ROOT"/*.log "$LOG_ROOT"/*.stderr; do
+      [[ -s "$log_file" ]] || continue
+      diagnostic="$(grep -Ei '(^|[[:space:]])(ERROR|FATAL|DETAIL|HINT|CONTEXT):|pg_dump: error:|psql: error:|permission denied|password authentication failed|must be owner|does not exist|already exists' "$log_file" | tail -n 30)"
+      if [[ -n "$diagnostic" ]]; then
+        printf '%s\n' "--- $(basename "$log_file") ---" "$diagnostic" >&2
+      fi
+    done
+  fi
   if [[ -d "$WORK_ROOT/supabase" ]]; then
     npx supabase --workdir "$WORK_ROOT" stop --no-backup >"$LOG_ROOT/stop.log" 2>&1
   fi
@@ -40,6 +51,7 @@ mkdir -p "$WORK_ROOT" "$LOG_ROOT"
 chmod 700 "$WORK_ROOT" "$LOG_ROOT"
 unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_SERVICE_ROLE_KEY BBK_SUPABASE_DB_URL 2>/dev/null || true
 
+stage="check local tooling"
 command -v docker >/dev/null
 command -v psql >/dev/null
 npx supabase --version
@@ -48,6 +60,7 @@ docker run --rm postgres:17.12-bookworm pg_dump --version | grep -F 'PostgreSQL)
 npx supabase --workdir "$WORK_ROOT" init >"$LOG_ROOT/init.log" 2>&1
 mkdir -p "$RAW_DIR" "$LOCAL_DIR"
 chmod 700 "$RAW_DIR" "$LOCAL_DIR"
+stage="start disposable Supabase Local Stack"
 npx supabase --workdir "$WORK_ROOT" start >"$LOG_ROOT/start.log" 2>&1 || {
   printf 'Disposable Supabase Local Stack failed to start.\n' >&2
   exit 21
@@ -57,6 +70,7 @@ printf '127.0.0.1:54322:postgres:postgres:postgres\n' >"$LOCAL_PGPASS"
 chmod 600 "$LOCAL_PGPASS"
 export PGPASSFILE="$LOCAL_PGPASS"
 
+stage="install local RLS fixture"
 # Install the same production RLS event-trigger function used by the live
 # project, then build a tiny disposable application schema with RLS enabled.
 if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
@@ -67,6 +81,7 @@ if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   exit 30
 fi
 
+stage="create local backup schema fixtures"
 if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/setup.sql.log" 2>&1
 CREATE SCHEMA bbk_internal AUTHORIZATION postgres;
 CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
@@ -123,6 +138,7 @@ then
   exit 31
 fi
 
+stage="provision NOLOGIN backup reader"
 # Exercise the exact one-time provisioning SQL against the disposable Supabase
 # Local Stack. The placeholder is replaced only in a runner-local test copy.
 python3 - "$ROOT/supabase/ops/bbk-backup-reader-provision.sql" "$LOCAL_DIR/provision-backup-reader.sql" <<'PY'
@@ -146,6 +162,7 @@ if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   exit 32
 fi
 
+stage="verify future default privileges"
 if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/future-default-privileges.log" 2>&1
 CREATE TABLE public.backup_future_probe (
   id integer PRIMARY KEY,
@@ -159,11 +176,26 @@ then
   exit 33
 fi
 
-printf '127.0.0.1:54322:postgres:bbk_backup_reader:local-only-test-password-not-for-production\n' >"$READER_PGPASS"
+printf '127.0.0.1:54322:postgres:bbk_backup_reader:local-only-test-password-not-for-production
+127.0.0.1:54322:bbk_backup_restore_test:bbk_backup_reader:local-only-test-password-not-for-production\n' >"$READER_PGPASS"
 chmod 600 "$READER_PGPASS"
 export PGPASSFILE="$READER_PGPASS"
+
+# Production provisioning deliberately leaves this role NOLOGIN. The local
+# regression fixture activates it with a test-only password; no production
+# credential is generated or used here.
+stage="activate LOGIN only in disposable local fixture"
+if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/activate-local-reader.log" 2>&1
+ALTER ROLE bbk_backup_reader LOGIN PASSWORD 'local-only-test-password-not-for-production';
+SQL
+then
+  printf 'Local-only backup-reader LOGIN activation failed.\n' >&2
+  exit 36
+fi
+
 export PGOPTIONS='-c default_transaction_read_only=on'
 
+stage="verify read-only backup reader capabilities"
 if ! psql "$READER_URL" -X -U bbk_backup_reader -v ON_ERROR_STOP=1 \
     --file "$ROOT/scripts/ci/assert-bbk-backup-reader.sql" \
     >"$LOG_ROOT/backup-role-guard.log" 2>&1; then
@@ -218,6 +250,7 @@ if env -u PGOPTIONS psql "$READER_URL" -X -q -U bbk_backup_reader -v ON_ERROR_ST
   exit 24
 fi
 
+stage="run PostgreSQL 17.12 pg_dump without role escalation"
 docker run --rm --network host --user "$(id -u):$(id -g)" \
   -v "$RAW_DIR:/backup:rw" \
   -v "$WORK_ROOT:/run/bbk-secrets:ro" \
@@ -238,6 +271,7 @@ grep -Fq 'private-row' "$RAW_DIR/database.sql"
 grep -Fq 'projection-row' "$RAW_DIR/database.sql"
 grep -Fq 'future-default-grant' "$RAW_DIR/database.sql"
 
+stage="create isolated restore database"
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   -c 'CREATE DATABASE bbk_backup_restore_test' \
   >"$LOG_ROOT/create-restore-db.log" 2>&1
@@ -251,6 +285,7 @@ SQL
 psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA public CASCADE' \
   >"$LOG_ROOT/drop-restore-public.log" 2>&1
+stage="restore application-schema SQL dump locally"
 unset PGOPTIONS
 psql "$RESTORE_URL" -X --single-transaction -v ON_ERROR_STOP=1 \
   --file "$RAW_DIR/database.sql" \
@@ -263,6 +298,7 @@ CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
   EXECUTE FUNCTION public.rls_auto_enable();
 SQL
 
+stage="verify restored rows, RLS and trigger identity"
 restore_assert="$(psql "$RESTORE_URL" -X -A -t -q -v ON_ERROR_STOP=1 <<'SQL'
 SELECT
   (SELECT count(*) FROM public.backup_probe) = 2
@@ -300,6 +336,7 @@ CREATE TABLE bbk_internal.backup_restore_future_private_probe (
 );
 INSERT INTO bbk_internal.backup_restore_future_private_probe VALUES (1,'restored-private-default');
 SQL
+stage="verify restored reader future-table access"
 restored_default_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_restore_future_probe')"
 restored_private_default_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_reader \
@@ -309,6 +346,7 @@ restored_private_default_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_
   exit 28
 }
 
+stage="verify restored platform inventory function"
 restore_inventory_counts="$(psql "$RESTORE_READER_URL" -X -A -t -q -F '|' -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 \
   -c 'SELECT auth_user_count,storage_bucket_count,storage_object_count,large_object_count FROM bbk_internal.bbk_backup_platform_inventory()')"
