@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateArticleWrite, validateEditorialArticle, validateSiteContentWrite } from '../lib/editorial/validation.ts';
+import { toEditorialArticlePayload } from '../lib/editorial/article-projection.ts';
 
 const article = {
   id: 'article_test_01', slug: 'berita-ujian', title: 'Berita Ujian', summary: 'Ringkasan',
@@ -29,20 +30,22 @@ test('accepts the editorial article shape submitted by the real admin workflow',
   assert.equal(validateEditorialArticle({ ...article, reporterId: '' }), true);
 });
 
-test('accepts nullable timestamps returned by Postgres for an unpublished draft', () => {
-  const persistedDraft = {
-    ...article,
-    publishedAt: null,
-    scheduledAt: null,
-    correctedAt: null,
-  };
+test('normalizes SQL NULL published_at before strict article validation', () => {
+  const projectedDraft = toEditorialArticlePayload({
+    id: article.id,
+    slug: article.slug,
+    status: 'draft',
+    published_at: null,
+    payload: { ...article, publishedAt: null },
+  });
   const submittedReview = {
     ...review,
     action: 'submitted',
     note: 'Artikel dihantar untuk semakan editorial.',
   };
-  assert.equal(validateEditorialArticle(persistedDraft), true);
-  assert.equal(validateArticleWrite({ ...persistedDraft, status: 'pending_review' }, submittedReview), null);
+  assert.equal(Object.hasOwn(projectedDraft, 'publishedAt'), false);
+  assert.equal(validateEditorialArticle(projectedDraft), true);
+  assert.equal(validateArticleWrite({ ...projectedDraft, status: 'pending_review' }, submittedReview), null);
 });
 
 test('rejects malformed values that would crash public rendering', () => {
