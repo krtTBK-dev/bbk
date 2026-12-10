@@ -160,6 +160,9 @@ if ! psql --no-password -X -q -v ON_ERROR_STOP=1 \
 fi
 
 cat > "$AUDIT_SQL" <<'SQL'
+WITH platform_inventory AS (
+  SELECT * FROM bbk_internal.bbk_backup_platform_inventory()
+)
 SELECT jsonb_build_object(
   'public_relations', COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
@@ -206,15 +209,15 @@ SELECT jsonb_build_object(
     ) ORDER BY e.evtname)
     FROM pg_catalog.pg_event_trigger AS e
     JOIN pg_catalog.pg_roles AS owner_role ON owner_role.oid = e.evtowner
-    WHERE e.evtname = 'ensure_rls'
     JOIN pg_catalog.pg_proc AS fn ON fn.oid = e.evtfoid
     JOIN pg_catalog.pg_namespace AS fn_ns ON fn_ns.oid = fn.pronamespace
     JOIN pg_catalog.pg_roles AS fn_owner ON fn_owner.oid = fn.proowner
+    WHERE e.evtname = 'ensure_rls'
   ), '[]'::jsonb),
-  'auth_user_count', (SELECT count(*) FROM auth.users),
-  'storage_bucket_count', (SELECT count(*) FROM storage.buckets),
-  'storage_object_count', (SELECT count(*) FROM storage.objects),
-  'large_object_count', (SELECT count(*) FROM pg_catalog.pg_largeobject_metadata),
+  'auth_user_count', platform_inventory.auth_user_count,
+  'storage_bucket_count', platform_inventory.storage_bucket_count,
+  'storage_object_count', platform_inventory.storage_object_count,
+  'large_object_count', platform_inventory.large_object_count,
   'application_extensions', COALESCE((
     SELECT jsonb_agg(jsonb_build_object(
       'name', e.extname, 'version', e.extversion, 'schema', n.nspname
@@ -222,7 +225,8 @@ SELECT jsonb_build_object(
     FROM pg_catalog.pg_extension e
     JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace
   ), '[]'::jsonb)
-)::text;
+)::text
+FROM platform_inventory;
 SQL
 
 # Source preflight reads catalog metadata plus exact counts from platform-managed
