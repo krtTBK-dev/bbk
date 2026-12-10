@@ -212,6 +212,30 @@ SQL
   exit 25
 }
 
+# Verify schema-scoped default ACLs survive the dump/restore, not just the
+# current table ACLs. These are disposable rows and are written only locally.
+psql "$RESTORE_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/restore-future-defaults.log" 2>&1
+CREATE TABLE public.backup_restore_future_probe (
+  id integer PRIMARY KEY,
+  payload text NOT NULL
+);
+INSERT INTO public.backup_restore_future_probe VALUES (1,'restored-public-default');
+
+CREATE TABLE bbk_internal.backup_restore_future_private_probe (
+  id integer PRIMARY KEY,
+  payload text NOT NULL
+);
+INSERT INTO bbk_internal.backup_restore_future_private_probe VALUES (1,'restored-private-default');
+SQL
+restored_default_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_restore_future_probe')"
+restored_private_default_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_reader \
+  -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM bbk_internal.backup_restore_future_private_probe')"
+[[ "$restored_default_count" == '1' && "$restored_private_default_count" == '1' ]] || {
+  printf 'Restored default SELECT ACLs for future public/private tables did not survive.\n' >&2
+  exit 28
+}
+
 reader_restore_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
 [[ "$reader_restore_count" == '2' ]]
@@ -219,4 +243,5 @@ reader_restore_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_rea
 printf 'PASS: PostgreSQL 17.12 pg_dump used bbk_backup_reader without SET ROLE postgres.\n'
 printf 'PASS: BYPASSRLS read-only principal exported RLS-protected rows and rejected INSERT/SET ROLE.\n'
 printf 'PASS: provisioning granted existing private-schema SELECT and future postgres default SELECT.\n'
+printf 'PASS: restored default SELECT ACLs survived for new public/private application tables.\n'
 printf 'PASS: public + private application schemas, ACLs, row data and RLS event-trigger function restored.\n'
