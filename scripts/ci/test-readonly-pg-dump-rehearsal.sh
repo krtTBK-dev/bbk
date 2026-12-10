@@ -10,6 +10,8 @@ WORK_ROOT="$TMP_ROOT/bbk-readonly-pg-dump-$RUN_ID"
 LOG_ROOT="$TMP_ROOT/bbk-readonly-pg-dump-logs-$RUN_ID"
 DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 RESTORE_URL="postgresql://postgres:postgres@127.0.0.1:54322/bbk_backup_restore_test"
+READER_URL="postgresql://127.0.0.1:54322/postgres"
+RESTORE_READER_URL="postgresql://127.0.0.1:54322/bbk_backup_restore_test"
 LOCAL_PGPASS="$WORK_ROOT/local.pgpass"
 READER_PGPASS="$WORK_ROOT/reader.pgpass"
 RAW_DIR="$WORK_ROOT/raw"
@@ -115,7 +117,7 @@ chmod 600 "$READER_PGPASS"
 export PGPASSFILE="$READER_PGPASS"
 export PGOPTIONS='-c default_transaction_read_only=on'
 
-psql "$DB_URL" -X -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+psql "$READER_URL" -X -U bbk_backup_reader -v ON_ERROR_STOP=1 \
   --file "$ROOT/scripts/ci/assert-bbk-backup-reader.sql" \
   >"$LOG_ROOT/backup-role-guard.log" 2>&1
 
@@ -210,7 +212,7 @@ SQL
   exit 25
 }
 
-reader_restore_count="$(psql "$RESTORE_URL" -X -A -t -q -U bbk_backup_reader \
+reader_restore_count="$(psql "$RESTORE_READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
 [[ "$reader_restore_count" == '2' ]]
 
