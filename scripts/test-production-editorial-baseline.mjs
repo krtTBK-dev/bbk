@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+
+const migration = await readFile(new URL('../supabase/production/0001_bbk_editorial_production_baseline.sql', import.meta.url), 'utf8');
+assert.doesNotMatch(migration, /cleanup_editorial_staging|acceptance_fixture_restored|bootstrap_bbk_staging|editorial_staging_recovery_probe/i);
+assert.doesNotMatch(migration, /^\s*CREATE\s+POLICY\s+newsroom_media_/im, 'Storage policies remain a separate platform-owner step');
+assert.doesNotMatch(migration, /(?:GRANT|REVOKE)\b[^;]*\bON\s+(?:TABLE\s+)?storage\.objects/i, 'never mutate platform-owned Storage ACLs');
+assert.match(migration, /bbk_editorial_production_baseline/);
+assert.match(migration, /editorial_complaint_communications/);
+assert.match(migration, /editorial_homepage_layout/);
+assert.match(migration, /'reporterName'/);
+
+const auditedFunctionBody = "\nDECLARE\n  cmd record;\n  v_relname name;\n  v_rls_enabled boolean;\nBEGIN\n  FOR cmd IN\n    SELECT *\n    FROM pg_catalog.pg_event_trigger_ddl_commands()\n    WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')\n      AND object_type IN ('table', 'partitioned table')\n  LOOP\n    IF cmd.schema_name = 'public' THEN\n      -- STRICT and absence of a catch block are deliberate: if catalog identity\n      -- cannot be established or ALTER/verification fails, abort the DDL.\n      SELECT c.relname\n        INTO STRICT v_relname\n      FROM pg_catalog.pg_class AS c\n      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace\n      WHERE c.oid = cmd.objid\n        AND n.nspname = 'public'\n        AND c.relkind IN ('r', 'p');\n\n      EXECUTE pg_catalog.format(\n        'ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', 'public', v_relname\n      );\n\n      SELECT c.relrowsecurity\n        INTO STRICT v_rls_enabled\n      FROM pg_catalog.pg_class AS c\n      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace\n      WHERE c.oid = cmd.objid AND n.nspname = 'public';\n\n      IF v_rls_enabled IS DISTINCT FROM true THEN\n        RAISE EXCEPTION 'RLS verification failed for public.%', v_relname;\n      END IF;\n    END IF;\n  END LOOP;\nEND;\n";
+const db = new PGlite();
+try {
+  await db.exec(`
+    CREATE ROLE anon NOLOGIN;
+    CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    CREATE ROLE supabase_storage_admin NOLOGIN;
+    CREATE SCHEMA auth;
+    CREATE SCHEMA storage;
+    CREATE TABLE auth.users (
+      id uuid PRIMARY KEY,
+      email text NOT NULL,
+      email_confirmed_at timestamptz,
+      invited_at timestamptz,
+      raw_user_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb
+    );
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+      SELECT NULLIF(pg_catalog.current_setting('request.jwt.claim.sub', true), '')::uuid
+    $$;
+    CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$
+      SELECT COALESCE(NULLIF(pg_catalog.current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb)
+    $$;
+    GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
+    GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
+    GRANT EXECUTE ON FUNCTION auth.jwt() TO anon, authenticated, service_role;
+    CREATE TABLE storage.buckets (
+      id text PRIMARY KEY, name text NOT NULL, public boolean NOT NULL,
+      file_size_limit bigint, allowed_mime_types text[],
+      created_at timestamptz NOT NULL DEFAULT pg_catalog.now()
+    );
+    CREATE TABLE storage.objects (
+      id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
+      bucket_id text NOT NULL REFERENCES storage.buckets(id), name text NOT NULL,
+      owner_id text,
+      UNIQUE(bucket_id, name)
+    );
+    ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE storage.objects OWNER TO supabase_storage_admin;
+    GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, supabase_storage_admin;
+    SET ROLE supabase_storage_admin;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
+    RESET ROLE;
+    CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger
+      LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog
+      AS $function$${auditedFunctionBody}$function$;
+    REVOKE ALL ON FUNCTION public.rls_auto_enable() FROM PUBLIC, anon, authenticated, service_role;
+    CREATE EVENT TRIGGER ensure_rls ON ddl_command_end
+      WHEN TAG IN ('CREATE TABLE','CREATE TABLE AS','SELECT INTO')
+      EXECUTE FUNCTION public.rls_auto_enable();
+  `);
+  const bodyHash = (await db.query("SELECT pg_catalog.md5(prosrc) AS hash FROM pg_catalog.pg_proc WHERE oid='public.rls_auto_enable()'::regprocedure")).rows[0].hash;
+  assert.equal(bodyHash, '23eb07c247315e6487a266866af55de5', 'PGlite fixture must match audited production RLS function');
+  await db.exec(migration);
+
+  const requiredTables = [
+    'editorial_roles','editorial_profiles','editorial_invitations','editorial_journalist_slots',
+    'editorial_auth_outbox','editorial_role_audit','editorial_articles','editorial_reviews',
+    'editorial_categories','editorial_site_content','editorial_media','editorial_complaints',
+    'editorial_complaint_communications','editorial_homepage_layout',
+  ];
+  const tableRows = (await db.query(`
+    SELECT c.relname, c.relrowsecurity
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relkind='r'
+  `)).rows;
+  for (const table of requiredTables) {
+    const row = tableRows.find((item) => item.relname === table);
+    assert.ok(row, `required production table exists: ${table}`);
+    assert.equal(row.relrowsecurity, true, `RLS enabled: ${table}`);
+  }
+  const manifest = (await db.query("SELECT id FROM public.editorial_install_manifest")).rows;
+  assert.deepEqual(manifest, [{ id: 'bbk_editorial_production_baseline' }]);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_categories")).rows[0].n, 11);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_site_content WHERE id='global'")).rows[0].n, 1);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM storage.buckets WHERE id='newsroom-media'")).rows[0].n, 1);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_policy WHERE polrelid='storage.objects'::regclass")).rows[0].n, 0);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.editorial_complaints','SELECT')")).rows[0].has_table_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_complaints','INSERT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.manage_editorial_complaint(uuid,text,text,text,uuid,text)','EXECUTE')")).rows[0].has_function_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.manage_editorial_complaint(uuid,text,text,text,uuid,text)','EXECUTE')")).rows[0].has_function_privilege, true);
+
+  await db.exec(`
+    INSERT INTO public.editorial_articles(id,slug,status,published_at,payload)
+    VALUES ('prod-smoke','prod-smoke','published',pg_catalog.now(),
+      '{"id":"prod-smoke","slug":"prod-smoke","title":"Smoke","summary":"Summary","body":"Public body","reporterName":"Meja Berita BBK","category":"berita-komuniti"}'::jsonb);
+  `);
+  const projected = (await db.query("SELECT payload FROM public.public_editorial_articles WHERE slug='prod-smoke'")).rows[0].payload;
+  assert.equal(projected.body, 'Public body');
+  assert.equal(projected.reporterName, 'Meja Berita BBK');
+  console.log('PASS production baseline installs current RBAC, public projection/byline, complaints and homepage schema');
+  console.log('PASS production baseline enables RLS on all public tables and keeps Storage ACL/policies untouched');
+  console.log('PASS production baseline pins the audited RLS event trigger and excludes staging-only cleanup code');
+} finally {
+  await db.close();
+}
