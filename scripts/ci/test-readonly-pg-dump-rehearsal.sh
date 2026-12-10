@@ -77,6 +77,7 @@ stage="test non-superuser CREATEROLE+BYPASSRLS delegation"
 if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/role-attribute-delegation.log" 2>&1
 CREATE ROLE bbk_creator_capability_probe
   NOLOGIN NOINHERIT CREATEROLE BYPASSRLS NOSUPERUSER NOCREATEDB NOREPLICATION;
+GRANT bbk_creator_capability_probe TO postgres WITH SET TRUE, INHERIT FALSE;
 SET ROLE bbk_creator_capability_probe;
 CREATE ROLE bbk_child_capability_probe
   NOLOGIN NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
@@ -96,6 +97,7 @@ END;
 $role_capability_probe$;
 CREATE ROLE bbk_creator_without_bypass_probe
   NOLOGIN NOINHERIT CREATEROLE NOBYPASSRLS NOSUPERUSER NOCREATEDB NOREPLICATION;
+GRANT bbk_creator_without_bypass_probe TO postgres WITH SET TRUE, INHERIT FALSE;
 SQL
 then
   printf 'PostgreSQL role-attribute positive fixture failed.\n' >&2
