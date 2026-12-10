@@ -81,8 +81,8 @@ CREATE TABLE bbk_public_projection.backup_projection_probe (
 INSERT INTO bbk_public_projection.backup_projection_probe(id,payload)
 VALUES (1,'projection-row');
 
-CREATE POLICY backup_probe_deny_authenticated ON public.backup_probe
-  FOR SELECT TO authenticated USING (false);
+CREATE POLICY backup_probe_deny_all ON public.backup_probe
+  FOR SELECT TO PUBLIC USING (false);
 SQL
 
 # Exercise the exact one-time provisioning SQL against the disposable Supabase
@@ -121,6 +121,13 @@ psql "$READER_URL" -X -U bbk_backup_reader -v ON_ERROR_STOP=1 \
   --file "$ROOT/scripts/ci/assert-bbk-backup-reader.sql" \
   >"$LOG_ROOT/backup-role-guard.log" 2>&1
 
+rls_enabled="$(psql "$DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 \
+  -c "SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.backup_probe'::regclass")"
+[[ "$rls_enabled" == 't' ]] || {
+  printf 'The RLS fixture did not enable row-level security on backup_probe.\\n' >&2
+  exit 29
+}
+
 reader_count="$(psql "$READER_URL" -X -A -t -q -U bbk_backup_reader \
   -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.backup_probe')"
 [[ "$reader_count" == '2' ]] || {
@@ -141,13 +148,13 @@ projection_count="$(psql "$READER_URL" -X -A -t -q -U bbk_backup_reader \
   printf 'Read-only backup principal did not receive SELECT on existing private BBK schemas.\n' >&2
   exit 27
 }
-if psql "$READER_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+if env -u PGOPTIONS psql "$READER_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
     -c "INSERT INTO public.backup_probe(id,payload) VALUES (99,'must-fail')" \
     >"$LOG_ROOT/write-attempt.stdout" 2>"$LOG_ROOT/write-attempt.stderr"; then
   printf 'Read-only backup principal unexpectedly accepted INSERT.\n' >&2
   exit 23
 fi
-if psql "$READER_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+if env -u PGOPTIONS psql "$READER_URL" -X -q -U bbk_backup_reader -v ON_ERROR_STOP=1 \
     -c 'SET ROLE postgres' >"$LOG_ROOT/set-role.stdout" 2>"$LOG_ROOT/set-role.stderr"; then
   printf 'Backup principal unexpectedly accepted SET ROLE postgres.\n' >&2
   exit 24
