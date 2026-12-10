@@ -128,8 +128,7 @@ if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
 fi
 
 stage="assert provisioning leaves backup reader NOLOGIN"
-reader_login_before="$(psql "$DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 \
-  -c "SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader'")"
+reader_login_before="$(psql "$DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 -c "SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname='bbk_backup_reader'")"
 [[ "$reader_login_before" == 'f' ]] || {
   printf 'Provisioning must leave bbk_backup_reader NOLOGIN until separate operator activation.\n' >&2
   exit 37
