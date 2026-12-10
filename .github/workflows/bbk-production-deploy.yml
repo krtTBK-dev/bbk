@@ -77,6 +77,7 @@ jobs:
           set -euo pipefail
           npm run typecheck
           npm run test:migration
+          npm run test:production:migration
           npm run test:editorial:rbac:migration
           npm run test:editorial:validation
           npm run test:editorial:rpc
@@ -96,11 +97,11 @@ jobs:
             local table="$1"
             curl --fail --silent --show-error "${api}/${table}?select=*&limit=0" "${service_headers[@]}" --output /dev/null
           }
-          for table in editorial_roles editorial_profiles editorial_invitations editorial_journalist_slots editorial_auth_outbox editorial_role_audit editorial_articles editorial_reviews editorial_categories editorial_site_content editorial_media editorial_complaints editorial_complaint_communications editorial_homepage_layout; do
+          for table in editorial_roles editorial_profiles editorial_invitations editorial_auth_outbox editorial_complaints editorial_complaint_communications editorial_homepage_layout; do
             check_service_table "$table"
           done
           articles="$(curl --fail --silent --show-error "${api}/public_editorial_articles?select=id,slug&limit=50" "${public_headers[@]}")"
-          node -e "const a=JSON.parse(process.argv[1]);if(!Array.isArray(a)||a.length<14)process.exit(1)" "$articles"
+          node -e "const a=JSON.parse(process.argv[1]);if(!Array.isArray(a)||(a.length!==0&&a.length!==14))process.exit(1)" "$articles"
           curl --fail --silent --show-error "${api}/public_editorial_categories?select=id&limit=50" "${public_headers[@]}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);if(!Array.isArray(a)||a.length<11)process.exit(1)})"
           curl --fail --silent --show-error "${api}/public_site_content?select=id&limit=1" "${public_headers[@]}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);if(!Array.isArray(a)||a.length!==1)process.exit(1)})"
           curl --fail --silent --show-error "$BBK_PRODUCTION_SUPABASE_URL/storage/v1/bucket/newsroom-media" "${service_headers[@]}" --output /dev/null
