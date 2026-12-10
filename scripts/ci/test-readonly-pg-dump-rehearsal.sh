@@ -17,6 +17,13 @@ READER_PGPASS="$WORK_ROOT/reader.pgpass"
 RAW_DIR="$WORK_ROOT/raw"
 LOCAL_DIR="$WORK_ROOT/local"
 
+show_sql_diagnostic() {
+  local log_file="$1"
+  if [[ -s "$log_file" ]]; then
+    grep -E '(^|[[:space:]])(ERROR|FATAL|DETAIL|HINT|CONTEXT):' "$log_file" | tail -n 40 || true
+  fi
+}
+
 cleanup() {
   local status=$?
   set +e
@@ -117,9 +124,13 @@ chmod 600 "$READER_PGPASS"
 export PGPASSFILE="$READER_PGPASS"
 export PGOPTIONS='-c default_transaction_read_only=on'
 
-psql "$READER_URL" -X -U bbk_backup_reader -v ON_ERROR_STOP=1 \
-  --file "$ROOT/scripts/ci/assert-bbk-backup-reader.sql" \
-  >"$LOG_ROOT/backup-role-guard.log" 2>&1
+if ! psql "$READER_URL" -X -U bbk_backup_reader -v ON_ERROR_STOP=1 \
+    --file "$ROOT/scripts/ci/assert-bbk-backup-reader.sql" \
+    >"$LOG_ROOT/backup-role-guard.log" 2>&1; then
+  printf 'Backup-reader capability guard failed; safe PostgreSQL diagnostics follow.\n' >&2
+  show_sql_diagnostic "$LOG_ROOT/backup-role-guard.log" >&2
+  exit 3
+fi
 
 rls_enabled="$(psql "$DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 \
   -c "SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid='public.backup_probe'::regclass")"
