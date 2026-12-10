@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import type { Announcement, PublicationSettings } from '@/lib/types';
@@ -20,10 +21,24 @@ export async function GET() {
     if (error || !data?.payload) return NextResponse.json({ error: 'Tetapan penerbitan tidak dapat dimuat.' }, { status: 503 });
     const payload = data.payload as SiteContent;
     if (!editor && payload.announcements.length === 0) {
-      return NextResponse.json(
-        { ...payload, announcements: publicFallbackAnnouncements },
-        { headers: { 'Cache-Control': 'no-store' } },
-      );
+      // Only use the static notices before the editorial catalogue is first
+      // imported. If articles exist but announcements were deliberately
+      // cleared, an empty list is authoritative and must stay empty.
+      try {
+        const admin = createSupabaseAdminClient();
+        const { count: sourceArticleCount, error: sourceCountError } = await admin
+          .from('editorial_articles')
+          .select('id', { count: 'exact', head: true });
+        if (!sourceCountError && sourceArticleCount === 0) {
+          return NextResponse.json(
+            { ...payload, announcements: publicFallbackAnnouncements },
+            { headers: { 'Cache-Control': 'no-store' } },
+          );
+        }
+      } catch {
+        // Fail closed: never resurrect static notices without a confirmed
+        // pre-import state.
+      }
     }
     return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
