@@ -31,7 +31,8 @@
     "test:editorial:auth-outbox": "node --experimental-strip-types scripts/test-editorial-auth-outbox.mjs",
     "test:editorial:outbox-cron": "node scripts/test-editorial-outbox-cron.mjs",
     "test:editorial:supabase-acceptance": "node scripts/test-editorial-supabase-acceptance.mjs",
-    "test:acceptance:local": "npm run test:migration && npm run test:e2e:public"
+    "test:acceptance:local": "npm run test:migration && npm run test:e2e:public",
+    "test:production:migration": "node scripts/test-production-editorial-baseline.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

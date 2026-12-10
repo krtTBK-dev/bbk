@@ -10,47 +10,6 @@ Domain produksi yang dikenal pasti oleh aplikasi ialah `bbk.krtbukitkepayang.wor
 
 **GO** hanya jika CTO menerima aktivasi langsung tanpa staging, named operator dan maintenance window direkod, backup + pemulihan benar-benar tersedia, hash SQL tepat, semua preflight menunjukkan baseline fresh yang dijangka, finding RLS difahami/ditutup, dan akaun/editorial release diluluskan. **NO-GO** jika keadaan drift, bucket `newsroom-media` atau objek bernama sama wujud, migration/objek editorial sedia ada, function/event trigger tak sepadan, backup tiada/tidak boleh dipulihkan, hash salah, atau Security Advisor menunjukkan finding baharu/tidak difahami. Jangan cuba “sesuaikan” baseline pada data sedia ada.
 
-## 0A. Preflight baca sahaja dan keserasian aplikasi — 10 Disember 2026
-
-Pemeriksaan read-only pada project production tepat `mplzoqudbzrevhehghbc` mengesahkan:
-
-- Project `ACTIVE_HEALTHY`, PostgreSQL 17.
-- `public` mempunyai **0** relasi aplikasi; migration history mempunyai **0** rekod.
-- `auth.users` mempunyai **0** akaun.
-- Bucket `newsroom-media` tidak wujud; objek bucket itu **0**.
-- `storage.objects` mempunyai RLS enabled, tiada policy sedia ada, dan grants platform standard masih ada.
-- Event trigger `ensure_rls` wujud dan enabled, owner `postgres`, tags `CREATE TABLE`, `CREATE TABLE AS`, `SELECT INTO`, menunjuk `public.rls_auto_enable()`.
-- Fungsi itu `SECURITY DEFINER`, owner `postgres`, `search_path=pg_catalog`, strict, dan EXECUTE hanya untuk `postgres`; hash `prosrc` semasa ialah `23eb07c247315e6487a266866af55de5`.
-- Fungsi tersebut **tidak sepadan** dengan precondition `c44fb229ea8a6b0afd04a0a33261c16c` dalam `candidates/rls_auto_enable_fail_closed.sql`. Jangan jalankan remediation lama itu. Candidate production baharu mempin hash sebenar yang telah diaudit dan akan berhenti jika body/ACL berubah.
-- Supabase Security Advisor API memulangkan `lints: []` ketika pemeriksaan. Ini bukan pengganti refresh dan pengesahan Security Advisor UI.
-
-Pemeriksaan ini SELECT/read-only sahaja. Tiada migration, Auth setting, bucket, role, Worker atau deployment production diubah.
-
-### Candidate schema production yang disatukan
-
-Fail candidate baharu ialah `supabase/production/0001_bbk_editorial_production_baseline.sql`. Ia dibina untuk schema aplikasi editorial semasa dan merangkumi:
-- RBAC Ketua Editor, Penolong Ketua Editor dan Wartawan; profil, jemputan, kapasiti, audit dan Auth outbox;
-- public projection allowlisted yang memasukkan byline `reporterName`;
-- inbox aduan dan sejarah komunikasi;
-- susun atur visual muka hadapan;
-- preflight ketat terhadap event trigger RLS production, termasuk hash body, owner, search_path dan ACL.
-
-Fungsi pemulihan, fixture akaun ujian dan cleanup staging tidak disertakan. Storage object policies tidak dimasukkan dalam SQL migration; empat policy perlu dipasang melalui Supabase Dashboard selepas helper `is_bbk_editor()` wujud. Rujuk `supabase/production/0001_storage_policies_dashboard.sql`. Selepas dipasang, RPC service-role-only `bbk_storage_policy_ready()` mesti memulangkan `true`; production workflow akan menolak deployment jika policy hilang, nama/role/command tidak sepadan atau predicate editor/owner tidak lengkap.
-
-**Candidate ini belum diluluskan untuk apply.** Ia mesti lulus `npm run test:production:migration` dalam PGlite, ujian staging penuh, semakan manual SQL dan semakan rollback/restore sebelum change window. Tiada SQL candidate ini telah dijalankan pada production.
-
-Manifest baseline yang dijangka oleh importer ialah `bbk_editorial_production_baseline`.
-
-### Kandungan awam dan onboarding awal
-
-- API awam mempunyai fallback kepada snapshot kandungan disemak (14 artikel, 2 pengumuman) hanya apabila public projection database masih kosong. Selepas import selesai, database menjadi sumber utama.
-- Selepas schema dipasang dan Worker production diluluskan, workflow deployment menghantar jemputan Ketua Editor rasmi melalui internal bootstrap endpoint dan outbox yang dipin kepada project production.
-- Jemputan memerlukan Apps Script Gmail: `BBK_PRODUCTION_GMAIL_APPS_SCRIPT_URL`, `BBK_PRODUCTION_GMAIL_APPS_SCRIPT_SECRET`, `BBK_PRODUCTION_EDITORIAL_OUTBOX_SECRET`, dan Supabase service-role secret.
-- Selepas Ketua Editor menerima jemputan dan menetapkan kata laluan, workflow `.github/workflows/bbk-production-snapshot-import.yml` mengimport 14 artikel dan 2 pengumuman melalui sesi Auth Ketua Editor. Ia memerlukan `BBK_PRODUCTION_IMPORT_EDITOR_PASSWORD`, write freeze, backup/restore proof dan kelulusan eksplisit. Importer tidak menggunakan service-role key untuk menulis kandungan.
-- Jika akaun Ketua Editor belum menerima jemputan atau kata laluan belum disediakan, snapshot kekal dipaparkan melalui fallback; jangan cipta role secara terus atau memaksa import.
-
-**Keputusan semasa: NO-GO untuk migration/deployment production.** Bukti backup database yang boleh dipulihkan, backup bytes Storage, Auth configuration, hostname kanonik dan Security Advisor UI belum disahkan. Ketiadaan jadual dan akaun tidak menghapuskan keperluan backup/restore proof.
-
 ## Artefak dan hash yang mesti disemak semula pada hari perubahan
 
 Semua laluan relatif kepada root repo dan byte tepat mesti disalin ke change record yang dilindungi:

@@ -121,6 +121,20 @@ jobs:
           set -uo pipefail
           rm -rf "${{ runner.temp }}/bbk-staging-backup-${{ github.run_id }}" "${{ runner.temp }}/bbk-staging-cli-${{ github.run_id }}"
 
+  production-migration-rehearsal:
+    if: github.ref == 'refs/heads/integration/bbk-editorial-staging-20261210'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Rehearse the consolidated production schema in isolated PGlite
+        run: npm run test:production:migration
+
   apply-rbac-schema:
     if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
     runs-on: ubuntu-latest
