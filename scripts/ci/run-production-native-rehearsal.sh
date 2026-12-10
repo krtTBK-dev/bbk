@@ -10,6 +10,7 @@ RUN_ID="$GITHUB_RUN_ID"
 if [[ -z "$RUN_ID" ]]; then RUN_ID="local"; fi
 WORK_ROOT="$TMP_ROOT/bbk-native-supabase-$RUN_ID"
 LOG_ROOT="$TMP_ROOT/bbk-native-supabase-logs-$RUN_ID"
+LOCAL_DIR="$WORK_ROOT/local"
 DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 
 show_sql_diagnostic() {
@@ -31,7 +32,7 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf "$WORK_ROOT" "$LOG_ROOT"
-mkdir -p "$WORK_ROOT" "$LOG_ROOT"
+mkdir -p "$WORK_ROOT" "$LOG_ROOT" "$LOCAL_DIR"
 unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_SERVICE_ROLE_KEY 2>/dev/null || true
 
 command -v docker >/dev/null
@@ -61,19 +62,28 @@ psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
     exit 23
   }
 
-# Local-only role fixture that mirrors the approved provisioning shape.
-# It is NOLOGIN and exists only to verify grants created by the baseline.
-psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/backup-reader-role-local-only.log" 2>&1
-CREATE ROLE bbk_backup_reader NOLOGIN NOINHERIT BYPASSRLS
-  NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
-GRANT CONNECT ON DATABASE postgres TO bbk_backup_reader;
-GRANT USAGE ON SCHEMA public, auth, storage TO bbk_backup_reader;
-GRANT SELECT ON TABLE auth.users, storage.buckets, storage.objects TO bbk_backup_reader;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-  GRANT SELECT ON TABLES TO bbk_backup_reader;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-  GRANT SELECT ON SEQUENCES TO bbk_backup_reader;
-SQL
+# Use the exact approved provisioning SQL before the production baseline.
+# Replace the password only in this disposable runner's private work directory.
+python3 - "$ROOT/supabase/ops/bbk-backup-reader-provision.sql" "$LOCAL_DIR/provision-backup-reader.sql" <<'PY'
+import pathlib, sys
+source = pathlib.Path(sys.argv[1]).read_text()
+source = source.replace(
+    'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD',
+    'local-only-test-password-not-for-production'
+)
+if 'REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD' in source:
+    raise SystemExit('Local backup reader password substitution failed')
+target = pathlib.Path(sys.argv[2])
+target.write_text(source)
+target.chmod(0o600)
+PY
+psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+  --file "$LOCAL_DIR/provision-backup-reader.sql" \
+  >"$LOG_ROOT/backup-reader-provision-local-only.log" 2>&1 || {
+    printf 'Local backup-reader provisioning failed; safe PostgreSQL diagnostics follow.\\n' >&2
+    show_sql_diagnostic "$LOG_ROOT/backup-reader-provision-local-only.log" >&2
+    exit 28
+  }
 
 psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
   --file "$ROOT/supabase/production/0001_bbk_editorial_production_baseline.sql" \
