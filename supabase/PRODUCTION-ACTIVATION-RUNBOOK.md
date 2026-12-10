@@ -87,7 +87,7 @@ Panggil RPC service-role-only `public.bbk_storage_policy_ready()`. Ia mesti memu
 
 ## 7. Auth, secrets dan email
 
-Sahkan Auth Site URL dan redirect allow-list menggunakan hostname production yang diluluskan. Jangan andaikan alias atau custom domain sebelum Cloudflare mengesahkannya. Signup kekal ditutup; akaun editorial melalui jemputan sahaja.
+Pemeriksaan Cloudflare baca sahaja mengesahkan subdomain akaun `krtbukitkepayang`; Worker production `bbk` tiada route atau custom domain yang didaftarkan. Host Workers.dev yang sepadan ialah `bbk.krtbukitkepayang.workers.dev` (sasaran workflow release). Tiada custom domain dibuktikan. Sahkan Auth Site URL dan redirect allow-list kepada host ini melalui Dashboard. Signup kekal ditutup; akaun editorial melalui jemputan sahaja.
 
 GitHub Environment `bbk-production` perlu dilindungi dan mengandungi:
 - `BBK_PRODUCTION_CLOUDFLARE_API_TOKEN`
