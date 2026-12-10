@@ -220,3 +220,33 @@ END;
 $assert_storage_readiness_fails_closed$;
 RESET ROLE;
 DROP POLICY bbk_native_unexpected_extra_policy ON storage.objects;
+
+-- Negative test: an UPDATE policy without the exact bucket predicate is unsafe.
+DROP POLICY bbk_newsroom_media_editor_update ON storage.objects;
+CREATE POLICY bbk_newsroom_media_editor_update ON storage.objects FOR UPDATE TO authenticated
+  USING (public.is_bbk_editor())
+  WITH CHECK (public.is_bbk_editor());
+SET ROLE service_role;
+DO $assert_storage_readiness_rejects_unscoped_update$
+BEGIN
+  IF public.bbk_storage_policy_ready() IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Storage readiness accepted UPDATE without the newsroom-media bucket predicate';
+  END IF;
+END;
+$assert_storage_readiness_rejects_unscoped_update$;
+RESET ROLE;
+DROP POLICY bbk_newsroom_media_editor_update ON storage.objects;
+CREATE POLICY bbk_newsroom_media_editor_update ON storage.objects FOR UPDATE TO authenticated
+  USING (bucket_id='newsroom-media' AND public.is_bbk_editor())
+  WITH CHECK (bucket_id='newsroom-media' AND public.is_bbk_editor());
+
+-- Restore the exact expected state and prove readiness returns true again.
+SET ROLE service_role;
+DO $assert_storage_readiness_restored$
+BEGIN
+  IF public.bbk_storage_policy_ready() IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'Storage readiness did not recover after exact UPDATE policy was restored';
+  END IF;
+END;
+$assert_storage_readiness_restored$;
+RESET ROLE;
