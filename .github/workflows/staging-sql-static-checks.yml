@@ -1,0 +1,54 @@
+name: BBK staging SQL source checks
+
+on:
+  push:
+    branches:
+      - bbk-mvp-staging
+    paths:
+      - '.github/workflows/staging-sql-static-checks.yml'
+      - '.github/workflows/editorial-staging.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/test-editorial-migration.mjs'
+      - 'scripts/test-editorial-rbac-migration.mjs'
+      - 'scripts/test-staging-migration-chain.mjs'
+      - 'supabase/staging/**'
+  pull_request:
+    paths:
+      - '.github/workflows/staging-sql-static-checks.yml'
+      - '.github/workflows/editorial-staging.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/test-editorial-migration.mjs'
+      - 'scripts/test-editorial-rbac-migration.mjs'
+      - 'scripts/test-staging-migration-chain.mjs'
+      - 'supabase/staging/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-staging-sql-source-checks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  static-and-local-postgres-rehearsal:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/bbk-mvp-staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout tested source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Verify all applied migration sources and the pending index migration
+        run: npm run test:staging:migration-chain
+      - name: Rehearse base editorial migration locally
+        run: npm run test:migration
+      - name: Rehearse RBAC and Storage-policy migration locally
+        run: npm run test:editorial:rbac:migration
