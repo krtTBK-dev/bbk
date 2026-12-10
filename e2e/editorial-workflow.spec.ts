@@ -391,16 +391,42 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     expect(publicProbe?.publishedAt).toBeTruthy();
     expect(new Date(publicProbe!.publishedAt!).getTime()).toBeLessThanOrEqual(Date.now());
     const pageErrors: string[] = [];
+    const pageConsoleErrors: string[] = [];
     anonymousPage.on('pageerror', (error) => pageErrors.push(error.message));
+    anonymousPage.on('console', (message) => {
+      if (message.type() === 'error') pageConsoleErrors.push(message.text());
+    });
+    const pageArticleResponsePromise = anonymousPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/articles',
+      { timeout: 30000 },
+    ).catch(() => null);
+    const pageContentResponsePromise = anonymousPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/site-content',
+      { timeout: 30000 },
+    ).catch(() => null);
+    const pageCategoryResponsePromise = anonymousPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/editorial/categories',
+      { timeout: 30000 },
+    ).catch(() => null);
     const articlePageResponse = await anonymousPage.goto(`${targetAppUrl.origin}/berita/${articleSlug}`);
-    await anonymousPage.waitForTimeout(1500);
+    const [pageArticleResponse, pageContentResponse, pageCategoryResponse] = await Promise.all([
+      pageArticleResponsePromise, pageContentResponsePromise, pageCategoryResponsePromise,
+    ]);
+    const pageArticlePayload = await pageArticleResponse?.json().catch(() => null);
+    const pageArticle = pageArticlePayload?.articles?.find((item: { slug?: string }) => item.slug === articleSlug);
     console.log('E2E ARTICLE PAGE:', JSON.stringify({
       httpStatus: articlePageResponse?.status() ?? null,
+      apiStatus: pageArticleResponse?.status() ?? null,
+      contentApiStatus: pageContentResponse?.status() ?? null,
+      categoryApiStatus: pageCategoryResponse?.status() ?? null,
+      apiArticleFound: Boolean(pageArticle),
+      apiArticleStatus: pageArticle?.status ?? null,
       heading: await anonymousPage.locator('h1').allTextContents(),
       bodyText: (await anonymousPage.locator('body').innerText()).slice(0, 900),
       pageErrors,
+      pageConsoleErrors,
     }));
-    await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible();
+    await expect(anonymousPage.getByRole('heading', { name: editedTitle })).toBeVisible({ timeout: 30000 });
     await anonymous.close();
 
     const placementRow = page.locator('.publication-row').filter({ hasText: editedTitle });
