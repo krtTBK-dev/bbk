@@ -50,7 +50,8 @@ export function ArticleView({ slug }: { slug: string }) {
     );
   }
 
-  const paragraphs = article.body.split(/\n\s*\n/).filter(Boolean);
+  const articleBody = typeof article.body === 'string' ? article.body : '';
+  const paragraphs = articleBody.split(/\n\s*\n/).filter(Boolean);
   const related = publishedArticles.filter((item) => item.id !== article.id && item.category === article.category).slice(0, 3);
   const moreNews = publishedArticles.filter((item) => item.id !== article.id && item.category !== article.category).slice(0, 2);
   const jsonLd = {
@@ -83,7 +84,7 @@ export function ArticleView({ slug }: { slug: string }) {
               <div className="reporter-avatar">{article.reporterName.split(' ').map((word) => word[0]).join('').slice(0, 2)}</div>
               <div className="reporter-details"><span>Laporan oleh</span><strong>{article.reporterName}</strong></div>
               <div className="header-meta-divider" />
-              <div className="publish-details"><span><CalendarDays size={15} /> {formatDate(article.publishedAt, true)}</span><span><Clock size={15} /> {readingTime(article.body)} minit bacaan</span></div>
+              <div className="publish-details"><span><CalendarDays size={15} /> {formatDate(article.publishedAt, true)}</span><span><Clock size={15} /> {readingTime(articleBody)} minit bacaan</span></div>
             </div>
             {article.correctedAt && <div className="updated-note"><CheckCircle2 size={16} /><span>Dikemas kini pada {formatDate(article.correctedAt, true)}. <a href="#pembetulan">Lihat catatan pembetulan.</a></span></div>}
           </div>
@@ -120,14 +121,14 @@ export function ArticleView({ slug }: { slug: string }) {
                 </p>
               </div>
             )}
-            {paragraphs.map((paragraph, index) => (
+            {paragraphs.length > 0 ? paragraphs.map((paragraph, index) => (
               <div key={index}>
                 <p className={index === 0 ? 'opening-paragraph' : ''}><RichText text={paragraph} /></p>
                 {index === 1 && article.quote && (
                   <blockquote className="article-quote"><span>“</span><p>{article.quote.text}</p><footer><strong>{article.quote.speaker}</strong>{article.quote.designation && <small>{article.quote.designation}</small>}</footer></blockquote>
                 )}
               </div>
-            ))}
+            )) : <p className="opening-paragraph">Kandungan laporan belum tersedia.</p>}
             {article.additionalImages.length > 0 && (
               <div className="article-additional-media">
                 {article.additionalImages.map((image, index) => (
