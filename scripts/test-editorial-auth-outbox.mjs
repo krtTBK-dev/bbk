@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { performEditorialOutboxOperation } from '../lib/editorial/auth-outbox-operation.ts';
+import { isConfirmedProviderRejection, performEditorialOutboxOperation } from '../lib/editorial/auth-outbox-operation.ts';
 import { applyOutboxInvitationScope, parseOutboxInvitationScope } from '../lib/editorial/outbox-scope.mjs';
 import { EmailDeliveryError, EmailProviderConfigurationError, createEmailSender, getEmailProviderConfiguration } from '../lib/editorial/email-provider.ts';
+
+assert.equal(isConfirmedProviderRejection('provider_rejected_400'), true);
+assert.equal(isConfirmedProviderRejection('gmail_apps_script_rejected_400'), true);
+assert.equal(isConfirmedProviderRejection('gmail_apps_script_rejected'), true);
+assert.equal(isConfirmedProviderRejection('gmail_apps_script_http_503'), false);
+assert.equal(isConfirmedProviderRejection('auth_rejected_400'), false);
 
 const now = Date.now();
 assert.equal(parseOutboxInvitationScope(null), null);
@@ -22,6 +28,22 @@ assert.deepEqual(unscopedCalls, [], 'scheduler batch remains separate; invitatio
 const route = await readFile(new URL('../app/api/internal/editorial-outbox/route.ts', import.meta.url), 'utf8');
 assert.equal((route.match(/applyOutboxInvitationScope\(query, scopedInvitationId\)/g) ?? []).length, 2,
   'both pending and stale-processing queries must use the invitation filter');
+assert.match(route, /editorial_complaint_notification_outbox/);
+assert.match(route, /claim_editorial_complaint_notification_outbox/);
+assert.match(route, /sendComplaintNotification/);
+assert.match(route, /bbk-complaint-notification-/);
+assert.match(route, /if \(scopedInvitationId === null\)/, 'complaint notifications run only in unscoped cron drains');
+const callback = await readFile(new URL('../app/auth/callback/route.ts', import.meta.url), 'utf8');
+assert.match(callback, /searchParams/);
+assert.match(callback, /request\.nextUrl\.searchParams/);
+assert.match(callback, /params\.get\('token_hash'\)/);
+assert.match(callback, /auth\.verifyOtp\(\{/);
+assert.match(callback, /token_hash: tokenHash/);
+assert.match(callback, /type: otpType/);
+assert.match(callback, /otpType !== 'invite' && otpType !== 'recovery'/);
+assert.match(callback, /otpType === 'invite' \? '\/onboarding' : '\/reset-password'/);
+assert.match(callback, /exchangeCodeForSession\(code\)/);
+console.log('PASS callback: invite/recovery OTP links are verified and route to fixed destinations; PKCE code flow remains supported');
 const provisioner = await readFile(new URL('./provision-editorial-staging-acceptance.mjs', import.meta.url), 'utf8');
 assert.match(provisioner, /async function outbox\(invitationId\)/);
 assert.match(provisioner, /'x-bbk-editorial-outbox-invitation-id': invitationId/);
@@ -118,6 +140,24 @@ for (const [status, retryable] of [[408, true], [409, true], [429, true], [503, 
   await assert.rejects(rejectingSender.sendInvitation({ idempotencyKey: 'key', to: invitation.email, actionLink: generatedLinks[0], targetRole: 'journalist' }),
     (error) => error instanceof EmailDeliveryError && error.retryable === retryable && !error.message.includes(invitation.email));
 }
+const complaintEnvelope = [];
+const complaintSender = createEmailSender(senderConfig, async (_url, init) => {
+  const envelope = JSON.parse(String(init?.body));
+  complaintEnvelope.push(JSON.parse(envelope.payload));
+  return Response.json({ ok: true, receipt: { account: 'krtbukitkepayang@gmail.com', messageId: 'complaint-message-1' } });
+});
+await complaintSender.sendComplaintNotification({
+  idempotencyKey: 'bbk-complaint-notification-17',
+  complaint: { id: 'BBK-2026-00000017', name: 'Ujian', contact: 'uji@example.test',
+    subject: 'Ujian', message: 'Butiran ujian', createdAt: '2026-12-10T00:00:00.000Z' },
+});
+assert.equal(complaintEnvelope[0].action, 'send_complaint');
+assert.equal(complaintEnvelope[0].deliveryId, 'bbk-complaint-notification-17');
+assert.equal(complaintEnvelope[0].to, 'krtbukitkepayang@gmail.com');
+assert.match(complaintEnvelope[0].textBody, /BBK-2026-00000017/);
+assert.match(complaintEnvelope[0].textBody, /Butiran ujian/);
+console.log('PASS complaint notification sender uses the official inbox and a stable outbox idempotency key');
+
 assert.throws(() => getEmailProviderConfiguration({}), EmailProviderConfigurationError);
 assert.throws(() => getEmailProviderConfiguration({ BBK_EMAIL_PROVIDER: 'smtp', SMTP_PASSWORD: 'x' }), EmailProviderConfigurationError);
 console.log('PASS Gmail provider failures/config: 429 and 5xx retry, permanent 4xx terminates, unsupported or missing configuration rejected without leaking response body');
