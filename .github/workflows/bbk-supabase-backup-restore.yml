@@ -29,8 +29,6 @@ jobs:
     env:
       BBK_PROJECT_REF: ${{ vars.BBK_PROJECT_REF }}
       BBK_BACKUP_AGE_RECIPIENT: ${{ vars.BBK_BACKUP_AGE_RECIPIENT }}
-      BBK_WORK_ROOT: ${{ runner.temp }}/bbk-backup-${{ github.run_id }}
-      BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-local-stack-${{ github.run_id }}
     steps:
       - name: Checkout immutable, CI-passed backup implementation
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -56,12 +54,12 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF" == "refs/heads/main" ]]
           [[ "$CONFIRMATION_INPUT" == "BBK-READONLY-BACKUP-LOCAL-RESTORE" ]]
-          [[ -n "$CHANGE_REFERENCE" && "$CHANGE_REFERENCE" != *$'\n'* ]]
+          [[ -n "$CHANGE_REFERENCE" && "$CHANGE_REFERENCE" != *$'\\n'* ]]
           [[ "$BBK_PROJECT_REF" == "mplzoqudbzrevhehghbc" ]]
           [[ -n "$BBK_SUPABASE_DB_URL" ]]
           [[ "$BBK_REHEARSAL_GATE" == "BBK-CTO-APPROVED-ENVIRONMENT" ]]
           [[ "$BBK_BACKUP_AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]]
-          printf 'Manual gate values and required configuration are present; secrets are not displayed.\n'
+          printf 'Manual gate values and required configuration are present; secrets are not displayed.\\n'
 
       - name: Install required tools
         shell: bash
@@ -77,20 +75,24 @@ jobs:
 
       - name: Initialize isolated Supabase Local Stack
         shell: bash
+        env:
+          BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-local-stack-${{ github.run_id }}
         run: |
           set -euo pipefail
           mkdir -p "$BBK_LOCAL_PROJECT_DIR"
           supabase --workdir "$BBK_LOCAL_PROJECT_DIR" init > "$RUNNER_TEMP/bbk-init.log" 2>&1
           supabase --workdir "$BBK_LOCAL_PROJECT_DIR" start > "$RUNNER_TEMP/bbk-start.log" 2>&1 || {
-            printf 'Supabase Local Stack failed to start; detailed output is withheld from workflow logs.\n' >&2
+            printf 'Supabase Local Stack failed to start; detailed output is withheld from workflow logs.\\n' >&2
             exit 1
           }
-          printf 'Disposable local stack started.\n'
+          printf 'Disposable local stack started.\\n'
 
       - name: Dump, restore, audit, and encrypt
         shell: bash
         env:
           BBK_LOCAL_STACK_STARTED: "true"
+          BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-local-stack-${{ github.run_id }}
+          BBK_WORK_ROOT: ${{ runner.temp }}/bbk-backup-${{ github.run_id }}
           BBK_SUPABASE_DB_URL: ${{ secrets.BBK_SUPABASE_DB_URL }}
         run: bash scripts/ci/supabase-backup-restore-rehearsal.sh
 
@@ -111,21 +113,24 @@ jobs:
       - name: Stop Local Stack and remove runner-local plaintext
         if: always()
         shell: bash
+        env:
+          BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-local-stack-${{ github.run_id }}
+          BBK_WORK_ROOT: ${{ runner.temp }}/bbk-backup-${{ github.run_id }}
         run: |
           set -uo pipefail
           cleanup_status=0
           if [[ -d "$BBK_LOCAL_PROJECT_DIR/supabase" ]]; then
             if ! supabase --workdir "$BBK_LOCAL_PROJECT_DIR" stop --no-backup > "$RUNNER_TEMP/bbk-stop.log" 2>&1; then
-              printf 'Warning: Supabase Local Stack stop failed; runner teardown remains the final cleanup boundary.\n' >&2
+              printf 'Warning: Supabase Local Stack stop failed; runner teardown remains the final cleanup boundary.\\n' >&2
               cleanup_status=1
             fi
           fi
           if ! rm -rf "$BBK_WORK_ROOT" "$BBK_LOCAL_PROJECT_DIR"; then
-            printf 'Warning: failed to remove one or more runner-local work directories.\n' >&2
+            printf 'Warning: failed to remove one or more runner-local work directories.\\n' >&2
             cleanup_status=1
           fi
           if ! rm -f "$RUNNER_TEMP/bbk-init.log" "$RUNNER_TEMP/bbk-start.log" "$RUNNER_TEMP/bbk-stop.log"; then
-            printf 'Warning: failed to remove one or more runner-local CLI logs.\n' >&2
+            printf 'Warning: failed to remove one or more runner-local CLI logs.\\n' >&2
             cleanup_status=1
           fi
           exit "$cleanup_status"
