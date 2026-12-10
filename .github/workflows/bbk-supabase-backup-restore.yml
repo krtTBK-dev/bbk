@@ -1,0 +1,124 @@
+name: BBK manual Supabase backup and local restore rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Taip tepat: BBK-READONLY-BACKUP-LOCAL-RESTORE (ini bukan kelulusan perubahan produksi)"
+        required: true
+        type: string
+      change_reference:
+        description: "Rujukan kelulusan CTO / tiket operasi untuk audit trail"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-supabase-backup-restore
+  cancel-in-progress: false
+
+jobs:
+  backup-and-local-restore:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'BBK-READONLY-BACKUP-LOCAL-RESTORE'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment:
+      name: bbk-backup-restore-approval
+    env:
+      BBK_PROJECT_REF: ${{ vars.BBK_PROJECT_REF }}
+      BBK_BACKUP_AGE_RECIPIENT: ${{ vars.BBK_BACKUP_AGE_RECIPIENT }}
+      BBK_WORK_ROOT: ${{ runner.temp }}/bbk-backup-${{ github.run_id }}
+      BBK_LOCAL_PROJECT_DIR: ${{ runner.temp }}/bbk-local-stack-${{ github.run_id }}
+    steps:
+      - name: Checkout reviewed repository state
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Validate manual inputs and required environment configuration
+        shell: bash
+        env:
+          CHANGE_REFERENCE: ${{ inputs.change_reference }}
+          CONFIRMATION_INPUT: ${{ inputs.confirmation }}
+          BBK_REHEARSAL_GATE: ${{ secrets.BBK_REHEARSAL_GATE }}
+          BBK_SUPABASE_DB_URL: ${{ secrets.BBK_SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/main" ]]
+          [[ "$CONFIRMATION_INPUT" == "BBK-READONLY-BACKUP-LOCAL-RESTORE" ]]
+          [[ -n "$CHANGE_REFERENCE" && "$CHANGE_REFERENCE" != *$'\n'* ]]
+          [[ "$BBK_PROJECT_REF" == "mplzoqudbzrevhehghbc" ]]
+          [[ -n "$BBK_SUPABASE_DB_URL" ]]
+          [[ "$BBK_REHEARSAL_GATE" == "BBK-CTO-APPROVED-ENVIRONMENT" ]]
+          [[ "$BBK_BACKUP_AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]]
+          printf 'Manual gate values and required configuration are present; secrets are not displayed.\n'
+
+      - name: Install required tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age postgresql-client python3
+          npm install --global --no-audit --no-fund supabase@latest
+          supabase --version
+          age --version
+          psql --version
+          docker version --format '{{.Server.Version}}'
+
+      - name: Initialize isolated Supabase Local Stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$BBK_LOCAL_PROJECT_DIR"
+          supabase --workdir "$BBK_LOCAL_PROJECT_DIR" init > "$RUNNER_TEMP/bbk-init.log" 2>&1
+          supabase --workdir "$BBK_LOCAL_PROJECT_DIR" start > "$RUNNER_TEMP/bbk-start.log" 2>&1 || {
+            printf 'Supabase Local Stack failed to start; detailed output is withheld from workflow logs.\n' >&2
+            exit 1
+          }
+          printf 'Disposable local stack started.\n'
+
+      - name: Dump, restore, audit, and encrypt
+        shell: bash
+        env:
+          BBK_LOCAL_STACK_STARTED: "true"
+          BBK_SUPABASE_DB_URL: ${{ secrets.BBK_SUPABASE_DB_URL }}
+        run: bash scripts/ci/supabase-backup-restore-rehearsal.sh
+
+      - name: Upload encrypted dump and safe status summary
+        if: always() && hashFiles(format('{0}/bbk-backup-{1}/encrypted/*.age', runner.temp, github.run_id)) != '' && hashFiles(format('{0}/bbk-backup-{1}/encrypted/*.sha256', runner.temp, github.run_id)) != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bbk-encrypted-db-backup-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/bbk-backup-${{ github.run_id }}/encrypted/*.age
+            ${{ runner.temp }}/bbk-backup-${{ github.run_id }}/encrypted/*.sha256
+            ${{ runner.temp }}/bbk-backup-${{ github.run_id }}/result.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          include-hidden-files: false
+
+      - name: Stop Local Stack and remove runner-local plaintext
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          cleanup_status=0
+          if [[ -d "$BBK_LOCAL_PROJECT_DIR/supabase" ]]; then
+            if ! supabase --workdir "$BBK_LOCAL_PROJECT_DIR" stop --no-backup > "$RUNNER_TEMP/bbk-stop.log" 2>&1; then
+              printf 'Warning: Supabase Local Stack stop failed; runner teardown remains the final cleanup boundary.\n' >&2
+              cleanup_status=1
+            fi
+          fi
+          if ! rm -rf "$BBK_WORK_ROOT" "$BBK_LOCAL_PROJECT_DIR"; then
+            printf 'Warning: failed to remove one or more runner-local work directories.\n' >&2
+            cleanup_status=1
+          fi
+          if ! rm -f "$RUNNER_TEMP/bbk-init.log" "$RUNNER_TEMP/bbk-start.log" "$RUNNER_TEMP/bbk-stop.log"; then
+            printf 'Warning: failed to remove one or more runner-local CLI logs.\n' >&2
+            cleanup_status=1
+          fi
+          exit "$cleanup_status"

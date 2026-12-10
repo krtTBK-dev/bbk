@@ -1,18 +1,47 @@
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
 import { ArticleView } from '@/components/article-view';
+import type { Article } from '@/lib/types';
+import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
 import { publicFallbackArticles } from '@/lib/public-fallback';
 
 interface PageProps { params: Promise<{ slug: string }> }
+export const dynamic = 'force-dynamic';
 
-export function generateStaticParams() {
-  return publicFallbackArticles.map((article) => ({ slug: article.slug }));
+async function getPublicArticle(slug: string): Promise<Article | null> {
+  if (!supabaseConfigured()) return null;
+  try {
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase
+      .from('public_editorial_articles')
+      .select('id,slug,published_at,payload')
+      .eq('slug', slug)
+      .maybeSingle();
+    if (error) return null;
+    if (!data) return null;
+    return {
+      ...(data.payload as Article),
+      id: data.id,
+      slug: data.slug,
+      status: 'published',
+      publishedAt: data.published_at,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const article = publicFallbackArticles.find((item) => item.slug === slug);
-  if (!article) return { title: 'Laporan Komuniti', robots: { index: false, follow: false } };
+  // Snapshot metadata is only for the explicitly unconfigured compatibility
+  // mode. Once Supabase is configured, missing/unavailable rows stay missing.
+  const article = supabaseConfigured()
+    ? await getPublicArticle(slug)
+    : publicFallbackArticles.find((item) => item.slug === slug) ?? null;
+  if (!article) return {
+    title: 'Laporan Komuniti',
+    description: 'Laporan komuniti Berita Bukit Kepayang.',
+    robots: { index: false, follow: false },
+  };
   return {
     title: article.title,
     description: article.summary,
@@ -29,6 +58,5 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function ArticlePage({ params }: PageProps) {
   const { slug } = await params;
-  if (!publicFallbackArticles.some((article) => article.slug === slug)) notFound();
   return <ArticleView slug={slug} />;
 }

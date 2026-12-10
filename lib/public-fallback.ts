@@ -4,8 +4,8 @@ import type { Article, Announcement } from './types';
  * Read-only public snapshot restored from the last repository portal baseline
  * (c4c345e). It contains only fields that were public in the old portal;
  * internal sources, editor flags, image source URLs, replacement notes,
- * assignment IDs and review notes are intentionally excluded. This public-only
- * release serves the snapshot as its sole content source; it has no live backend.
+ * assignment IDs and review notes are intentionally excluded.
+ * Supabase data replaces this snapshot only after a successful API response.
  */
 export const publicFallbackArticles: Article[] = [
   {

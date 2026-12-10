@@ -7,8 +7,9 @@ import { seedCalendarEvents } from './seed-events';
 import type { CalendarEvent } from './types';
 
 /**
- * Calendar entries are derived from the checked-in public article snapshot
- * and curated public calendar entries. No database or device-local data is read.
+ * Calendar articles follow the verified Supabase newsroom feed, while
+ * explicitly curated public calendar entries remain available. It never reads
+ * old device-local calendar data.
  */
 export function useCalendarEvents(): CalendarEvent[] {
   const { publishedArticles } = useNewsroom();
