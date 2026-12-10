@@ -112,6 +112,16 @@ jobs:
           BBK_EDITORIAL_RBAC_V2: "true"
           SUPABASE_MEDIA_BUCKET: newsroom-media
         run: npm run build:cloudflare
+      - name: Install production-only Worker secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          for name in NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY BBK_EDITORIAL_OUTBOX_SECRET BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET BBK_EMAIL_PROVIDER BBK_GMAIL_APPS_SCRIPT_URL BBK_GMAIL_APPS_SCRIPT_SECRET; do
+            value="${!name:-}"
+            if [ -z "$value" ]; then echo "Missing required Worker secret: $name" >&2; exit 1; fi
+            printf '%s' "$value" | npx wrangler secret put "$name" --config cloudflare/wrangler.production.jsonc
+          done
       - name: Deploy only the approved production Worker named bbk
         shell: bash
         env:
@@ -128,16 +138,6 @@ jobs:
             --var 'BBK_WORKER_TARGET_NAME:bbk' \
             --var 'BBK_EDITORIAL_RBAC_V2:true' \
             --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
-      - name: Install production-only Worker secrets
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +x
-          for name in NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY BBK_EDITORIAL_OUTBOX_SECRET BBK_INITIAL_CHIEF_BOOTSTRAP_SECRET BBK_EMAIL_PROVIDER BBK_GMAIL_APPS_SCRIPT_URL BBK_GMAIL_APPS_SCRIPT_SECRET; do
-            value="${!name:-}"
-            if [ -z "$value" ]; then echo "Missing required Worker secret: $name" >&2; exit 1; fi
-            printf '%s' "$value" | npx wrangler secret put "$name" --config cloudflare/wrangler.production.jsonc
-          done
       - name: Bootstrap the official Chief Editor invitation through the guarded outbox
         shell: bash
         run: |
