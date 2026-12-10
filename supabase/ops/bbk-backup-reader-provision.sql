@@ -37,6 +37,44 @@ BEGIN
 END;
 $guard$;
 
+-- Provision the operational schema and the sole platform inventory function
+-- before any production baseline migration runs. It may share bbk_internal
+-- with the later app migration; that migration must preserve this schema.
+CREATE SCHEMA IF NOT EXISTS bbk_internal AUTHORIZATION postgres;
+DO $inventory_schema_guard$
+BEGIN
+  IF (
+    SELECT nspowner
+    FROM pg_catalog.pg_namespace
+    WHERE nspname='bbk_internal'
+  ) <> 'postgres'::regrole THEN
+    RAISE EXCEPTION 'bbk_internal is not owned by postgres; do not alter ownership automatically';
+  END IF;
+END;
+$inventory_schema_guard$;
+
+CREATE OR REPLACE FUNCTION bbk_internal.bbk_backup_platform_inventory()
+RETURNS TABLE (
+  auth_user_count bigint,
+  storage_bucket_count bigint,
+  storage_object_count bigint,
+  large_object_count bigint
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+  SELECT
+    (SELECT pg_catalog.count(*) FROM auth.users),
+    (SELECT pg_catalog.count(*) FROM storage.buckets),
+    (SELECT pg_catalog.count(*) FROM storage.objects),
+    (SELECT pg_catalog.count(*) FROM pg_catalog.pg_largeobject_metadata);
+$function$;
+ALTER FUNCTION bbk_internal.bbk_backup_platform_inventory() OWNER TO postgres;
+REVOKE ALL ON FUNCTION bbk_internal.bbk_backup_platform_inventory()
+  FROM PUBLIC, anon, authenticated, service_role;
+
 CREATE ROLE bbk_backup_reader
   LOGIN
   NOINHERIT
@@ -74,10 +112,8 @@ BEGIN
     EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA bbk_public_projection TO bbk_backup_reader';
     EXECUTE 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA bbk_public_projection TO bbk_backup_reader';
   END IF;
-  IF pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()') IS NOT NULL THEN
-    EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
-    EXECUTE 'GRANT EXECUTE ON FUNCTION bbk_internal.bbk_backup_platform_inventory() TO bbk_backup_reader';
-  END IF;
+  EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
+  EXECUTE 'GRANT EXECUTE ON FUNCTION bbk_internal.bbk_backup_platform_inventory() TO bbk_backup_reader';
 END;
 $private_backup_reader_access$;
 
