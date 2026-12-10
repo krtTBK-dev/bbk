@@ -57,7 +57,6 @@ try {
     GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, supabase_storage_admin;
     SET ROLE supabase_storage_admin;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
-    RESET ROLE;
   `);
   await db.exec(executableMigration);
 
@@ -92,7 +91,6 @@ try {
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.bbk_storage_policy_ready()','EXECUTE')")).rows[0].has_function_privilege, true);
 
   await db.exec(`
-    SET ROLE supabase_storage_admin;
     CREATE POLICY bbk_newsroom_media_editor_select ON storage.objects FOR SELECT TO authenticated
       USING (bucket_id='newsroom-media' AND public.is_bbk_editor());
     CREATE POLICY bbk_newsroom_media_editor_insert ON storage.objects FOR INSERT TO authenticated
