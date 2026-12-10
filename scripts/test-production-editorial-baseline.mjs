@@ -56,7 +56,7 @@ try {
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
     ALTER TABLE storage.objects OWNER TO supabase_storage_admin;
     GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role, supabase_storage_admin;
-    CREATE FUNCTION storage.allow_only_operation(text) RETURNS boolean LANGUAGE sql STABLE AS $ SELECT true $;
+    CREATE FUNCTION storage.allow_only_operation(text) RETURNS boolean LANGUAGE sql STABLE AS $function$ SELECT true $function$;
     GRANT EXECUTE ON FUNCTION storage.allow_only_operation(text) TO authenticated;
     SET ROLE supabase_storage_admin;
     GRANT SELECT, INSERT, UPDATE, DELETE ON storage.objects TO anon, authenticated, service_role;
