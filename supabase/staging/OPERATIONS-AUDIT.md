@@ -92,3 +92,19 @@ A static test, `scripts/test-staging-migration-chain.mjs`, and package command `
 **Verification status at time of this addendum:** all 14 source files and workflow mappings have been committed to GitHub. The static test has been added but has not yet been executed in a GitHub Actions run. The remote migration ledger was not changed by these commits; no `db push`, `migration repair`, staging deployment, or production SQL operation was run in this continuation. A green CI/static result and a live staging dry-run are still required before calling the chain verified.
 
 Production activation remains separately **NO-GO**. Restoration of the staging migration source chain does not provide production backup/PITR proof, Storage-byte recovery proof, independent SQL approval, or CTO release approval.
+
+## Addendum — read-only source/catalog cross-checks (2026-12-11)
+
+Additional checks were performed after the source restoration, without writing to staging:
+
+- The live `storage.objects` policy catalog returned exactly four rows; all four names, roles, commands and bucket/editor/owner predicates passed the same conditions encoded in reconstructed migration `20261208051151`.
+- Normalized function bodies (comments and whitespace removed) matched between source and live `pg_get_functiondef` for:
+  - `assign_editorial_complaint_reference()`;
+  - `manage_editorial_complaint(uuid,text,text,text,uuid,text)`;
+  - `bbk_public_projection.project_article(text,text,text,timestamptz,jsonb)`;
+  - `claim_editorial_complaint_notification_outbox(bigint)`.
+- The live complaint tables' columns, CHECK/FOREIGN KEY/UNIQUE constraints, indexes, trigger definitions, RLS flags, editor-read policies and service-role table grants were separately inspected.
+- A source/workflow cross-check found all 14 expected `cp` mappings in timestamp order in the follow-up job. The job runs a `db push --dry-run` before its write command; deployment depends on that full-chain job.
+- The live remote migration ledger still returned the same 14 applied versions. No database mutation, migration repair, `db push`, Worker deploy, or browser E2E was performed.
+
+These results increase confidence in the reconstructed SQL's intent and the workflow's file mapping. They do not replace a successful execution of `npm run test:staging:migration-chain` in CI or a live staging `db push --dry-run`. A dry-run validates migration applicability/order, not a byte-for-byte checksum of previously applied SQL or all runtime application behaviour.
