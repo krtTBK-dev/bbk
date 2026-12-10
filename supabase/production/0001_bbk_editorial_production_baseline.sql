@@ -1396,6 +1396,9 @@ ALTER FUNCTION public.bbk_retry_editorial_invitation_delivery(uuid) OWNER TO pos
 REVOKE ALL ON FUNCTION public.bbk_retry_editorial_invitation_delivery(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.bbk_retry_editorial_invitation_delivery(uuid) TO authenticated;
 
+-- Server-only route needs a source-row count to distinguish onboarding from a fully withdrawn catalogue.
+GRANT SELECT ON public.editorial_articles TO service_role;
+
 -- The client roles cannot mutate role/profile/invitation/audit/outbox/capacity tables.
 REVOKE ALL ON public.editorial_roles, public.editorial_profiles,
   public.editorial_invitations, public.editorial_role_audit,
