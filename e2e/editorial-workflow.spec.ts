@@ -451,7 +451,22 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
     await retractRow.getByRole('button', { name: 'Tarik balik' }).click();
     const retractDialog = page.getByRole('dialog');
     await retractDialog.getByLabel('Alasan penarikan balik (wajib)').fill('Pembersihan ujian penerimaan bukan editorial.');
+    const retractResponsePromise = page.waitForResponse(
+      (response) => response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT',
+      { timeout: 30000 },
+    );
     await retractDialog.getByRole('button', { name: 'Tarik balik' }).click();
+    const retractResponse = await retractResponsePromise;
+    const retractResult = await retractResponse.json().catch(() => null);
+    console.log('E2E RETRACT RESPONSE:', JSON.stringify({
+      status: retractResponse.status(),
+      code: retractResult?.code ?? null,
+      articleStatus: retractResult?.article?.status ?? null,
+    }));
+    expect(retractResponse.ok()).toBeTruthy();
+    expect(retractResult?.code).toBe('SAVED');
+    expect(retractResult?.article?.status).toBe('retracted');
+    await expect(retractDialog).toBeHidden();
     const anonymousAfterRetract = await browser.newContext({ baseURL: targetAppUrl.origin });
     const withdrawnPage = await anonymousAfterRetract.newPage();
     const withdrawnArticlesPromise = withdrawnPage.waitForResponse(
