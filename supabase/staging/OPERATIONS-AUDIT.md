@@ -161,3 +161,12 @@ A separate read-only workflow was added at `.github/workflows/staging-sql-dry-ru
 The operator's next write operation remains a separate manual choice, `apply-followup-migrations`, in GitHub Actions → Editorial staging, with branch `bbk-mvp-staging`. That operation re-runs the full local checks and dry-run before its guarded `db push --yes`. Do not use the prefix-only `apply-rbac-schema` operation on the existing staging project. Do not choose `deploy-and-e2e` until migration application has passed and its result is reviewed.
 
 Workflow run: https://github.com/krtTBK-dev/bbk/actions/runs/48635780607
+
+
+## Addendum — production backup workflow availability and compatibility gate (2026-12-11)
+
+A repository-wide default-branch check found that `.github/workflows/bbk-supabase-backup-restore.yml` and its supporting `scripts/ci/supabase-backup-restore-rehearsal.sh` / `scripts/ci/assert-bbk-local-postflight.sql` exist on `bbk-mvp-staging`, but are absent from the default branch `main`. The workflow is configured for `workflow_dispatch` with a job condition requiring `refs/heads/main` and checks out `main`. Therefore it is not currently an executable production backup workflow: simply dispatching it from the staging ref would skip the job, and the main checkout does not contain the referenced script files.
+
+There is a second independent blocker already documented in the backup/restore runbook: the stock Supabase CLI v3.5.0 dump pipeline issues `pg_dump --role postgres` / `pg_dumpall --role postgres`, while the proposed `bbk_backup_reader` guard explicitly rejects postgres role membership and any privilege escalation. Do not provision the proposed credential, weaken its read-only guard, or promote this workflow to `main` as-is.
+
+**Decision:** production DB backup/restore evidence remains unavailable. A redesigned and independently rehearsed least-privilege dump method, default-branch source review, and proof of decrypt/restore are required before the production baseline can be authorized. The live production project remains fresh/empty per the read-only capture; no backup, restore, Auth change, Storage change, SQL DDL/DML or deploy was performed.

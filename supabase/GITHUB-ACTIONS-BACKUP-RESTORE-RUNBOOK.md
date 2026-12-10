@@ -146,3 +146,12 @@ Laporan run yang mempunyai restore/postflight gagal tetapi backup ciphertext ber
 - [GitHub Actions secrets](https://docs.github.com/en/actions/concepts/security/secrets) dan [deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) — skop secrets dan reviewer gate.
 - [GitHub workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) — `workflow_dispatch` memerlukan workflow pada default branch dan boleh memilih ref; condition dalam YAML ialah tambahan, bukan pengganti Environment protection.
 - [GitHub Actions repository settings and retention](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository) — polisi retention artifact/log.
+
+
+## Addendum — default-branch and credential compatibility recheck (2026-12-11)
+
+The GitHub default branch `main` currently lacks this workflow file and the required `scripts/ci/supabase-backup-restore-rehearsal.sh` / `scripts/ci/assert-bbk-local-postflight.sql` dependencies. The same files exist only on `bbk-mvp-staging`, while this workflow is explicitly gated to run on and check out `main`. It is therefore not currently runnable as a production backup operation.
+
+The planned `bbk_backup_reader` credential is also incompatible with stock Supabase CLI v3.5.0 dump commands that specify `--role postgres`. Keep the strict read-only credential check; do not add postgres membership, BYPASSRLS or broader grants to make the stock command pass. Redesign and locally rehearse the dump mechanism first.
+
+**Status:** do not dispatch or promote this workflow yet. No production backup, database restore, Storage object-byte export, or production SQL was performed.

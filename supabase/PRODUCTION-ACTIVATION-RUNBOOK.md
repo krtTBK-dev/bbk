@@ -343,3 +343,12 @@ The fresh-schema baseline preconditions are currently satisfied for the database
 5. a reviewed execution plan and maintenance window, followed by postflight checks and application acceptance.
 
 No production schema migration, SQL DDL/DML, Auth configuration, Storage modification or Cloudflare deployment was performed as part of this read-only capture.
+
+
+## Addendum — production backup prerequisites rechecked (2026-12-11)
+
+The latest default-branch workflow directory contains only the public production Worker deploy workflow and `editorial-staging.yml`; it does not contain `bbk-supabase-backup-restore.yml`. The backup workflow and its two required shell/SQL files are present only in `bbk-mvp-staging`. Its job checks that the selected ref is `main` and checks out `main`, so the workflow cannot work merely by selecting the staging branch.
+
+The backup rehearsal design also has a documented compatibility defect: Supabase CLI v3.5.0 invokes dump tools with `--role postgres`, while its intended `bbk_backup_reader` preflight forbids postgres role membership and insists the current user stays strictly read-only. This is a fail-closed design finding, not a reason to grant postgres membership or bypass the guard.
+
+Do not dispatch, promote or provision this workflow until a revised export approach is proven with a strict least-privilege credential and the necessary scripts are available on the protected default branch. Production backup/restore evidence remains **NOT VERIFIED**; SQL activation remains **NO-GO**.
