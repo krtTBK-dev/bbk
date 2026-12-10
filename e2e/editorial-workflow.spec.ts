@@ -379,7 +379,8 @@ test('Chief Editor draft, edit, publish, retract, media upload, logout and persi
       found: Boolean(publicProbe),
       status: publicProbe?.status ?? null,
       publishedAt: publicProbe?.publishedAt ?? null,
-      titleMatches: publicProbe?.title === editedTitle,\n      hasPublicByline: publicArticlesPayload.articles?.some((item) => Boolean(item.reporterName?.trim())) ?? false,
+      titleMatches: publicProbe?.title === editedTitle,
+      hasPublicByline: publicArticlesPayload.articles?.some((item) => Boolean(item.reporterName?.trim())) ?? false,
       hasBody: typeof publicProbe?.body === 'string' && publicProbe.body.length > 0,
       bodyLength: typeof publicProbe?.body === 'string' ? publicProbe.body.length : null,
     }));
