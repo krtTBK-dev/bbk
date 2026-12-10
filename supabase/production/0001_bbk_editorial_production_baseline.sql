@@ -727,21 +727,19 @@ REVOKE ALL PRIVILEGES ON TABLE public.public_editorial_articles
 GRANT SELECT ON public.public_editorial_articles TO anon, authenticated;
 
 -- storage.objects is owned by Supabase's supabase_storage_admin role.
--- The project migration role cannot revoke that owner's grants or create its
--- policies. Do not mutate platform-owned ACLs here: anon may retain SQL DML
--- grants, but RLS is enabled and policy absence is default-deny. The supported
--- Supabase Dashboard > Storage > Policies UI must install these exact policies
--- after this migration creates public.is_bbk_chief_editor() and the bucket
--- (do not run CREATE POLICY as postgres):
---   newsroom_media_public_read: SELECT TO anon, authenticated;
---     USING (bucket_id = 'newsroom-media')
---   newsroom_media_chief_editor_insert: INSERT TO authenticated;
---     WITH CHECK (bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor())
---   newsroom_media_chief_editor_update: UPDATE TO authenticated;
---     USING and WITH CHECK both use the same bucket_id AND Chief Editor predicate
---   newsroom_media_chief_editor_delete: DELETE TO authenticated;
---     USING the same bucket_id AND Chief Editor predicate
--- Until that platform step, RLS denies all object writes (including anon).
+-- The project migration role must not alter that platform-owned ACL or create
+-- Storage policies inside this schema transaction. RLS remains enabled and
+-- default-deny until the operator installs the exact four policies from
+-- supabase/production/0001_storage_policies_dashboard.sql through:
+--   Supabase Dashboard -> Storage -> Policies -> storage.objects
+-- Required policy names and access boundary:
+--   bbk_newsroom_media_editor_select: SELECT TO authenticated; bucket + editor.
+--   bbk_newsroom_media_editor_insert: INSERT TO authenticated; bucket + editor + owner.
+--   bbk_newsroom_media_editor_update: UPDATE TO authenticated; bucket + editor in USING and WITH CHECK.
+--   bbk_newsroom_media_editor_delete: DELETE TO authenticated; bucket + editor.
+-- All use public.is_bbk_editor(); no anonymous Storage policy is authorized.
+-- Do not run CREATE POLICY as postgres or add a fifth policy. The server-only
+-- public.bbk_storage_policy_ready() RPC verifies the exact final policy set.
 DO $storage_platform_preflight$
 BEGIN
   IF NOT EXISTS (
@@ -799,9 +797,13 @@ WHERE b.id = 'newsroom-media';
 -- Reader-facing data is allowlisted in bbk_public_projection; public API views are SECURITY INVOKER
 -- over sanitized, non-exposed projection tables. SECURITY DEFINER trigger handlers
 -- have fixed search_path, postgres ownership, and no direct EXECUTE for API roles.
--- The six existing MVP security-definer RPCs remain as-is: five mutations call the
--- identity-bound is_bbk_chief_editor() gate; all six EXECUTE ACLs are authenticated-only.
--- Storage policies are managed separately through the Supabase Storage policy interface.
+-- The MVP functions and initial Chief-only policies below are superseded by
+-- the final RBAC and grant pass later in this baseline. Ordinary callable
+-- SECURITY DEFINER implementations are moved to non-exposed bbk_internal and
+-- replaced by SECURITY INVOKER wrappers with role-specific EXECUTE grants.
+-- Trigger-bound functions keep their original public OIDs and have direct
+-- API-role EXECUTE revoked; the audited ensure_rls event trigger remains intact.
+-- Storage policies are managed separately through the Supabase Dashboard.
 
 
 CREATE SCHEMA bbk_public_projection AUTHORIZATION postgres;
