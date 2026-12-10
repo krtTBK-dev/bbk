@@ -412,3 +412,28 @@ Commits:
 - Regression coverage for null/stale and real timestamps: `d34125d30e02b0ab9d32b8fd64a578414f9e3687`
 
 This remains a staging-only application/test change. No database write, migration or production resource change was made.
+
+
+### Follow-up — run #185: RPC response normalization and canonical Auth readback
+
+Run **48649360795** deployed the staging Worker successfully but the browser E2E failed again on two application-level assertions. The staging migration reconciliation and three acceptance identity provisions passed; live Auth/RBAC/RLS/Storage acceptance was skipped because the browser test failed.
+
+The article failure was narrower than the previous GET projection fix: `save_editorial_change` returns its JSONB payload directly, including the explicit `publishedAt: null` value created by PostgreSQL for an unpublished draft. The PUT route returned that RPC value without passing through the GET projection. The next UI edit therefore re-submitted `null` and was rejected by the intentionally strict validator.
+
+The profile test showed that Auth `PUT /auth/v1/user` returned HTTP 200 and an Auth `user_modified` event was recorded, but the browser still received the old display name on the retry. The previous verification used `auth.getUser()` on the request-scoped session client, which can expose a stale session snapshot. The profile API now verifies and reads the current user's canonical Auth row through the server-only Supabase Admin client, scoped to the already authenticated and active editor's user ID. The service-role client is used only for this single-user readback; the actual metadata mutation remains the signed-in user's `auth.updateUser()` call. The profile GET endpoint also reads the canonical Auth row, and the E2E now performs an independent GET readback immediately after the profile PUT.
+
+Staging-only source changes:
+- `lib/editorial/article-projection.ts`: added `toEditorialArticleRpcPayload`, which removes only `publishedAt: null` from RPC responses and rejects non-object RPC payloads. It does not relax the validator.
+- `app/api/editorial/articles/route.ts`: normalizes the RPC result before returning it to the editor UI.
+- `scripts/test-editorial-validation.mjs`: adds a regression test for the actual RPC draft response shape and verifies that the subsequent pending-review payload passes the strict validator.
+- `app/api/editorial/profile/route.ts`: reads the canonical Auth user row through the server-only Admin client for both GET and post-update verification; a mismatch remains a fail-closed 503.
+- `e2e/editorial-workflow.spec.ts`: independently GETs the profile after a successful PUT and asserts the persisted name matches.
+
+Commits on `bbk-mvp-staging`:
+- RPC response normalization: `a13aadb409259b1fd531cbdfd467c668deaa7db7`
+- Article PUT response normalization: `ef95331039183202520e98f74d2739cddc4a708d`
+- RPC response regression test: `21a27529905320ba52f13e2bd0a0f08c621258aa`
+- Canonical Auth readback for profile: `62e4d657924f831310f53c48f5b489c6f8ef0a1f`
+- Independent profile API readback assertion: `867e0b10c63ab972ed8019f5c388c4e830401bf1`
+
+The static/local rehearsal for final HEAD `867e0b10c63ab972ed8019f5c388c4e830401bf1` is running as workflow **48650765602**. It must complete successfully before another staging deploy-and-E2E run. No staging SQL, migration, grants, RLS or Storage policies were changed in this follow-up. Production branch `main` and production Supabase remain untouched; production remains **NO-GO**.
