@@ -6,6 +6,7 @@ import type { Article, EditorialReview } from '@/lib/types';
 import { validateArticleWrite } from '@/lib/editorial/validation';
 import { runEditorialRpc } from '@/lib/editorial/rpc';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
+import { publicFallbackArticles } from '@/lib/public-fallback';
 
 const publicColumns = 'id,slug,published_at,payload';
 const editorColumns = 'id,slug,status,published_at,payload,deleted_at';
@@ -19,6 +20,12 @@ export async function GET() {
       : supabase.from('public_editorial_articles').select(publicColumns).order('published_at', { ascending: false });
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: 'Tidak dapat memuat kandungan editorial.' }, { status: 503 });
+    if (!editor && (data ?? []).length === 0) {
+      return NextResponse.json(
+        { articles: publicFallbackArticles, source: 'public-snapshot-fallback' },
+        { headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
     const articles = (data ?? []).map((row: any) => {
       const article: Record<string, unknown> = {
         ...row.payload,
