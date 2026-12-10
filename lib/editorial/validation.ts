@@ -32,10 +32,7 @@ function validImageReference(value: unknown): value is string {
 }
 
 function validOptionalDate(value: unknown): boolean {
-  // SQL NULL is returned as JSON null for nullable date columns such as
-  // published_at. It means "not set", not a malformed timestamp.
-  return value === undefined || value === null
-    || (typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)));
+  return value === undefined || (typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)));
 }
 
 function validCalendarDate(value: unknown): value is string {
