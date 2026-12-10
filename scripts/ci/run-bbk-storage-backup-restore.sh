@@ -70,7 +70,7 @@ PY
 cleanup() {
   local status=$?
   set +e
-  if [[ "$local_started" == 'true' && -d "$BBK_LOCAL_PROJECT_DIR/supabase" ]]; then
+  if [[ -d "$BBK_LOCAL_PROJECT_DIR/supabase" ]]; then
     npx supabase --workdir "$BBK_LOCAL_PROJECT_DIR" stop --no-backup > "$LOCAL_DIR/stop.log" 2>&1
   fi
   rm -rf "$RAW_DIR" "$LOCAL_DIR" "$BBK_LOCAL_PROJECT_DIR"
@@ -211,6 +211,7 @@ if ! age --encrypt --recipient "$BBK_BACKUP_AGE_RECIPIENT" \
     --output "$CIPHERTEXT" "$ARCHIVE" > "$LOCAL_DIR/age-encrypt.log" 2>&1 \
     || [[ ! -s "$CIPHERTEXT" ]] \
     || ! head -c 21 "$CIPHERTEXT" | grep -q '^age-encryption.org/v1'; then
+  rm -f "$CIPHERTEXT" "$CIPHERTEXT.sha256"
   printf 'Media backup age encryption failed; ciphertext was not accepted.\n' >&2
   encryption_status='failed'
   exit 8
