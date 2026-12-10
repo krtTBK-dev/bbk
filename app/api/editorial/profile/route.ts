@@ -47,5 +47,19 @@ export async function PUT(request: Request) {
   if (!savedUser) {
     return NextResponse.json({ error: 'Pangkalan data profil Supabase gagal menyimpan perubahan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
-  return NextResponse.json({ profile: profilePayload(savedUser, auth.editor.role), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
+
+  // Auth's update response is not the final acceptance condition. Read the
+  // account back from Auth and return success only when the new name is visible.
+  const verification = await runEditorialRpc(() => auth.editor.supabase.auth.getUser());
+  const verifiedUser = verification.ok && verification.data && typeof verification.data === 'object' && 'user' in verification.data
+    ? (verification.data as { user?: Parameters<typeof profilePayload>[0] | null }).user ?? null
+    : null;
+  if (!verifiedUser || verifiedUser.user_metadata?.display_name !== displayName) {
+    return NextResponse.json({
+      error: 'Supabase Auth belum mengesahkan nama paparan baharu selepas simpanan.',
+      code: 'PROFILE_NOT_CONFIRMED',
+    }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  return NextResponse.json({ profile: profilePayload(verifiedUser, auth.editor.role), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }
