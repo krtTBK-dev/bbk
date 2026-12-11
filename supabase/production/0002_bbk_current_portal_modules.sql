@@ -216,6 +216,16 @@ REVOKE ALL ON FUNCTION public.bbk_update_assigned_assignment(text,text)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.bbk_update_assigned_assignment(text,text) TO authenticated;
 
+-- Service role is used only by the trusted backend and release preflight.
+-- Grant read access for schema verification; analytics intake also needs insert.
+GRANT SELECT ON TABLE
+  public.editorial_assignments,
+  public.editorial_analytics_events,
+  public.editorial_brand_settings,
+  public.editorial_calendar_events
+  TO service_role;
+GRANT INSERT ON TABLE public.editorial_analytics_events TO service_role;
+
 -- Supporting indexes for the foreign keys in the consolidated RBAC/outbox
 -- baseline. All are additive and safe when an equivalent index is present.
 CREATE INDEX IF NOT EXISTS editorial_auth_outbox_invitation_id_idx ON public.editorial_auth_outbox (invitation_id);

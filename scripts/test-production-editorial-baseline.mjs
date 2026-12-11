@@ -98,6 +98,11 @@ try {
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.editorial_analytics_events','SELECT')")).rows[0].has_table_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('authenticated','public.editorial_analytics_events','SELECT')")).rows[0].has_table_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('authenticated','public.editorial_assignments','SELECT')")).rows[0].has_table_privilege, true);
+  for (const table of ['editorial_assignments','editorial_analytics_events','editorial_brand_settings','editorial_calendar_events']) {
+    assert.equal((await db.query(`SELECT pg_catalog.has_table_privilege('service_role','public.${table}','SELECT')`)).rows[0].has_table_privilege, true, `service_role can verify the ${table} schema`);
+  }
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_analytics_events','INSERT')")).rows[0].has_table_privilege, true);
+
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.bbk_update_assigned_assignment(text,text)','EXECUTE')")).rows[0].has_function_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.bbk_update_assigned_assignment(text,text)','EXECUTE')")).rows[0].has_function_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('authenticated','public.editorial_complaints','SELECT')")).rows[0].has_table_privilege, true);
