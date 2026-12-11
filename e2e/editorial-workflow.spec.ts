@@ -314,3 +314,28 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     await siteContext.close();
   }
 });
+test('Public portal presents Buletin Bukit Kepayang and preserves BBK media identity', async ({ page }) => {
+  const response = await page.goto('/');
+  expect(response?.status()).toBe(200);
+
+  await expect(page).toHaveTitle('Buletin Bukit Kepayang');
+  await expect(page.locator('.masthead .wordmark-title')).toHaveText('BULETIN BUKIT KEPAYANG');
+  await expect(page.locator('.footer-wordmark')).toContainText('BULETIN');
+  await expect(page.locator('.footer-bottom')).toContainText('© ' + new Date().getFullYear() + ' Buletin Bukit Kepayang');
+
+  await expect(page.locator('.footer-brandmark-text strong')).toHaveText('BBK');
+  await expect(page.locator('.footer-brandmark-text small')).toHaveText('Media Rasmi KRT Taman Bukit Kepayang');
+  await expect(page.locator('.footer-bottom')).toContainText('BBK — Media Rasmi KRT Taman Bukit Kepayang');
+  await expect(page.locator('meta[property="og:site_name"]')).toHaveAttribute('content', 'Buletin Bukit Kepayang');
+
+  const manifestResponse = await page.request.get('/brand/site.webmanifest');
+  expect(manifestResponse.ok()).toBeTruthy();
+  const manifest = await manifestResponse.json();
+  expect(manifest.name).toBe('Buletin Bukit Kepayang');
+
+  await page.goto('/tentang-kami');
+  await expect(page.locator('.about-hero')).toContainText('Buletin Bukit Kepayang');
+  await expect(page.locator('.about-hero')).toContainText('BBK — Media Rasmi KRT Taman Bukit Kepayang');
+  await expect(page.locator('.brand-masthead-plate')).toContainText('BULETIN');
+  await expect(page.locator('.brand-card-organisation')).toContainText('BBK — Media Rasmi KRT Taman Bukit Kepayang');
+});
