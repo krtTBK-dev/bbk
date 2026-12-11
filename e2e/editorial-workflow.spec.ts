@@ -72,12 +72,14 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
   const page = await siteContext.newPage();
 
   async function signIn() {
+    console.info('[bbk-e2e] Opening editor login.');
     await page.goto(`${targetAppUrl.origin}/login`);
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
     await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
     await expect(page.getByText('Log masuk sebagai')).toBeVisible();
+    console.info('[bbk-e2e] Chief Editor session is active.');
   }
 
   try {
@@ -104,12 +106,14 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
       const responsePromise = module.endpoint
         ? page.waitForResponse((response) => response.url().includes(module.endpoint!) && response.request().method() === 'GET')
         : undefined;
+      console.info(`[bbk-e2e] Opening module: ${module.label}.`);
       await page.getByRole('button', { name: module.label, exact: true }).click();
       await expect(page.getByRole('heading', { level: 1, name: module.label, exact: true })).toBeVisible();
       if (responsePromise) {
         const response = await responsePromise;
         expect(response.ok(), `${module.label} API returned HTTP ${response.status()}`).toBeTruthy();
       }
+      console.info(`[bbk-e2e] Module passed: ${module.label}.`);
     }
 
     // Upload one image to the newsroom media library.
@@ -130,6 +134,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     expect(uploadResult.asset.storagePath).toContain('editorial/');
     expect((await page.request.get(uploadResult.asset.url)).ok()).toBeTruthy();
     await expect(page.getByText(mediaName)).toBeVisible();
+    console.info('[bbk-e2e] Media upload passed.');
 
     // Create a news draft and attach the uploaded image before submitting it.
     await page.getByRole('button', { name: 'Publication Manager', exact: true }).click();
@@ -146,6 +151,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     const articleSlug = draftResult.article?.slug;
     expect(articleSlug).toBeTruthy();
     await expect(page.getByText('Draf disimpan dalam pangkalan data editorial.')).toBeVisible();
+    console.info('[bbk-e2e] Article draft passed.');
 
     const draftRow = page.locator('.publication-row').filter({ hasText: title });
     await draftRow.getByRole('button', { name: 'Sunting' }).click();
@@ -164,6 +170,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     ).toBeTruthy();
     expect(submittedBody.article?.status).toBe('pending_review');
     await expect(page.getByText('Artikel disimpan dalam pangkalan data editorial dan dihantar ke barisan semakan.')).toBeVisible();
+    console.info('[bbk-e2e] Submission to editorial review passed.');
 
     // Re-authenticate and approve the submitted article.
     await page.getByRole('button', { name: 'Log keluar' }).click();
@@ -176,9 +183,10 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
       response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Luluskan', exact: true }).click();
     expect((await approval).ok()).toBeTruthy();
+    console.info('[bbk-e2e] Editorial approval passed.');
 
     // Publish the approved news story.
-    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
+    await page.getByRole('button', { name: 'Publication Manager', exact: true }).click();
     const publicationRow = page.locator('.publication-row').filter({ hasText: title });
     await publicationRow.getByRole('button', { name: 'Terbit' }).click();
     const publishDialog = page.getByRole('dialog');
@@ -188,6 +196,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     await publishDialog.getByRole('button', { name: 'Terbitkan sekarang' }).click();
     expect((await publish).ok()).toBeTruthy();
     await expect(page.getByText('Artikel diterbitkan dalam pangkalan data editorial.')).toBeVisible();
+    console.info('[bbk-e2e] Article publication passed.');
 
     // Verify the public listing, article page and uploaded hero image as an anonymous reader.
     const anonymous = await browser.newContext({ baseURL: targetAppUrl.origin });
@@ -200,6 +209,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
       const heroImage = anonymousPage.locator('.article-hero img');
       await expect(heroImage).toBeVisible();
       await expect(heroImage).toHaveAttribute('src', uploadResult.asset.url);
+      console.info('[bbk-e2e] Anonymous public article and image read passed.');
     } finally {
       await anonymous.close();
     }
