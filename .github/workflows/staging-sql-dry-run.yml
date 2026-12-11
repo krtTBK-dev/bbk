@@ -85,6 +85,7 @@ jobs:
           cp supabase/staging/20261211004602_bbk_journalist_assignment_status.sql "$workdir/supabase/migrations/20261211004602_bbk_journalist_assignment_status.sql"
           cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
           cp supabase/staging/20261211035000_bbk_identity_upsert_select.sql "$workdir/supabase/migrations/20261211035000_bbk_identity_upsert_select.sql"
+          cp supabase/staging/20261211035500_bbk_identity_upsert_update.sql "$workdir/supabase/migrations/20261211035500_bbk_identity_upsert_update.sql"
           # Deliberately no db push --yes: this workflow must remain read-only.
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
           echo 'PASS: remote migration dry-run completed; no database writes were requested.'
