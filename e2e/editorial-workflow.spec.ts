@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from './fixtures';
+import { DEFAULT_IDENTITY, type IdentityConfig } from '../lib/site-identity';
 
 const productionProjectRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -114,6 +115,69 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
         expect(response.ok(), `${module.label} API returned HTTP ${response.status()}`).toBeTruthy();
       }
       console.info(`[bbk-e2e] Module passed: ${module.label}.`);
+    }
+
+    // Exercise Header & Identiti Laman as a real editor action, then verify the anonymous reader view.
+    const identityRead = await page.request.get(`${targetAppUrl.origin}/api/editorial/site-identity`);
+    expect(identityRead.ok(), `Site identity GET returned HTTP ${identityRead.status()}`).toBeTruthy();
+    const identitySnapshot = await identityRead.json() as {
+      draft: IdentityConfig | null;
+      published: IdentityConfig | null;
+    };
+    const formIdentity = identitySnapshot.draft ?? identitySnapshot.published ?? DEFAULT_IDENTITY;
+    const restoreDraft = structuredClone(identitySnapshot.draft ?? formIdentity);
+    const restorePublished = structuredClone(identitySnapshot.published ?? formIdentity);
+    const editedIdentity = structuredClone(formIdentity);
+    editedIdentity.banner.visible = true;
+    editedIdentity.banner.opacity = editedIdentity.banner.opacity === 97 ? 96 : 97;
+
+    try {
+      await page.getByRole('button', { name: 'Header & Identiti Laman', exact: true }).click();
+      await expect(page.getByLabel('Kelegapan banner (%)')).toHaveValue(String(formIdentity.banner.opacity));
+      await page.getByLabel('Kelegapan banner (%)').fill(String(editedIdentity.banner.opacity));
+      await page.getByLabel('Paparkan banner').check();
+
+      const identityPublish = page.waitForResponse((response) =>
+        response.url().includes('/api/editorial/site-identity') && response.request().method() === 'PUT');
+      await page.getByRole('button', { name: 'Terbitkan identiti', exact: true }).click();
+      const identityPublishResponse = await identityPublish;
+      const identityPublishBody = await identityPublishResponse.json().catch(() => ({})) as {
+        published?: IdentityConfig;
+        error?: string;
+      };
+      expect(identityPublishResponse.ok(),
+        `Identity publish returned HTTP ${identityPublishResponse.status()}: ${identityPublishBody.error ?? ''}`,
+      ).toBeTruthy();
+      expect(identityPublishBody.published?.banner.opacity).toBe(editedIdentity.banner.opacity);
+      await expect(page.getByText('Identiti baharu diterbitkan kepada pembaca.')).toBeVisible();
+
+      const identityReader = await browser.newContext({ baseURL: targetAppUrl.origin });
+      try {
+        const publicIdentityResponse = await identityReader.request.get('/api/public/site-identity');
+        expect(publicIdentityResponse.ok()).toBeTruthy();
+        const publicIdentity = await publicIdentityResponse.json() as { config: IdentityConfig };
+        expect(publicIdentity.config.banner.opacity).toBe(editedIdentity.banner.opacity);
+
+        const identityReaderPage = await identityReader.newPage();
+        await identityReaderPage.goto(targetAppUrl.origin);
+        await expect(identityReaderPage.locator('.masthead-art'))
+          .toHaveCSS('opacity', String(editedIdentity.banner.opacity / 100));
+      } finally {
+        await identityReader.close();
+      }
+      console.info('[bbk-e2e] Header & identity edit, publish and anonymous reader rendering passed.');
+    } finally {
+      // Restore the original draft and published identity after this staging-only test.
+      const restorePublishedResponse = await page.request.put(
+        `${targetAppUrl.origin}/api/editorial/site-identity`,
+        { data: { config: restorePublished, publish: true } },
+      );
+      expect(restorePublishedResponse.ok(), 'Original published site identity could not be restored.').toBeTruthy();
+      const restoreDraftResponse = await page.request.put(
+        `${targetAppUrl.origin}/api/editorial/site-identity`,
+        { data: { config: restoreDraft, publish: false } },
+      );
+      expect(restoreDraftResponse.ok(), 'Original site identity draft could not be restored.').toBeTruthy();
     }
 
     // Upload one image to the newsroom media library.
