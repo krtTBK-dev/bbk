@@ -16,7 +16,7 @@ export const STATUS_LABEL: Record<CalendarEventStatus, string> = {
 };
 
 /** Sumber rekod: dicipta editor atau dijana daripada artikel. */
-export type CalendarEventSource = 'artikel' | 'seed';
+export type CalendarEventSource = 'artikel' | 'seed' | 'editor';
 
 /** Jenis tarikh — membezakan tarikh kejadian daripada tarikh penerbitan. */
 export type CalendarDateKind =
