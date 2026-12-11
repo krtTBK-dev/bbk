@@ -39,7 +39,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     : publicFallbackArticles.find((item) => item.slug === slug) ?? null;
   if (!article) return {
     title: 'Laporan Komuniti',
-    description: 'Laporan komuniti Berita Bukit Kepayang.',
+    description: 'Laporan komuniti Buletin Bukit Kepayang.',
     robots: { index: false, follow: false },
   };
   return {
