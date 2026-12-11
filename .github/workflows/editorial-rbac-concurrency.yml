@@ -67,6 +67,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Ubuntu hosted images may contain an unrelated Microsoft package feed
+          # that intermittently returns 403 and blocks apt-get update. Disable only
+          # that optional feed on this ephemeral runner.
+          for source in /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources; do
+            if [[ -f "$source" ]]; then
+              sudo mv "$source" "${source}.disabled"
+            fi
+          done
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends postgresql-client
           psql --version
