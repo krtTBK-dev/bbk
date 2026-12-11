@@ -84,6 +84,34 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     // Editor login.
     await signIn();
 
+    // Verify that all 13 agreed newsroom modules open under the Chief Editor session.
+    const modules: Array<{ label: string; endpoint?: string }> = [
+      { label: 'Newsroom Overview' },
+      { label: 'Assignment Desk', endpoint: '/api/editorial/assignments' },
+      { label: 'Editorial Review' },
+      { label: 'Homepage Visual Manager', endpoint: '/api/editorial/homepage-layout' },
+      { label: 'Header & Identiti Laman', endpoint: '/api/editorial/site-identity' },
+      { label: 'Kalendar Komuniti', endpoint: '/api/editorial/calendar' },
+      { label: 'Publication Manager' },
+      { label: 'Media Library' },
+      { label: 'Pengumuman Penting' },
+      { label: 'Analytics', endpoint: '/api/analytics' },
+      { label: 'Peti Mesej', endpoint: '/api/editorial/inbox' },
+      { label: 'Pengurusan Pengguna', endpoint: '/api/editorial/team' },
+      { label: 'Tetapan & Organisasi' },
+    ];
+    for (const module of modules) {
+      const responsePromise = module.endpoint
+        ? page.waitForResponse((response) => response.url().includes(module.endpoint!) && response.request().method() === 'GET')
+        : undefined;
+      await page.getByRole('button', { name: module.label, exact: true }).click();
+      await expect(page.getByRole('heading', { level: 1, name: module.label, exact: true })).toBeVisible();
+      if (responsePromise) {
+        const response = await responsePromise;
+        expect(response.ok(), `${module.label} API returned HTTP ${response.status()}`).toBeTruthy();
+      }
+    }
+
     // Upload one image to the newsroom media library.
     await page.getByRole('button', { name: 'Media Library', exact: true }).click();
     await page.getByRole('button', { name: 'Tambah media' }).click();
