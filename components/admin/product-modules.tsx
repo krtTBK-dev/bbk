@@ -1,0 +1,224 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNewsroom } from '@/context/newsroom';
+import { DEFAULT_IDENTITY, FONT_PILIHAN, identityStyle, type IdentityConfig } from '@/lib/site-identity';
+
+type TeamRole = { user_id: string; role: string; status: string };
+type TeamProfile = { user_id: string; full_name: string };
+type Assignment = {
+  id: string; title: string; reporterId: string; reporterName?: string; category: string;
+  location: string; coverageDate: string; instructions: string; priority: 'normal'|'high'|'urgent';
+  status: string; createdAt: string; updatedAt: string;
+};
+type CalendarEvent = {
+  id: string; title: string; description: string; starts_at: string; ends_at: string|null;
+  location: string; category: string; status: 'draft'|'published'|'cancelled';
+};
+type InboxMessage = {
+  id: string; reference_number: string; name: string; contact: string; subject: string;
+  message: string; status: 'open'|'reviewing'|'resolved'; created_at: string;
+};
+type Communication = {
+  id: string; complaint_id: string; event_type: string; visibility: string; body: string;
+  actor_role: string; created_at: string;
+};
+async function jsonRequest(url: string, init?: RequestInit) {
+  const response = await fetch(url, { cache: 'no-store', ...init });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Permintaan gagal. Data tidak disimpan.');
+  return data;
+}
+function feedbackError(error: unknown) { return error instanceof Error ? error.message : 'Backend tidak mengesahkan tindakan.'; }
+
+export function AssignmentDesk() {
+  const { categories } = useNewsroom();
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+  const [roles, setRoles] = useState<TeamRole[]>([]);
+  const [profiles, setProfiles] = useState<TeamProfile[]>([]);
+  const [form, setForm] = useState({ title: '', reporterId: '', category: categories[0]?.slug ?? 'berita-komuniti', location: '', coverageDate: new Date().toISOString().slice(0,10), instructions: '', priority: 'normal' as 'normal'|'high'|'urgent' });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const refresh = useCallback(async () => {
+    const [a,t] = await Promise.all([jsonRequest('/api/editorial/assignments'), jsonRequest('/api/editorial/team')]);
+    setAssignments(a.assignments ?? []); setRoles(t.roles ?? []); setProfiles(t.profiles ?? []);
+  }, []);
+  useEffect(() => { let active = true; refresh().catch((e) => { if(active) setError(feedbackError(e)); }).finally(() => { if(active) setLoading(false); }); return () => { active = false; }; }, [refresh]);
+  const journalists = roles.filter((r) => r.role === 'journalist' && r.status === 'active');
+  const displayName = (id: string) => profiles.find((p) => p.user_id === id)?.full_name ?? id;
+  async function create(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('');
+    try {
+      await jsonRequest('/api/editorial/assignments', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(form) });
+      setForm((v) => ({ ...v, title:'', location:'', instructions:'' }));
+      await refresh(); setNotice('Tugasan berjaya disimpan dalam Supabase.');
+    } catch(e) { setError(feedbackError(e)); } finally { setBusy(false); }
+  }
+  async function setStatus(id: string, status: string) {
+    setBusy(true); setError(''); setNotice('');
+    try { await jsonRequest('/api/editorial/assignments', { method:'PATCH', headers:{'content-type':'application/json'}, body:JSON.stringify({id,status}) }); await refresh(); setNotice('Status tugasan dikemas kini.'); }
+    catch(e) { setError(feedbackError(e)); } finally { setBusy(false); }
+  }
+  return <div className="admin-module-stack">
+    <section className="admin-panel">
+      <div className="admin-panel-head"><div><h2>Agihan tugasan liputan</h2><p>Setiap tugasan dipautkan kepada akaun wartawan aktif dan disimpan dalam pangkalan data.</p></div></div>
+      <form className="settings-page" onSubmit={create}>
+        <label>Tajuk tugasan<input required maxLength={180} value={form.title} onChange={(e)=>setForm({...form,title:e.target.value})}/></label>
+        <label>Wartawan bertugas<select required value={form.reporterId} onChange={(e)=>setForm({...form,reporterId:e.target.value})}><option value="">Pilih wartawan aktif</option>{journalists.map((r)=><option key={r.user_id} value={r.user_id}>{displayName(r.user_id)}</option>)}</select></label>
+        <label>Kategori<select value={form.category} onChange={(e)=>setForm({...form,category:e.target.value})}>{categories.filter((c)=>c.active!==false).map((c)=><option key={c.slug} value={c.slug}>{c.name}</option>)}</select></label>
+        <label>Lokasi liputan<input required maxLength={240} value={form.location} onChange={(e)=>setForm({...form,location:e.target.value})}/></label>
+        <label>Tarikh liputan<input type="date" required value={form.coverageDate} onChange={(e)=>setForm({...form,coverageDate:e.target.value})}/></label>
+        <label>Keutamaan<select value={form.priority} onChange={(e)=>setForm({...form,priority:e.target.value as typeof form.priority})}><option value="normal">Biasa</option><option value="high">Tinggi</option><option value="urgent">Segera</option></select></label>
+        <label>Arahan editor<textarea rows={3} maxLength={4000} value={form.instructions} onChange={(e)=>setForm({...form,instructions:e.target.value})}/></label>
+        <button className="button admin-primary-button" disabled={busy || journalists.length===0} type="submit">{busy?'Menyimpan…':'Agihkan tugasan'}</button>
+        {journalists.length===0 && <p className="settings-footnote">Tiada wartawan aktif. Luluskan akaun wartawan melalui Pengurusan Pengguna dahulu.</p>}
+      </form>
+      {error && <p className="form-inline-error" role="alert">{error}</p>}{notice && <p className="form-inline-success" role="status">{notice}</p>}
+    </section>
+    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Senarai tugasan</h2><p>{assignments.length} tugasan · data disegerakkan dengan Supabase</p></div><button className="button admin-secondary-button" type="button" onClick={()=>void refresh()}>Muat semula</button></div>
+      {loading ? <p>Memuatkan tugasan…</p> : assignments.length===0 ? <p className="admin-empty-small">Belum ada tugasan. Cipta tugasan pertama di atas.</p> :
+      <div className="admin-panel-list">{assignments.map((a)=><article className="team-member-row" key={a.id}><div><strong>{a.title}</strong><p>{a.reporterName || displayName(a.reporterId)} · {a.location} · {a.coverageDate}</p><small>{a.priority.toUpperCase()} · {a.category}</small></div><select aria-label={'Status '+a.title} disabled={busy} value={a.status} onChange={(e)=>void setStatus(a.id,e.target.value)}>{[['new','Baharu'],['in_coverage','Dalam liputan'],['submitted','Dihantar'],['pending_review','Menunggu semakan'],['revision','Pembetulan'],['approved','Diluluskan'],['completed','Selesai'],['cancelled','Dibatalkan']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></article>)}</div>}
+    </section>
+  </div>;
+}
+
+type Section = { id: string; title: string; type: 'lead'|'latest'|'editor_picks'|'category'|'community'; enabled: boolean; category?: string };
+const DEFAULT_SECTIONS: Section[] = [
+  { id:'lead', title:'Berita utama', type:'lead', enabled:true },
+  { id:'latest', title:'Berita terkini', type:'latest', enabled:true },
+  { id:'editor-picks', title:'Pilihan editor', type:'editor_picks', enabled:true },
+  { id:'community', title:'Suara komuniti', type:'community', enabled:true },
+];
+export function HomepageVisualManager() {
+  const { articles, categories, updateArticle } = useNewsroom();
+  const [sections,setSections]=useState<Section[]>(DEFAULT_SECTIONS);
+  const [loading,setLoading]=useState(true), [busy,setBusy]=useState(false);
+  const [error,setError]=useState(''), [notice,setNotice]=useState('');
+  const [newTitle,setNewTitle]=useState(''); const [newType,setNewType]=useState<Section['type']>('category'); const [newCategory,setNewCategory]=useState(categories[0]?.slug??'');
+  const [published,setPublished]=useState<Section[]>([]);
+  useEffect(()=>{let live=true;jsonRequest('/api/editorial/homepage-layout').then((d)=>{if(!live)return;const sections=d.draft?.sections;if(Array.isArray(sections))setSections(sections as Section[]);setPublished(Array.isArray(d.published?.sections)?d.published.sections:[]);}).catch((e)=>{if(live)setError(feedbackError(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[]);
+  function move(index:number,delta:number){const target=index+delta;if(target<0||target>=sections.length)return;const next=[...sections];[next[index],next[target]]=[next[target],next[index]];setSections(next);}
+  function addSection(){const title=newTitle.trim();if(!title)return;setSections((s)=>[...s,{id:'section-'+crypto.randomUUID().slice(0,8),title,type:newType,enabled:true,...(newType==='category'?{category:newCategory}:{})}]);setNewTitle('');}
+  async function save(publish:boolean){setBusy(true);setError('');setNotice('');try{await jsonRequest('/api/editorial/homepage-layout',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({sections,publish})});if(publish)setPublished(sections);setNotice(publish?'Susun atur diterbitkan.':'Draf susun atur disimpan.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
+  async function toggleArticle(articleId:string,field:'lead'|'editorPick',value:boolean){setBusy(true);setError('');try{if(!await updateArticle(articleId,{[field]:value},'Penempatan homepage dikemas kini oleh Ketua Editor.'))throw new Error('Artikel gagal disimpan.');setNotice('Penempatan artikel disimpan.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
+  const featured=articles.filter((a)=>a.status==='published').sort((a,b)=>new Date(b.publishedAt??b.updatedAt).getTime()-new Date(a.publishedAt??a.updatedAt).getTime());
+  return <div className="admin-module-stack">
+    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Susun atur muka hadapan</h2><p>Susun bahagian, simpan draf dan terbitkan konfigurasi untuk pembaca.</p></div></div>
+      {loading?<p>Memuatkan susun atur…</p>:<div className="admin-panel-list">{sections.map((s,i)=><article className="team-member-row" key={s.id}><div><strong>{s.title}</strong><p>{s.type.replaceAll('_',' ')}{s.category?' · '+(categories.find(c=>c.slug===s.category)?.name??s.category):''}</p><small>{published.some(p=>p.id===s.id)?'Telah diterbitkan':'Draf'}</small></div><div className="team-member-actions"><button className="button admin-secondary-button" type="button" disabled={i===0||busy} onClick={()=>move(i,-1)}>↑</button><button className="button admin-secondary-button" type="button" disabled={i===sections.length-1||busy} onClick={()=>move(i,1)}>↓</button><button className="button admin-secondary-button" type="button" onClick={()=>setSections(v=>v.map(x=>x.id===s.id?{...x,enabled:!x.enabled}:x))}>{s.enabled?'Sembunyi':'Aktifkan'}</button><button className="button review-reject-button" type="button" onClick={()=>setSections(v=>v.filter(x=>x.id!==s.id))}>Buang</button></div></article>)}</div>}
+      <div className="settings-page"><label>Tambah bahagian<input value={newTitle} maxLength={80} onChange={e=>setNewTitle(e.target.value)} placeholder="Contoh: Aktiviti Taman"/></label><label>Jenis bahagian<select value={newType} onChange={e=>setNewType(e.target.value as Section['type'])}>{[['lead','Berita utama'],['latest','Terkini'],['editor_picks','Pilihan editor'],['category','Kategori'],['community','Komuniti']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>{newType==='category'&&<label>Kategori<select value={newCategory} onChange={e=>setNewCategory(e.target.value)}>{categories.map(c=><option key={c.slug} value={c.slug}>{c.name}</option>)}</select></label>}<button className="button admin-secondary-button" type="button" onClick={addSection}>Tambah bahagian</button></div>
+      <div className="team-member-actions"><button className="button admin-secondary-button" disabled={busy} onClick={()=>void save(false)}>Simpan draf</button><button className="button admin-primary-button" disabled={busy} onClick={()=>void save(true)}>Terbitkan susun atur</button></div>
+      {error&&<p className="form-inline-error" role="alert">{error}</p>}{notice&&<p className="form-inline-success" role="status">{notice}</p>}
+    </section>
+    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Penempatan berita utama</h2><p>Kawalan terus ke atas artikel yang boleh diketengahkan di halaman utama.</p></div></div>
+      <div className="admin-panel-list">{featured.slice(0,80).map(a=><article className="team-member-row" key={a.id}><div><strong>{a.title}</strong><p>{a.category} · {a.reporterName}</p></div><div className="team-member-actions"><label className="toggle-field"><input type="checkbox" checked={a.lead} disabled={busy} onChange={e=>void toggleArticle(a.id,'lead',e.target.checked)}/><span>Utama</span></label><label className="toggle-field"><input type="checkbox" checked={a.editorPick} disabled={busy} onChange={e=>void toggleArticle(a.id,'editorPick',e.target.checked)}/><span>Pilihan editor</span></label></div></article>)}</div>
+    </section>
+  </div>;
+}
+
+export function CommunityCalendar() {
+  const { categories } = useNewsroom();
+  const [events,setEvents]=useState<CalendarEvent[]>([]);
+  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
+  const [error,setError]=useState(''),[notice,setNotice]=useState('');
+  const [form,setForm]=useState({title:'',description:'',startsAt:new Date(Date.now()+86400000).toISOString().slice(0,16),endsAt:'',location:'',category:categories[0]?.slug??'berita-komuniti'});
+  const refresh=useCallback(async()=>{const d=await jsonRequest('/api/editorial/calendar');setEvents(d.events??[]);},[]);
+  useEffect(()=>{let live=true;refresh().catch(e=>{if(live)setError(feedbackError(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[refresh]);
+  async function create(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await jsonRequest('/api/editorial/calendar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...form,startsAt:new Date(form.startsAt).toISOString(),endsAt:form.endsAt?new Date(form.endsAt).toISOString():null})});setForm(v=>({...v,title:'',description:'',location:''}));await refresh();setNotice('Acara disimpan sebagai draf. Terbitkan apabila butiran telah disahkan.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
+  async function setStatus(id:string,status:string){setBusy(true);setError('');try{await jsonRequest('/api/editorial/calendar',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({id,status})});await refresh();setNotice(status==='published'?'Acara diterbitkan kepada pembaca.':'Status acara dikemas kini.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
+  const ordered=[...events].sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
+  return <div className="admin-module-stack">
+    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Daftar acara komuniti</h2><p>Acara disimpan berasingan daripada tugasan wartawan. Draf tidak dipaparkan kepada pembaca.</p></div></div>
+      <form className="settings-page" onSubmit={create}>
+        <label>Nama acara<input required maxLength={180} value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></label>
+        <label>Penerangan<textarea rows={3} maxLength={4000} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label>
+        <label>Tarikh dan masa mula<input type="datetime-local" required value={form.startsAt} onChange={e=>setForm({...form,startsAt:e.target.value})}/></label>
+        <label>Tarikh dan masa tamat<input type="datetime-local" value={form.endsAt} onChange={e=>setForm({...form,endsAt:e.target.value})}/></label>
+        <label>Lokasi<input maxLength={240} value={form.location} onChange={e=>setForm({...form,location:e.target.value})}/></label>
+        <label>Kategori<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{categories.map(c=><option key={c.slug} value={c.slug}>{c.name}</option>)}</select></label>
+        <button className="button admin-primary-button" disabled={busy} type="submit">Simpan acara</button>
+      </form>
+      {error&&<p className="form-inline-error" role="alert">{error}</p>}{notice&&<p className="form-inline-success" role="status">{notice}</p>}
+    </section>
+    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Jadual komuniti</h2><p>{events.length} acara berdaftar · susunan kronologi</p></div><button className="button admin-secondary-button" onClick={()=>void refresh()}>Muat semula</button></div>
+      {loading?<p>Memuatkan acara…</p>:ordered.length===0?<p className="admin-empty-small">Belum ada acara komuniti.</p>:<div className="admin-panel-list">{ordered.map(ev=><article className="team-member-row" key={ev.id}><div><strong>{ev.title}</strong><p>{new Date(ev.starts_at).toLocaleString('ms-MY')} · {ev.location||'Lokasi belum ditetapkan'}</p><small>{ev.category} · {ev.status}</small></div><select disabled={busy} value={ev.status} onChange={e=>void setStatus(ev.id,e.target.value)}><option value="draft">Draf</option><option value="published">Terbitkan</option><option value="cancelled">Batal</option></select></article>)}</div>}
+    </section>
+  </div>;
+}
+
+export function HeaderIdentityManager() {
+  const [config,setConfig]=useState<IdentityConfig>(DEFAULT_IDENTITY);
+  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
+  const [error,setError]=useState(''),[notice,setNotice]=useState('');
+  useEffect(()=>{let live=true;jsonRequest('/api/editorial/site-identity').then(d=>{if(live&&d.draft)setConfig(d.draft as IdentityConfig);else if(live&&d.published)setConfig(d.published as IdentityConfig);}).catch(e=>{if(live)setError(feedbackError(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[]);
+  function patch<K extends keyof IdentityConfig>(section:K, value:Partial<IdentityConfig[K]>) {
+    setConfig(current=>({...current,[section]:{...current[section],...value}} as IdentityConfig));
+  }
+  async function save(publish:boolean){setBusy(true);setError('');setNotice('');try{await jsonRequest('/api/editorial/site-identity',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({config,publish})});setNotice(publish?'Identiti baharu diterbitkan kepada pembaca.':'Draf identiti disimpan; paparan pembaca belum berubah.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
+  return <div className="admin-module-stack">
+    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Kawalan masthead BBK</h2><p>Ubah logo, artwork banner, tipografi dan paparan slogan. Simpan draf dahulu atau terbitkan.</p></div></div>
+      {loading?<p>Memuatkan identiti…</p>:<>
+        <div className="settings-page">
+          <label>Fail logo / URL HTTPS<input value={config.logo.src} onChange={e=>patch('logo',{src:e.target.value,fileName:e.target.value.split('/').pop()||'logo'})}/></label>
+          <label>Tinggi logo desktop (px)<input type="number" min="24" max="180" value={config.logo.heightDesktop} onChange={e=>patch('logo',{heightDesktop:Number(e.target.value)})}/></label>
+          <label>Tinggi logo mudah alih (px)<input type="number" min="20" max="120" value={config.logo.heightMobile} onChange={e=>patch('logo',{heightMobile:Number(e.target.value)})}/></label>
+          <label>Artwork banner / URL HTTPS<input value={config.banner.src} onChange={e=>patch('banner',{src:e.target.value,fileName:e.target.value.split('/').pop()||'banner'})}/></label>
+          <label>Fokus imej mendatar (%)<input type="number" min="0" max="100" value={config.banner.focusX} onChange={e=>patch('banner',{focusX:Number(e.target.value)})}/></label>
+          <label>Fokus imej menegak (%)<input type="number" min="0" max="100" value={config.banner.focusY} onChange={e=>patch('banner',{focusY:Number(e.target.value)})}/></label>
+          <label>Saiz masthead desktop (rem)<input type="number" min="1" max="5" step="0.05" value={config.masthead.sizeDesktop} onChange={e=>patch('masthead',{sizeDesktop:Number(e.target.value)})}/></label>
+          <label>Warna masthead<input type="color" value={config.masthead.color} onChange={e=>patch('masthead',{color:e.target.value})}/></label>
+          <label>Jenis fon<select value={config.masthead.fontFamily} onChange={e=>patch('masthead',{fontFamily:e.target.value as IdentityConfig['masthead']['fontFamily']})}>{FONT_PILIHAN.map(f=><option key={f.value} value={f.value}>{f.label}</option>)}</select></label>
+          <label>Penjajaran<select value={config.masthead.align} onChange={e=>patch('masthead',{align:e.target.value as 'left'|'center'})}><option value="left">Kiri</option><option value="center">Tengah</option></select></label>
+          <label className="toggle-field"><input type="checkbox" checked={config.logo.visible} onChange={e=>patch('logo',{visible:e.target.checked})}/><span>Paparkan logo</span></label>
+          <label className="toggle-field"><input type="checkbox" checked={config.banner.visible} onChange={e=>patch('banner',{visible:e.target.checked})}/><span>Paparkan banner</span></label>
+          <label className="toggle-field"><input type="checkbox" checked={config.slogan.visible} onChange={e=>patch('slogan',{visible:e.target.checked})}/><span>Paparkan slogan</span></label>
+        </div>
+        <div className="admin-panel" style={identityStyle(config)}><div className="admin-panel-head"><div><h3>Pratonton gaya masthead</h3><p>Pratonton tipografi dan warna semasa.</p></div></div><div style={{padding:20,background:'#f4f5f1',color:config.masthead.color,textAlign:config.masthead.align,fontSize:config.masthead.sizeDesktop+'rem',fontWeight:config.masthead.weight}}>{config.masthead.align==='center'?'BERITA BUKIT KEPAYANG':'BERITA BUKIT KEPAYANG'}</div></div>
+        <div className="team-member-actions"><button type="button" className="button admin-secondary-button" disabled={busy} onClick={()=>void save(false)}>Simpan draf</button><button type="button" className="button admin-primary-button" disabled={busy} onClick={()=>void save(true)}>Terbitkan identiti</button></div>
+      </>}
+      {error&&<p className="form-inline-error" role="alert">{error}</p>}{notice&&<p className="form-inline-success" role="status">{notice}</p>}
+    </section>
+  </div>;
+}
+
+export function AnalyticsDashboard() {
+  const [data,setData]=useState<{pageViews:number;articleViews:number;shares:number;topPages:Array<{path:string;views:number}>;topArticles:Array<{slug:string;views:number}>;dailyViews:Array<{date:string;views:number}>}>();
+  const [error,setError]=useState(''),[loading,setLoading]=useState(true);
+  const refresh=useCallback(()=>jsonRequest('/api/analytics').then(setData).catch(e=>setError(feedbackError(e))).finally(()=>setLoading(false)),[]);
+  useEffect(()=>{void refresh();},[refresh]);
+  return <div className="admin-module-stack">
+    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Prestasi pembaca</h2><p>30 hari terkini · berdasarkan paparan halaman yang direkodkan tanpa nama atau alamat IP.</p></div><button className="button admin-secondary-button" onClick={()=>void refresh()}>Muat semula</button></div>
+      {loading?<p>Memuatkan statistik…</p>:data?<><div className="admin-stat-grid"><div className="admin-stat-card green"><div><span>Paparan halaman</span><strong>{data.pageViews.toLocaleString('ms-MY')}</strong><small>Rekod 30 hari</small></div></div><div className="admin-stat-card slate"><div><span>Paparan artikel</span><strong>{data.articleViews.toLocaleString('ms-MY')}</strong><small>Halaman artikel</small></div></div><div className="admin-stat-card gold"><div><span>Perkongsian</span><strong>{data.shares.toLocaleString('ms-MY')}</strong><small>Event yang direkodkan</small></div></div></div>
+      <div className="overview-secondary-grid"><section className="admin-panel"><h3>Halaman paling banyak dibaca</h3>{data.topPages.map(p=><div className="mini-message" key={p.path}><strong>{p.path}</strong><span>{p.views} paparan</span></div>)}{!data.topPages.length&&<p className="admin-empty-small">Belum ada data bacaan.</p>}</section><section className="admin-panel"><h3>Artikel paling popular</h3>{data.topArticles.map(a=><div className="mini-message" key={a.slug}><strong>{a.slug}</strong><span>{a.views} paparan artikel</span></div>)}{!data.topArticles.length&&<p className="admin-empty-small">Belum ada data artikel.</p>}</section></div>
+      <section className="admin-panel"><h3>Trend paparan harian</h3>{data.dailyViews.map(d=><div className="mini-message" key={d.date}><strong>{d.date}</strong><span>{d.views} paparan</span></div>)}</section></>:null}
+      {error&&<p className="form-inline-error" role="alert">{error}</p>}
+    </section>
+  </div>;
+}
+
+export function InboxManager() {
+  const [messages,setMessages]=useState<InboxMessage[]>([]);
+  const [communications,setCommunications]=useState<Communication[]>([]);
+  const [selected,setSelected]=useState('');
+  const [status,setStatus]=useState<'open'|'reviewing'|'resolved'>('open');
+  const [eventType,setEventType]=useState<'internal_note'|'public_reply'|'status_change'>('internal_note');
+  const [note,setNote]=useState('');
+  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
+  const [error,setError]=useState(''),[notice,setNotice]=useState('');
+  const refresh=useCallback(async()=>{const d=await jsonRequest('/api/editorial/inbox');setMessages(d.messages??[]);setCommunications(d.communications??[]);},[]);
+  useEffect(()=>{let live=true;refresh().catch(e=>{if(live)setError(feedbackError(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[refresh]);
+  const active=messages.find(m=>m.id===selected)??messages[0];
+  async function submit(e:React.FormEvent){e.preventDefault();if(!active)return;setBusy(true);setError('');setNotice('');try{await jsonRequest('/api/editorial/inbox',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:active.id,status,eventType,note})});setNote('');await refresh();setNotice(eventType==='public_reply'?'Balasan awam direkodkan.':'Catatan/status direkodkan.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
+  useEffect(()=>{if(active){setSelected(active.id);setStatus(active.status);}},[active?.id,active?.status]);
+  return <div className="admin-module-stack">
+    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Peti mesej komuniti</h2><p>Aduan, pembetulan dan maklum balas pembaca yang disimpan dalam pangkalan data.</p></div><button className="button admin-secondary-button" onClick={()=>void refresh()}>Muat semula</button></div>
+      {loading?<p>Memuatkan mesej…</p>:messages.length===0?<p className="admin-empty-small">Tiada mesej masuk.</p>:<div className="overview-secondary-grid"><div className="admin-panel-list">{messages.map(m=><button key={m.id} type="button" className="review-queue-item" onClick={()=>{setSelected(m.id);setStatus(m.status);}}><span className="queue-icon">{m.status==='resolved'?'✓':'✉'}</span><span><strong>{m.subject}</strong><span>{m.reference_number} · {m.name} · {m.status}</span></span></button>)}</div>
+      {active&&<section className="admin-panel"><h3>{active.subject}</h3><p><strong>{active.name}</strong> · {active.contact}</p><p>{active.message}</p><small>{active.reference_number} · {new Date(active.created_at).toLocaleString('ms-MY')}</small>
+        <div className="admin-panel-list">{communications.filter(c=>c.complaint_id===active.id).map(c=><article className="mini-message" key={c.id}><strong>{c.event_type.replaceAll('_',' ')} · {c.visibility}</strong><span>{c.body}</span><small>{c.actor_role} · {new Date(c.created_at).toLocaleString('ms-MY')}</small></article>)}</div>
+        <form className="settings-page" onSubmit={submit}><label>Status<select value={status} onChange={e=>setStatus(e.target.value as typeof status)}><option value="open">Terbuka</option><option value="reviewing">Dalam tindakan</option><option value="resolved">Selesai</option></select></label><label>Tindakan<select value={eventType} onChange={e=>setEventType(e.target.value as typeof eventType)}><option value="internal_note">Nota dalaman</option><option value="public_reply">Balasan kepada pengadu</option><option value="status_change">Rekod perubahan status</option></select></label><label>Catatan / balasan<textarea required rows={4} maxLength={4000} value={note} onChange={e=>setNote(e.target.value)} /></label><button className="button admin-primary-button" disabled={busy} type="submit">Simpan tindakan</button></form>
+      </section>}</div>}
+      {error&&<p className="form-inline-error" role="alert">{error}</p>}{notice&&<p className="form-inline-success" role="status">{notice}</p>}
+    </section>
+  </div>;
+}
