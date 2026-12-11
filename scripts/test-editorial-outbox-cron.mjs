@@ -57,8 +57,8 @@ const failures = [
 for (const [label, config] of failures) {
   await assert.rejects(dispatchEditorialOutbox(config), undefined, label);
 }
-assert.equal(stagingCalls.length, 1, 'environment guard failures must not call the staging Worker');
-assert.equal(productionCalls.length, 1, 'environment guard failures must not call the production Worker');
+assert.equal(stagingCalls.length, 0, 'environment guard failures must not call the staging Worker');
+assert.equal(productionCalls.length, 0, 'environment guard failures must not call the production Worker');
 
 await assert.rejects(dispatchEditorialOutbox({
   ...staging,
