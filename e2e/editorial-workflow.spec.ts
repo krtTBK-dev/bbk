@@ -945,6 +945,31 @@ test('User Management suspends and restores staging accounts; Analytics reads li
     await expect(journalistRow).toContainText('active');
     console.info('[bbk-modules] User Management: Journalist reactivation and capacity restoration passed');
 
+    // Safe invitation guard: reuse the already-authenticated staging Chief email.
+    // The database must reject an existing Auth identity before writing an invite,
+    // outbox row, or reserving a journalist capacity slot.
+    const beforeInvite = await page.request.get('/api/editorial/team');
+    expect(beforeInvite.ok()).toBeTruthy();
+    const beforeInviteData = await beforeInvite.json() as {
+      roles: Array<{ user_id: string; role: string; status: string }>;
+      invitations: Array<{ id: string; email: string; status: string }>;
+    };
+    const duplicateInvitation = await page.request.post('/api/editorial/team', {
+      data: { action: 'invite', targetRole: 'journalist', email },
+    });
+    expect(duplicateInvitation.status()).toBe(409);
+    const afterInvite = await page.request.get('/api/editorial/team');
+    expect(afterInvite.ok()).toBeTruthy();
+    const afterInviteData = await afterInvite.json() as {
+      roles: Array<{ user_id: string; role: string; status: string }>;
+      invitations: Array<{ id: string; email: string; status: string }>;
+    };
+    expect(afterInviteData.invitations.map(item => item.id).sort())
+      .toEqual(beforeInviteData.invitations.map(item => item.id).sort());
+    expect(afterInviteData.roles.map(item => `${item.user_id}:${item.role}:${item.status}`).sort())
+      .toEqual(beforeInviteData.roles.map(item => `${item.user_id}:${item.role}:${item.status}`).sort());
+    console.info('[bbk-modules] User Management: duplicate Auth identity invitation rejected without mutation');
+
     const analytics = await page.request.get('/api/analytics');
     expect(analytics.ok()).toBeTruthy();
     await page.getByRole('button', { name: 'Analytics', exact: true }).click();
