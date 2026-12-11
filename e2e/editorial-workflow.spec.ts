@@ -85,7 +85,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     await signIn();
 
     // Upload one image to the newsroom media library.
-    await page.getByRole('button', { name: 'Media', exact: true }).click();
+    await page.getByRole('button', { name: 'Media Library', exact: true }).click();
     await page.getByRole('button', { name: 'Tambah media' }).click();
     await page.getByLabel('Nama aset').fill(mediaName);
     await page.getByLabel('Pilih fail').setInputFiles(mediaPath);
@@ -104,7 +104,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     await expect(page.getByText(mediaName)).toBeVisible();
 
     // Create a news draft and attach the uploaded image before submitting it.
-    await page.getByRole('button', { name: 'Artikel', exact: true }).click();
+    await page.getByRole('button', { name: 'Publication Manager', exact: true }).click();
     await page.getByRole('button', { name: /Artikel baharu/ }).click();
     await page.getByLabel('Tajuk', { exact: true }).fill(title);
     await page.getByLabel('Ringkasan', { exact: true }).fill('Berita ujian penerbitan komuniti Berita Bukit Kepayang.');
@@ -141,7 +141,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     await page.getByRole('button', { name: 'Log keluar' }).click();
     await expect(page).toHaveURL(/\/login/);
     await signIn();
-    await page.getByRole('button', { name: 'Semakan editorial', exact: true }).click();
+    await page.getByRole('button', { name: 'Editorial Review', exact: true }).click();
     await page.getByRole('button', { name: /^Semua/ }).click();
     await page.getByRole('button', { name: new RegExp(title) }).click();
     const approval = page.waitForResponse((response) =>
