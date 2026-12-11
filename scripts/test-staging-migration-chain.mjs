@@ -25,11 +25,12 @@ const migrations = [
   ['20261211004602_bbk_journalist_assignment_status.sql', '20261211004602_bbk_journalist_assignment_status.sql'],
   ['20261211034500_bbk_fk_supporting_indexes.sql', '20261211034500_bbk_fk_supporting_indexes.sql'],
   ['20261211035000_bbk_identity_upsert_select.sql', '20261211035000_bbk_identity_upsert_select.sql'],
+  ['20261211035500_bbk_identity_upsert_update.sql', '20261211035500_bbk_identity_upsert_update.sql'],
 ];
 
-assert.equal(migrations.length, 23, 'the staging source chain must contain the 22 existing migrations plus the identity upsert privilege migration');
-assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 23,
-  'all 23 migration timestamps must be unique and ordered');
+assert.equal(migrations.length, 24, 'the staging source chain must contain the 23 existing migrations plus the identity upsert UPDATE privilege migration');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 24,
+  'all 24 migration timestamps must be unique and ordered');
 
 const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
 const rbacStart = workflow.indexOf('  apply-rbac-schema:');
@@ -118,7 +119,7 @@ assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_insert/
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_update/i);
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_delete/i);
 
-console.log('PASS: all 23 staging migration sources have unique timestamps and ordered workflow mappings');
+console.log('PASS: all 24 staging migration sources have unique timestamps and ordered workflow mappings');
 console.log('PASS: new staging prefix and full follow-up chain are separate, manually gated operations');
 console.log('PASS: Storage policies remain Dashboard-owned and the migration only verifies the four exact policies');
 const fkIndexMigration = await readFile('supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql', 'utf8');
@@ -154,4 +155,10 @@ assert.ok(!normalizedIdentityGrant.includes('DISABLE ROW LEVEL SECURITY')
   && !normalizedIdentityGrant.includes('DROP POLICY')
   && !normalizedIdentityGrant.includes('GRANT ALL'),
   'identity upsert repair must retain RLS and must not broaden write privileges');
+const identityUpdateGrant = await readFile(
+  'supabase/staging/20261211035500_bbk_identity_upsert_update.sql', 'utf8',
+);
+assert.ok(identityUpdateGrant.includes('GRANT UPDATE ON TABLE public.editorial_brand_settings TO authenticated;'),
+  'PostgREST upsert conflict handling requires table-level UPDATE for authenticated editors');
+
 
