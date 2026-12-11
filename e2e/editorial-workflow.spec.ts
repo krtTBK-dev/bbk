@@ -551,7 +551,7 @@ test('Category Manager saves an edit to PostgreSQL and can read it back', async 
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/, { timeout: 15_000 });
     console.info('[bbk-modules] Category: login complete; open settings');
     await page.getByRole('button', { name: 'Tetapan & Organisasi', exact: true }).click();
     const row = page.locator('.admin-announcement-row').filter({ hasText: `/${snapshot.slug}` }).first();
@@ -590,7 +590,7 @@ test('Publication settings save and read back from Supabase', async ({ browser }
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/, { timeout: 15_000 });
     await page.getByRole('button', { name: 'Tetapan & Organisasi', exact: true }).click();
     const name = `BBK E2E Site Editor ${runId}`;
     await page.getByLabel('Nama editor paparan', { exact: true }).fill(name);
@@ -623,7 +623,7 @@ test('Editorial profile updates the authenticated Supabase Auth profile', async 
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/, { timeout: 15_000 });
     await page.getByRole('button', { name: 'Tetapan & Organisasi', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Profil editorial', exact: true })).toBeVisible();
     const name = `BBK E2E Profile ${runId}`;
@@ -660,7 +660,7 @@ test('Important announcements publish to anonymous readers and can be hidden', a
     await editor.getByLabel('E-mel rasmi').fill(email);
     await editor.getByLabel('Kata laluan').fill(password);
     await editor.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(editor).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await expect(editor).toHaveURL(/\/admin(?:\?.*)?$/, { timeout: 15_000 });
     await editor.getByRole('button', { name: 'Pengumuman Penting', exact: true }).click();
     const announcement = `BBK E2E Announcement ${runId}`;
     await editor.getByLabel('Teks pengumuman', { exact: true }).fill(announcement);
@@ -714,7 +714,7 @@ test('Public complaint is processed in Inbox and internal note is persisted', as
     await editor.getByLabel('E-mel rasmi').fill(email);
     await editor.getByLabel('Kata laluan').fill(password);
     await editor.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(editor).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await expect(editor).toHaveURL(/\/admin(?:\?.*)?$/, { timeout: 15_000 });
 
     const subject = `BBK E2E Inbox ${runId}`;
     await reader.goto('/aduan');
@@ -784,7 +784,7 @@ test('User Management role roster and Analytics render from live APIs', async ({
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/, { timeout: 15_000 });
 
     const teamResponse = await page.request.get('/api/editorial/team');
     expect(teamResponse.ok()).toBeTruthy();
