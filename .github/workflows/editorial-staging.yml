@@ -180,7 +180,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Verify all 14 staging migration sources and workflow mapping
+      - name: Verify all 19 applied staging migration sources and workflow mapping
         run: npm run test:staging:migration-chain
       - name: Rehearse the current RBAC and public projection baseline
         run: |
@@ -216,6 +216,11 @@ jobs:
           cp supabase/staging/20261210004416_public_article_byline_projection.sql "$workdir/supabase/migrations/20261210004416_public_article_byline_projection.sql"
           cp supabase/staging/20261210044143_service_role_article_source_count.sql "$workdir/supabase/migrations/20261210044143_service_role_article_source_count.sql"
           cp supabase/staging/20261210115159_editorial_complaint_notification_outbox.sql "$workdir/supabase/migrations/20261210115159_editorial_complaint_notification_outbox.sql"
+          cp supabase/staging/20261211003054_bbk_newsroom_control_modules.sql "$workdir/supabase/migrations/20261211003054_bbk_newsroom_control_modules.sql"
+          cp supabase/staging/20261211003109_bbk_published_homepage_layout.sql "$workdir/supabase/migrations/20261211003109_bbk_published_homepage_layout.sql"
+          cp supabase/staging/20261211003218_bbk_calendar_events_module.sql "$workdir/supabase/migrations/20261211003218_bbk_calendar_events_module.sql"
+          cp supabase/staging/20261211003654_bbk_homepage_layout_policy_precision.sql "$workdir/supabase/migrations/20261211003654_bbk_homepage_layout_policy_precision.sql"
+          cp supabase/staging/20261211003821_bbk_newsroom_module_privilege_hardening.sql "$workdir/supabase/migrations/20261211003821_bbk_newsroom_module_privilege_hardening.sql"
           cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
           # The Dashboard-owned four Storage policies must already exist.
           # Migration 20261208051151 is verification-only and fails closed otherwise.
