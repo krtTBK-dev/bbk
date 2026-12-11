@@ -21,6 +21,7 @@ assert.match(followUpMigration, /editorial_analytics_events/);
 assert.match(followUpMigration, /editorial_brand_settings/);
 assert.match(followUpMigration, /editorial_calendar_events/);
 assert.match(followUpMigration, /bbk_update_assigned_assignment/);
+assert.match(followUpMigration, /editorial_homepage_layout_editor_read/);
 assert.doesNotMatch(followUpMigration, /cleanup_editorial_staging|acceptance_fixture_restored|bootstrap_bbk_staging|editorial_staging_recovery_probe/i);
 
 const db = new PGlite();
@@ -152,9 +153,12 @@ try {
     INSERT INTO auth.users(id,email,email_confirmed_at)
     VALUES
       ('11111111-1111-4111-8111-111111111111','wartawan@example.test',pg_catalog.now()),
-      ('22222222-2222-4222-8222-222222222222','oranglain@example.test',pg_catalog.now());
+      ('22222222-2222-4222-8222-222222222222','oranglain@example.test',pg_catalog.now()),
+      ('33333333-3333-4333-8333-333333333333','editor@example.test',pg_catalog.now());
     INSERT INTO public.editorial_roles(user_id,role,status)
-    VALUES ('11111111-1111-4111-8111-111111111111','journalist','active');
+    VALUES
+      ('11111111-1111-4111-8111-111111111111','journalist','active'),
+      ('33333333-3333-4333-8333-333333333333','chief_editor','active');
     INSERT INTO public.editorial_assignments(id,assigned_to,payload)
     VALUES
       ('owned-assignment','11111111-1111-4111-8111-111111111111','{"status":"new"}'::jsonb),
@@ -176,6 +180,24 @@ try {
   assert.equal(otherAssignment, false, 'journalist cannot update another reporter assignment');
   assert.equal((await db.query("SELECT payload->>'status' AS status FROM public.editorial_assignments WHERE id='owned-assignment'")).rows[0].status, 'in_coverage');
   assert.equal((await db.query("SELECT payload->>'status' AS status FROM public.editorial_assignments WHERE id='other-assignment'")).rows[0].status, 'new');
+
+  await db.exec(`
+    SELECT pg_catalog.set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',true);
+    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"33333333-3333-4333-8333-333333333333","email":"editor@example.test","role":"authenticated"}',true);
+    SET ROLE authenticated;
+  `);
+  const editorDraftLayout = (await db.query("SELECT payload FROM public.editorial_homepage_layout WHERE id='global'")).rows;
+  await db.exec('RESET ROLE');
+  assert.equal(editorDraftLayout.length, 1, 'active editor can read the private homepage draft');
+
+  await db.exec(`
+    SELECT pg_catalog.set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","email":"wartawan@example.test","role":"authenticated"}',true);
+    SET ROLE authenticated;
+  `);
+  const journalistDraftLayout = (await db.query("SELECT payload FROM public.editorial_homepage_layout WHERE id='global'")).rows;
+  await db.exec('RESET ROLE');
+  assert.equal(journalistDraftLayout.length, 0, 'journalists cannot read editor-only homepage draft');
 
   await db.exec('SET ROLE anon');
   const publicBrand = (await db.query("SELECT published_payload FROM public.editorial_brand_settings WHERE id='global'")).rows[0].published_payload;
@@ -234,6 +256,7 @@ try {
   console.log('PASS production baseline plus follow-up installs current RBAC, public projection/byline, complaints and homepage schema');
   console.log('PASS assignments, analytics, brand identity, homepage layout and calendar policies/grants match the public/editorial boundary');
   console.log('PASS active journalist can update only an assignment assigned to their own Auth identity');
+  console.log('PASS active editor can read homepage drafts while a journalist cannot');
   console.log('PASS anonymous reader can read published identity/layout/calendar, but cannot read draft/private columns');
   console.log('PASS production baseline enables RLS on all public tables and keeps Storage ACL/policies untouched');
   console.log('PASS production baseline preserves future no-login BYPASSRLS backup-reader access to both private application schemas');

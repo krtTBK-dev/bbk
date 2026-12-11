@@ -121,6 +121,9 @@ CREATE POLICY editorial_brand_public_read ON public.editorial_brand_settings
 REVOKE ALL ON TABLE public.editorial_homepage_layout FROM PUBLIC, anon, authenticated;
 GRANT SELECT (id, published_payload, updated_at) ON public.editorial_homepage_layout TO anon;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.editorial_homepage_layout TO authenticated;
+DROP POLICY IF EXISTS editorial_homepage_layout_editor_read ON public.editorial_homepage_layout;
+CREATE POLICY editorial_homepage_layout_editor_read
+  ON public.editorial_homepage_layout FOR SELECT TO authenticated USING (public.is_bbk_editor());
 DROP POLICY IF EXISTS editorial_homepage_layout_editor_write ON public.editorial_homepage_layout;
 DROP POLICY IF EXISTS editorial_homepage_layout_editor_insert ON public.editorial_homepage_layout;
 DROP POLICY IF EXISTS editorial_homepage_layout_editor_update ON public.editorial_homepage_layout;
