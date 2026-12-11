@@ -18,9 +18,9 @@ export function ContactLayout({ type = 'contact' }: { type?: 'contact' | 'correc
             <section className="contact-policy-note"><CheckCircle2 size={20} /><p>Kemas kini perkembangan berita tidak semestinya bermakna artikel asal salah. Catatan pembetulan digunakan bagi kesalahan fakta yang material.</p></section>
           </> : complaint ? <>
             <section><ShieldAlert size={24} /><h2>Sebelum membuat aduan</h2><p>Portal bukan perkhidmatan kecemasan. Untuk ancaman segera atau kejadian jenayah, hubungi pihak berkuasa melalui saluran rasmi.</p><ul><li>Jangan menuduh individu tanpa bukti.</li><li>Jangan siarkan maklumat peribadi.</li><li>Pihak yang disebut akan diberi peluang menjawab.</li></ul></section>
-            <section className="contact-policy-note"><MessageSquareText size={20} /><p>Borang ini membuka aplikasi e-mel pada peranti anda. Tiada aduan dihantar atau disimpan oleh laman ini sehingga anda menghantarnya sendiri melalui e-mel.</p></section>
+            <section className="contact-policy-note"><MessageSquareText size={20} /><p>Aduan direkodkan terus dalam peti mesej newsroom untuk semakan editor. Selepas penghantaran, simpan nombor rujukan dan kod akses yang dipaparkan.</p></section>
           </> : <>
-            <section><Mail size={24} /><h2>Meja editor</h2><p>E-mel rasmi KRT Taman Bukit Kepayang. Butiran borang disediakan dalam aplikasi e-mel dan tidak disimpan oleh laman ini.</p><a className="text-link" href="mailto:krtbukitkepayang@gmail.com">krtbukitkepayang@gmail.com</a><span className="unverified-label">E-mel hanya dihantar selepas anda mengesahkannya dalam aplikasi e-mel.</span></section>
+            <section><Mail size={24} /><h2>Meja editor</h2><p>Mesej melalui borang direkodkan terus dalam peti mesej editorial untuk semakan. Untuk hubungan terus, anda juga boleh menggunakan e-mel rasmi KRT Taman Bukit Kepayang.</p><a className="text-link" href="mailto:krtbukitkepayang@gmail.com">krtbukitkepayang@gmail.com</a><span className="unverified-label">E-mel hanya dihantar selepas anda mengesahkannya dalam aplikasi e-mel.</span></section>
             <section><MapPin size={24} /><h2>Kawasan liputan</h2><p>Taman Bukit Kepayang<br />Seremban, Negeri Sembilan</p></section>
             <section id="media-sosial">
               <Newspaper size={24} />

@@ -1,7 +1,7 @@
 {
-  "name": "Berita Bukit Kepayang",
-  "short_name": "BBK Berita",
-  "description": "Akhbar digital komuniti Taman Bukit Kepayang. Berita Kita. Cerita Kita. Komuniti Kita.",
+  "name": "Buletin Bukit Kepayang",
+  "short_name": "Buletin BK",
+  "description": "Buletin digital komuniti Taman Bukit Kepayang, diterbitkan oleh BBK — Media Rasmi KRT Taman Bukit Kepayang.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FFFFFF",

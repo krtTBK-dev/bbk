@@ -1,0 +1,92 @@
+name: BBK staging remote migration dry-run
+
+on:
+  push:
+    branches:
+      - bbk-mvp-staging
+    paths:
+      - '.github/workflows/staging-sql-dry-run.yml'
+      - '.github/workflows/editorial-staging.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/test-editorial-migration.mjs'
+      - 'scripts/test-editorial-rbac-migration.mjs'
+      - 'scripts/test-staging-migration-chain.mjs'
+      - 'scripts/test-staging-fk-index-migration.mjs'
+      - 'supabase/staging/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-staging-remote-migration-dry-run
+  cancel-in-progress: false
+
+jobs:
+  verify-staging-migration-dry-run:
+    if: github.ref == 'refs/heads/bbk-mvp-staging'
+    runs-on: ubuntu-latest
+    environment: editorial-staging
+    timeout-minutes: 35
+    steps:
+      - name: Checkout staging source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Verify complete migration chain
+        run: npm run test:staging:migration-chain
+      - name: Rehearse FK supporting-index migration locally
+        run: npm run test:staging:fk-index-migration
+      - name: Rehearse editorial baseline locally
+        run: npm run test:migration
+      - name: Rehearse RBAC and Storage policy changes locally
+        run: npm run test:editorial:rbac:migration
+      - name: Build the exact timestamped migration directory and perform read-only remote dry-run
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
+          STAGING_DB_PASSWORD: ${{ secrets.BBK_STAGING_DB_PASSWORD }}
+          STAGING_PROJECT_REF: xoilwpfffnhzemvftwxs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          test -n "$STAGING_DB_PASSWORD"
+          test "$STAGING_PROJECT_REF" = 'xoilwpfffnhzemvftwxs'
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          npx supabase init --workdir "$workdir" --yes >/dev/null
+          sed -i 's/"project_id": ".*"/"project_id": "bbk-staging"/' "$workdir/supabase/config.jsonc"
+          mkdir -p "$workdir/supabase/migrations"
+          cp supabase/staging/0001_editorial_bootstrap.sql "$workdir/supabase/migrations/20261206130000_bbk_editorial_staging_bootstrap.sql"
+          cp supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql "$workdir/supabase/migrations/20261207083702_editorial_staging_bootstrap_and_recovery.sql"
+          cp supabase/staging/0003_mvp_public_projection.sql "$workdir/supabase/migrations/20261207095402_bbk_mvp_public_projection.sql"
+          cp supabase/staging/0004_editorial_rbac_onboarding_succession.sql "$workdir/supabase/migrations/20261208000000_bbk_editorial_rbac_onboarding_succession.sql"
+          cp supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql "$workdir/supabase/migrations/20261208010000_fix_initial_chief_service_role_bootstrap.sql"
+          cp supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql "$workdir/supabase/migrations/20261208051151_bbk_newsroom_media_editor_policies.sql"
+          cp supabase/staging/20261208060000_bbk_public_complaint_portal.sql "$workdir/supabase/migrations/20261208060000_bbk_public_complaint_portal.sql"
+          cp supabase/staging/20261208070000_bbk_manage_editorial_complaint_acl.sql "$workdir/supabase/migrations/20261208070000_bbk_manage_editorial_complaint_acl.sql"
+          cp supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql "$workdir/supabase/migrations/20261208080000_bbk_staging_recovery_cleanup_acl.sql"
+          cp supabase/staging/20261209212120_editorial_homepage_visual_layout.sql "$workdir/supabase/migrations/20261209212120_editorial_homepage_visual_layout.sql"
+          cp supabase/staging/20261209213418_restore_orphaned_chief_acceptance_fixture.sql "$workdir/supabase/migrations/20261209213418_restore_orphaned_chief_acceptance_fixture.sql"
+          cp supabase/staging/20261210004416_public_article_byline_projection.sql "$workdir/supabase/migrations/20261210004416_public_article_byline_projection.sql"
+          cp supabase/staging/20261210044143_service_role_article_source_count.sql "$workdir/supabase/migrations/20261210044143_service_role_article_source_count.sql"
+          cp supabase/staging/20261210115159_editorial_complaint_notification_outbox.sql "$workdir/supabase/migrations/20261210115159_editorial_complaint_notification_outbox.sql"
+          cp supabase/staging/20261211003054_bbk_newsroom_control_modules.sql "$workdir/supabase/migrations/20261211003054_bbk_newsroom_control_modules.sql"
+          cp supabase/staging/20261211003109_bbk_published_homepage_layout.sql "$workdir/supabase/migrations/20261211003109_bbk_published_homepage_layout.sql"
+          cp supabase/staging/20261211003218_bbk_calendar_events_module.sql "$workdir/supabase/migrations/20261211003218_bbk_calendar_events_module.sql"
+          cp supabase/staging/20261211003654_bbk_homepage_layout_policy_precision.sql "$workdir/supabase/migrations/20261211003654_bbk_homepage_layout_policy_precision.sql"
+          cp supabase/staging/20261211003821_bbk_newsroom_module_privilege_hardening.sql "$workdir/supabase/migrations/20261211003821_bbk_newsroom_module_privilege_hardening.sql"
+          cp supabase/staging/20261211004216_bbk_editorial_inbox_read_access.sql "$workdir/supabase/migrations/20261211004216_bbk_editorial_inbox_read_access.sql"
+          cp supabase/staging/20261211004602_bbk_journalist_assignment_status.sql "$workdir/supabase/migrations/20261211004602_bbk_journalist_assignment_status.sql"
+          cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
+          cp supabase/staging/20261211035000_bbk_identity_upsert_select.sql "$workdir/supabase/migrations/20261211035000_bbk_identity_upsert_select.sql"
+          cp supabase/staging/20261211035500_bbk_identity_upsert_update.sql "$workdir/supabase/migrations/20261211035500_bbk_identity_upsert_update.sql"
+          cp supabase/staging/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql "$workdir/supabase/migrations/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql"
+          # Deliberately no db push --yes: this workflow must remain read-only.
+          npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
+          echo 'PASS: remote migration dry-run completed; no database writes were requested.'

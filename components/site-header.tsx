@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
 import { CategoryTicker, type TickerItem } from '@/components/category-ticker';
 import { cx, formatDate, todayLongDate, truncate } from '@/lib/utils';
+import { categories as fallbackCategories } from '@/lib/data';
 
 /**
  * Tarikh hari ini dikira dengan zon masa MALAYSIA secara eksplisit.
@@ -33,8 +34,10 @@ export function SiteHeader() {
    */
   const isHomePage = pathname === '/' || pathname === '';
   const router = useRouter();
-  const { announcements, publishedArticles, settings, categories } = useNewsroom();
-  const navigationCategories = categories;
+  const { announcements, publishedArticles, settings, categories, backendAvailability, publicContentSource, storageError, retryBackend } = useNewsroom();
+  // Keep public taxonomy navigation usable while a configured backend is loading
+  // or unavailable. A successful empty Supabase response stays authoritative.
+  const navigationCategories = backendAvailability === 'ready' || categories.length > 0 ? categories : fallbackCategories;
   const navItems: TickerItem[] = [
     ...navigationCategories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
     { href: '/laporan-khas', label: 'Laporan Khas' },
@@ -51,6 +54,13 @@ export function SiteHeader() {
   const activeAnnouncements = announcements.filter((item) => item.active);
   const safeSettings = settings;
   const currentAnnouncement = activeAnnouncements[announcementIndex % Math.max(activeAnnouncements.length, 1)];
+  const publicStatusMessage = backendAvailability === 'ready' ? null
+    : backendAvailability === 'loading' ? 'Menyemak kandungan Supabase. Kandungan setempat tidak dipaparkan sementara backend sedang disahkan.'
+      : backendAvailability === 'disabled' ? 'Backend Supabase belum dikonfigurasi. Paparan snapshot awam baca sahaja digunakan; pengurusan artikel dan media memerlukan backend.'
+        : publicContentSource === 'supabase' ? 'Backend tidak tersedia. Kandungan Supabase terakhir yang berjaya dimuatkan dikekalkan; perubahan mungkin tertangguh.'
+          : storageError
+            ? `Backend Supabase tidak tersedia. ${storageError}`
+            : 'Backend Supabase tidak tersedia. Tiada kandungan editorial setempat dipaparkan sehingga sambungan backend pulih.';
   const results = query.trim().length > 1 ? publishedArticles.filter((article) => `${article.title} ${article.summary}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5) : [];
 
   useEffect(() => {
@@ -67,6 +77,7 @@ export function SiteHeader() {
 
   return (
     <>
+      {publicStatusMessage && <div className="public-source-status" role="status" aria-live="polite"><AlertTriangle size={15} /><span>{publicStatusMessage}</span>{backendAvailability === 'unavailable' && <button type="button" className="public-source-retry" onClick={retryBackend}>Cuba semula</button>}</div>}
       <div className="utility-bar">
         <div className="container utility-inner">
           {/* Nilai bergantung pada jam sebenar — React dibenarkan memaafkan perbezaan teks di sini sahaja. */}
@@ -106,6 +117,7 @@ export function SiteHeader() {
             {/* Arahan editor: "Tentang Kami" di sebelah kiri "Hubungi editor". */}
             <Link href="/tentang-kami" className="about-link">Tentang Kami</Link>
             <Link href="/hubungi-editor">Hubungi editor</Link>
+            <Link href="/admin" className="newsroom-link">Newsroom</Link>
           </div>
         </div>
       </div>
@@ -118,7 +130,7 @@ export function SiteHeader() {
 
         Fail ini hanya menukar susunan DALAM masthead:
           1. Logo rasmi BBK dipaparkan sebagai imej (bukan teks).
-          2. "BERITA BUKIT KEPAYANG" ialah SATU elemen dengan satu saiz,
+          2. "BULETIN BUKIT KEPAYANG" ialah SATU elemen dengan satu saiz,
              satu ketebalan dan satu warna — bukan dua span berbeza saiz.
           3. Slogan italic dengan garisan emas nipis di kiri dan kanan.
           4. Ilustrasi bukit berhutan sebagai latar kanan, dengan sapuan
@@ -140,7 +152,7 @@ export function SiteHeader() {
           <div className="masthead-side masthead-side-left">
             <button className="icon-button mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label="Buka menu"><Menu size={22} /></button>
           </div>
-          <Link href="/" className="masthead-brand" aria-label="Berita Bukit Kepayang - Laman utama">
+          <Link href="/" className="masthead-brand" aria-label="Buletin Bukit Kepayang - Laman utama">
             {idCfg.logo.visible && (
               <img
                 className="masthead-logo"
@@ -153,7 +165,7 @@ export function SiteHeader() {
             )}
             {idCfg.logo.visible && <span className="masthead-divider" aria-hidden="true" />}
             <span className="wordmark" style={{ alignItems: idCfg.masthead.align === 'center' ? 'center' : 'flex-start' }}>
-              <span className="wordmark-title">BERITA BUKIT KEPAYANG</span>
+              <span className="wordmark-title">BULETIN BUKIT KEPAYANG</span>
               {idCfg.slogan.visible && (
                 <span className="wordmark-slogan">
                   <i aria-hidden="true" />
@@ -219,7 +231,7 @@ export function SiteHeader() {
         <div className="drawer-layer" role="dialog" aria-modal="true" aria-label="Menu navigasi">
           <button className="drawer-backdrop" onClick={() => setMenuOpen(false)} aria-label="Tutup menu" />
           <div className="mobile-drawer">
-            <div className="drawer-head"><strong>BERITA BUKIT KEPAYANG</strong><button className="icon-button" onClick={() => setMenuOpen(false)} aria-label="Tutup"><X /></button></div>
+            <div className="drawer-head"><strong>BULETIN BUKIT KEPAYANG</strong><button className="icon-button" onClick={() => setMenuOpen(false)} aria-label="Tutup"><X /></button></div>
             <button className="drawer-search" onClick={() => { setMenuOpen(false); setSearchOpen(true); }}><Search size={18} /> Cari berita</button>
             <nav className="drawer-nav">
               <Link href="/" onClick={() => setMenuOpen(false)}>Utama</Link>
@@ -229,7 +241,7 @@ export function SiteHeader() {
               <Link href="/dunia-perniagaan-digital" onClick={() => setMenuOpen(false)}>Dunia Perniagaan &amp; Digital</Link>
               <Link href="/arkib" onClick={() => setMenuOpen(false)}>Arkib Berita</Link>
             </nav>
-            <div className="drawer-footer"><Link href="/tentang-kami" onClick={() => setMenuOpen(false)}>Tentang kami</Link><Link href="/polisi-editorial" onClick={() => setMenuOpen(false)}>Polisi editorial</Link></div>
+            <div className="drawer-footer"><Link href="/tentang-kami" onClick={() => setMenuOpen(false)}>Tentang kami</Link><Link href="/polisi-editorial" onClick={() => setMenuOpen(false)}>Polisi editorial</Link><Link href="/admin" onClick={() => setMenuOpen(false)}>Masuk newsroom</Link></div>
           </div>
         </div>
       )}
@@ -249,7 +261,7 @@ export function SiteHeader() {
             {results.length > 0 && <div className="search-suggestions">{results.map((article) => <Link key={article.id} href={`/berita/${article.slug}`}><span>{article.title}</span><small>{formatDate(article.publishedAt)}</small></Link>)}</div>}
             {query.trim().length > 1 && results.length === 0 && <div className="empty-search"><p>Tiada padanan pantas. Cuba carian arkib penuh.</p><button onClick={submitSearch} className="text-link">Buka hasil carian</button></div>}
             {!query && <div className="popular-searches"><span>Terokai:</span>{['Komuniti', 'Pendidikan', 'Keselamatan', 'Ekonomi'].map((term) => <button key={term} onClick={() => setQuery(term)}>{term}</button>)}</div>}
-            <p className="search-note">Carian merangkumi artikel yang dimuatkan daripada arkib berita BBK.</p>
+            <p className="search-note">Carian merangkumi artikel yang dimuatkan daripada arkib Buletin Bukit Kepayang.</p>
           </div>
         </div>
       )}

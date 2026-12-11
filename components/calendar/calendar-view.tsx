@@ -320,7 +320,8 @@ export function CalendarView({ initialIso }: { initialIso?: string }) {
         )}
 
         <p className="cal-source cal-source-foot">
-          Kalendar awam memaparkan acara bertarikh yang terdapat dalam snapshot artikel BBK. Tiada acara manual dihantar atau disimpan oleh portal ini.
+          Kalendar awam memaparkan acara yang mempunyai tarikh sah daripada artikel BBK yang diterbitkan.
+          Pengurusan acara manual belum disambungkan kepada pangkalan data.
         </p>
       </div>
     </div>

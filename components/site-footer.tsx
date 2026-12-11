@@ -11,9 +11,9 @@ export function SiteFooter() {
     <footer className="site-footer">
       <div className="container footer-top">
         <div className="footer-brand">
-          <Link href="/" className="footer-wordmark"><span>BERITA</span>BUKIT KEPAYANG</Link>
+          <Link href="/" className="footer-wordmark"><span>BULETIN</span>BUKIT KEPAYANG</Link>
           <p>Berita Kita. Cerita Kita. Komuniti Kita.</p>
-          <p className="footer-description">Akhbar digital komuniti yang merakam kehidupan, perkembangan dan suara penduduk Taman Bukit Kepayang.</p>
+          <p className="footer-description">Buletin digital komuniti yang merakam kehidupan, perkembangan dan suara penduduk Taman Bukit Kepayang.</p>
           {/* Logo rasmi organisasi media — berasingan daripada masthead akhbar. */}
           <Link href="/tentang-kami#logo-rasmi" className="footer-brandmark" aria-label="BBK — Media Rasmi KRT Taman Bukit Kepayang. Lihat butiran logo rasmi.">
             <img src="/brand/bbk-logo-full-transparent.png" alt="" width={1406} height={827} className="footer-brandmark-icon" />
@@ -57,6 +57,7 @@ export function SiteFooter() {
           <Link href="/polisi-editorial">Polisi editorial <ArrowUpRight size={13} /></Link>
           <Link href="/polisi-privasi">Polisi privasi <ArrowUpRight size={13} /></Link>
           <Link href="/pembetulan-berita">Pembetulan berita <ArrowUpRight size={13} /></Link>
+          <Link href="/admin">Newsroom KRT <ArrowUpRight size={13} /></Link>
         </div>
 
         {/*
@@ -124,7 +125,7 @@ export function SiteFooter() {
         <span className="verification-note">{settings.organizationVerified ? 'Maklumat organisasi telah disahkan admin' : `${bureaus.length} biro · Maklumat organisasi belum disahkan`}</span>
       </div>
       <div className="footer-bottom">
-        <div className="container"><span>© {new Date().getFullYear()} Berita Bukit Kepayang</span><span>Media Rasmi KRT Taman Bukit Kepayang</span><span className="build-stamp" title="Penanda versi: jika teks ini menunjukkan versi lama, pelayar anda memaparkan cache lama.">Edisi v51 · 4 rencana + 10 laporan KRT</span></div>
+        <div className="container"><span>© {new Date().getFullYear()} Buletin Bukit Kepayang</span><span>BBK — Media Rasmi KRT Taman Bukit Kepayang</span><span className="build-stamp" title="Penanda versi: jika teks ini menunjukkan versi lama, pelayar anda memaparkan cache lama.">Edisi v51 · 4 rencana + 10 laporan KRT</span></div>
       </div>
     </footer>
   );

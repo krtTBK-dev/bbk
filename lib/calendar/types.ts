@@ -1,4 +1,4 @@
-/** Jenis data kalendar awam; entri aktivitinya dijana daripada snapshot artikel. */
+/** Jenis data kalendar awam; entri aktivitinya dijana daripada artikel Supabase. */
 
 export type CalendarEventStatus =
   | 'akan-datang'
@@ -16,7 +16,7 @@ export const STATUS_LABEL: Record<CalendarEventStatus, string> = {
 };
 
 /** Sumber rekod: dicipta editor atau dijana daripada artikel. */
-export type CalendarEventSource = 'artikel' | 'seed';
+export type CalendarEventSource = 'artikel' | 'seed' | 'editor';
 
 /** Jenis tarikh — membezakan tarikh kejadian daripada tarikh penerbitan. */
 export type CalendarDateKind =
