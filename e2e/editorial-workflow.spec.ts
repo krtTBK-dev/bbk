@@ -791,11 +791,46 @@ test('Public complaint is processed in Inbox and internal note is persisted', as
   }
 });
 
-test('User Management role roster and Analytics render from live APIs', async ({ browser }) => {
-  test.setTimeout(60_000);
+test('User Management suspends and restores staging accounts; Analytics reads live data', async ({ browser }) => {
+  test.setTimeout(90_000);
   if (!appUrl) throw new Error('Staging app URL is missing.');
   const context = await browser.newContext({ baseURL: appUrl.origin });
   const page = await context.newPage();
+  let journalistId: string | undefined;
+  let assistantId: string | undefined;
+
+  async function currentRoleStatus(userId: string, role: string) {
+    const response = await page.request.get('/api/editorial/team');
+    if (!response.ok()) return 'unavailable';
+    const data = await response.json() as { roles: Array<{ user_id: string; role: string; status: string }> };
+    return data.roles.find(item => item.user_id === userId && item.role === role)?.status ?? 'missing';
+  }
+
+  async function waitForRoleStatus(userId: string, role: string, status: string) {
+    await expect.poll(() => currentRoleStatus(userId, role), { timeout: 10_000, intervals: [250, 500, 1000] }).toBe(status);
+  }
+
+  async function clickPromptAction(row: ReturnType<typeof page.locator>, buttonName: string, note: string) {
+    const dialogEvent = page.waitForEvent('dialog');
+    await row.getByRole('button', { name: buttonName, exact: true }).click();
+    const dialog = await dialogEvent;
+    expect(dialog.type()).toBe('prompt');
+    await dialog.accept(note);
+  }
+
+  async function restoreActive(userId: string | undefined, role: 'journalist' | 'assistant_chief_editor') {
+    if (!userId || await currentRoleStatus(userId, role) !== 'suspended') return;
+    const response = await page.request.post('/api/editorial/team', {
+      data: {
+        action: role === 'journalist' ? 'reactivate_journalist' : 'reactivate_assistant',
+        userId,
+        note: 'Pemulihan automatik E2E: pastikan identiti staging kembali aktif.',
+      },
+    });
+    if (!response.ok()) throw new Error(`E2E cleanup could not reactivate ${role} (HTTP ${response.status()}).`);
+    await waitForRoleStatus(userId, role, 'active');
+  }
+
   try {
     console.info('[bbk-modules] User Management: start editor login');
     await page.goto('/login');
@@ -811,16 +846,58 @@ test('User Management role roster and Analytics render from live APIs', async ({
       profiles: Array<{ user_id: string; full_name: string }>;
     };
     expect(team.roles.some(item => item.role === 'chief_editor' && item.status === 'active')).toBe(true);
-    expect(team.roles.some(item => item.role === 'assistant_chief_editor' && item.status === 'active')).toBe(true);
     const journalist = team.roles.find(item => item.role === 'journalist' && item.status === 'active');
-    expect(journalist).toBeTruthy();
+    const assistant = team.roles.find(item => item.role === 'assistant_chief_editor' && item.status === 'active');
+    expect(journalist, 'A dedicated active staging Journalist identity is required.').toBeTruthy();
+    expect(assistant, 'A dedicated active staging Assistant identity is required.').toBeTruthy();
+    journalistId = journalist!.user_id;
+    assistantId = assistant!.user_id;
+
     await page.getByRole('button', { name: 'Pengurusan Pengguna', exact: true }).click();
-    const name = team.profiles.find(item => item.user_id === journalist?.user_id)?.full_name;
-    expect(name).toBeTruthy();
-    const row = page.locator('.team-member-row').filter({ hasText: name! });
-    await expect(row).toBeVisible();
-    await expect(row.getByRole('button', { name: 'Gantung', exact: true })).toBeVisible();
-    console.info('[bbk-modules] User Management role roster and controls passed');
+    const journalistName = team.profiles.find(item => item.user_id === journalistId)?.full_name || journalistId;
+    const assistantName = team.profiles.find(item => item.user_id === assistantId)?.full_name || assistantId;
+    const journalistRow = page.locator('.team-member-row').filter({ hasText: journalistName });
+    const assistantRow = page.locator('.team-member-row').filter({ hasText: assistantName });
+    await expect(journalistRow).toBeVisible();
+    await expect(assistantRow).toBeVisible();
+
+    await clickPromptAction(
+      assistantRow,
+      'Gantung Assistant',
+      'Ujian E2E staging: penggantungan sementara dan pemulihan segera.',
+    );
+    await waitForRoleStatus(assistantId, 'assistant_chief_editor', 'suspended');
+    await expect(assistantRow).toContainText('suspended');
+    await expect(assistantRow.getByRole('button', { name: 'Aktifkan Assistant', exact: true })).toBeVisible();
+    console.info('[bbk-modules] User Management: Assistant suspension persisted');
+
+    await clickPromptAction(
+      assistantRow,
+      'Aktifkan Assistant',
+      'Ujian E2E staging: aktifkan semula selepas pengesahan penggantungan.',
+    );
+    await waitForRoleStatus(assistantId, 'assistant_chief_editor', 'active');
+    await expect(assistantRow).toContainText('active');
+    console.info('[bbk-modules] User Management: Assistant reactivation persisted');
+
+    await clickPromptAction(
+      journalistRow,
+      'Gantung',
+      'Ujian E2E staging: penggantungan sementara dan pemulihan segera.',
+    );
+    await waitForRoleStatus(journalistId, 'journalist', 'suspended');
+    await expect(journalistRow).toContainText('suspended');
+    await expect(journalistRow.getByRole('button', { name: 'Aktifkan semula', exact: true })).toBeVisible();
+    console.info('[bbk-modules] User Management: Journalist suspension persisted');
+
+    await clickPromptAction(
+      journalistRow,
+      'Aktifkan semula',
+      'Ujian E2E staging: aktifkan semula selepas pengesahan penggantungan.',
+    );
+    await waitForRoleStatus(journalistId, 'journalist', 'active');
+    await expect(journalistRow).toContainText('active');
+    console.info('[bbk-modules] User Management: Journalist reactivation and capacity restoration passed');
 
     const analytics = await page.request.get('/api/analytics');
     expect(analytics.ok()).toBeTruthy();
@@ -828,6 +905,14 @@ test('User Management role roster and Analytics render from live APIs', async ({
     await expect(page.locator('.admin-module-stack')).toBeVisible();
     console.info('[bbk-modules] Analytics endpoint and dashboard render passed');
   } finally {
+    // If any assertion or browser action fails between suspension and restoration,
+    // compensate through the same guarded editor API before closing the session.
+    let cleanupError: unknown;
+    try { await restoreActive(journalistId, 'journalist'); }
+    catch (error) { cleanupError = error; console.error(error); }
+    try { await restoreActive(assistantId, 'assistant_chief_editor'); }
+    catch (error) { cleanupError ??= error; console.error(error); }
     await context.close().catch(() => undefined);
+    if (cleanupError) throw cleanupError;
   }
 });
