@@ -38,7 +38,8 @@
     "test:staging:fk-index-migration": "node scripts/test-staging-fk-index-migration.mjs",
     "typecheck:e2e": "tsc -p tsconfig.e2e.json --noEmit",
     "test:cloudflare:preview-config": "node scripts/test-cloudflare-preview-config.mjs",
-    "test:editorial:complaint-notification": "node scripts/test-editorial-complaint-notification.mjs"
+    "test:editorial:complaint-notification": "node scripts/test-editorial-complaint-notification.mjs",
+    "test:storage:backup-policy": "node scripts/test-bbk-storage-backup-policy.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
