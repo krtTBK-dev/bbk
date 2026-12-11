@@ -12,7 +12,7 @@ export function AboutView() {
         <div className="container">
           <span className="eyebrow">TENTANG PENERBITAN</span>
           <h1>Merekod peristiwa.<br />Mengangkat suara komuniti.</h1>
-          <p><strong>Berita Bukit Kepayang (BBK)</strong> ialah sebuah akhbar digital komuniti dan media rasmi KRT Taman Bukit Kepayang. Kami melaporkan perkembangan setempat, mengetengahkan kisah masyarakat serta merakam aktiviti, pencapaian dan perubahan yang membentuk kehidupan komuniti.</p>
+          <p><strong>Buletin Bukit Kepayang</strong> ialah penerbitan digital komuniti yang diterbitkan oleh <strong>BBK — Media Rasmi KRT Taman Bukit Kepayang</strong>. Kami melaporkan perkembangan setempat, mengetengahkan kisah masyarakat serta merakam aktiviti, pencapaian dan perubahan yang membentuk kehidupan komuniti.</p>
         </div>
       </header>
       {/*
@@ -22,8 +22,8 @@ export function AboutView() {
       */}
       <section className="container about-publisher-statement">
         <div className="about-statement-body">
-          <p>BBK diterbitkan oleh <strong>Kawasan Rukun Tetangga (KRT) Taman Bukit Kepayang</strong>, dengan pengurusan dan penyelarasan operasi penerbitan dikendalikan oleh <strong>Biro Ekonomi dan Keusahawanan KRT</strong>.</p>
-          <p>Sebagai wadah informasi dan dokumentasi komuniti, BBK berperanan menyampaikan berita, mendokumentasikan sejarah setempat serta mengangkat suara dan aspirasi penduduk.</p>
+          <p>Buletin Bukit Kepayang diterbitkan oleh <strong>BBK — Media Rasmi KRT Taman Bukit Kepayang</strong>, dengan pengurusan dan penyelarasan operasi penerbitan dikendalikan oleh <strong>Biro Ekonomi dan Keusahawanan KRT</strong>.</p>
+          <p>Sebagai wadah informasi dan dokumentasi komuniti, Buletin Bukit Kepayang berperanan menyampaikan berita, mendokumentasikan sejarah setempat serta mengangkat suara dan aspirasi penduduk.</p>
           <p>Daripada perkembangan kejiranan hingga isu setempat, kami komited untuk membina sebuah platform media komuniti yang informatif, bertanggungjawab dan dekat dengan masyarakat.</p>
           <p className="about-statement-motto"><em>Berita Kita. Cerita Kita. Komuniti Kita.</em></p>
         </div>
@@ -56,13 +56,13 @@ export function AboutView() {
             </figcaption>
           </figure>
           <figure className="brand-card brand-card-publication">
-            <div className="brand-masthead-plate">
-              <img src="/brand/bbk-official-masthead.jpg" alt="Masthead rasmi Berita Bukit Kepayang dengan logo BBK, slogan dan visual bukit" width={1672} height={225} />
+            <div className="brand-masthead-plate" role="img" aria-label="Masthead rasmi Buletin Bukit Kepayang" style={{ display: 'grid', placeItems: 'center', minHeight: 112, padding: 18 }}>
+              <strong className="brand-masthead-title">BULETIN<br />BUKIT KEPAYANG</strong>
             </div>
             <figcaption>
-              <span className="brand-role">NAMA JENAMA AKHBAR</span>
-              <h3>Berita Bukit Kepayang</h3>
-              <p>Nama penerbitan akhbar digital. Imej masthead ini dipetik daripada bahan rasmi serahan BBK; logo organisasi dan nama akhbar kekal sebagai identiti yang berbeza.</p>
+              <span className="brand-role">NAMA PENERBITAN</span>
+              <h3>Buletin Bukit Kepayang</h3>
+              <p>Nama penerbitan digital yang diterbitkan oleh BBK — Media Rasmi KRT Taman Bukit Kepayang. Identiti organisasi BBK dan nama penerbitan ini kekal berasingan.</p>
               <dl className="brand-specs">
                 <div><dt>Slogan</dt><dd>Berita Kita. Cerita Kita. Komuniti Kita.</dd></div>
                 <div><dt>Warna portal</dt><dd>Hijau hutan <code>#174D38</code> · Emas <code>#D6B56D</code> · Putih</dd></div>
@@ -71,7 +71,7 @@ export function AboutView() {
           </figure>
         </div>
         <p className="brand-relationship-note">
-          <strong>Hubungan:</strong> Berita Bukit Kepayang diterbitkan oleh BBK — Media Rasmi KRT Taman Bukit Kepayang.
+          <strong>Hubungan:</strong> Buletin Bukit Kepayang diterbitkan oleh BBK — Media Rasmi KRT Taman Bukit Kepayang.
           Logo organisasi tidak menggantikan masthead akhbar, dan tema portal tidak diubah mengikut warna logo.
         </p>
       </section>
