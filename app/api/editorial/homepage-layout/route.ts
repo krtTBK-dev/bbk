@@ -2,19 +2,29 @@ import { NextResponse } from 'next/server';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 
-const SECTION_TYPES = new Set(['lead','latest','editor_picks','category','community']);
+const HOME_SECTIONS = new Set([
+  'utama','lagi-berita','tumpuan-editor','ringkasan','pilihan-editor','laporan-khas',
+  'berita-terkini','biro-group','galeri','seruan-komuniti','biro-berita-komuniti',
+  'biro-pendidikan','biro-ekonomi','biro-kesihatan','biro-sukan','biro-kebudayaan',
+  'biro-agama','biro-pembangunan','paling-dibaca','suara-penduduk','dunia-perniagaan',
+]);
 function validSections(value: unknown): value is Array<Record<string, unknown>> {
-  if (!Array.isArray(value) || value.length > 12) return false;
+  if (!Array.isArray(value) || value.length > 40) return false;
   const ids = new Set<string>();
   return value.every((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
     const section = item as Record<string, unknown>;
-    if (typeof section.id !== 'string' || !/^[a-z0-9_-]{1,40}$/.test(section.id) || ids.has(section.id)) return false;
-    if (typeof section.title !== 'string' || !section.title.trim() || section.title.length > 80) return false;
-    if (typeof section.type !== 'string' || !SECTION_TYPES.has(section.type)) return false;
-    if (typeof section.enabled !== 'boolean') return false;
-    if (section.category !== undefined && (typeof section.category !== 'string' || !/^[a-z0-9-]{1,80}$/.test(section.category))) return false;
-    ids.add(section.id); return true;
+    if (typeof section.id !== 'string' || !HOME_SECTIONS.has(section.id) || ids.has(section.id)) return false;
+    if (typeof section.visible !== 'boolean' || typeof section.removed !== 'boolean') return false;
+    if (section.title !== undefined && (typeof section.title !== 'string' || section.title.length > 100)) return false;
+    if (section.subtitle !== undefined && (typeof section.subtitle !== 'string' || section.subtitle.length > 160)) return false;
+    if (section.limit !== undefined && (!Number.isInteger(section.limit) || Number(section.limit) < 0 || Number(section.limit) > 20)) return false;
+    if (section.picks !== undefined && (!Array.isArray(section.picks) || section.picks.length > 8
+      || !section.picks.every((slug) => typeof slug === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)))) return false;
+    if (section.showImage !== undefined && typeof section.showImage !== 'boolean') return false;
+    if (section.showSummary !== undefined && typeof section.showSummary !== 'boolean') return false;
+    ids.add(section.id);
+    return true;
   });
 }
 
