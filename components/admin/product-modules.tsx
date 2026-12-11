@@ -31,13 +31,21 @@ async function jsonRequest(url: string, init?: RequestInit) {
   return data;
 }
 function feedbackError(error: unknown) { return error instanceof Error ? error.message : 'Backend tidak mengesahkan tindakan.'; }
+function localDateInput() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0,10);
+}
+function localDateTimeInput(offsetMs = 0) {
+  const date = new Date(Date.now() + offsetMs);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0,16);
+}
 
 export function AssignmentDesk() {
   const { categories } = useNewsroom();
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [roles, setRoles] = useState<TeamRole[]>([]);
   const [profiles, setProfiles] = useState<TeamProfile[]>([]);
-  const [form, setForm] = useState({ title: '', reporterId: '', category: categories[0]?.slug ?? 'berita-komuniti', location: '', coverageDate: new Date().toISOString().slice(0,10), instructions: '', priority: 'normal' as 'normal'|'high'|'urgent' });
+  const [form, setForm] = useState({ title: '', reporterId: '', category: categories[0]?.slug ?? 'berita-komuniti', location: '', coverageDate: localDateInput(), instructions: '', priority: 'normal' as 'normal'|'high'|'urgent' });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -220,7 +228,7 @@ export function CommunityCalendar() {
   const [events,setEvents]=useState<CalendarEvent[]>([]);
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
-  const [form,setForm]=useState({title:'',description:'',startsAt:new Date(Date.now()+86400000).toISOString().slice(0,16),endsAt:'',location:'',category:categories[0]?.slug??'berita-komuniti'});
+  const [form,setForm]=useState({title:'',description:'',startsAt:localDateTimeInput(86400000),endsAt:'',location:'',category:categories[0]?.slug??'berita-komuniti'});
   const refresh=useCallback(async()=>{const d=await jsonRequest('/api/editorial/calendar');setEvents(d.events??[]);},[]);
   useEffect(()=>{let live=true;refresh().catch(e=>{if(live)setError(feedbackError(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[refresh]);
   async function create(e:React.FormEvent){e.preventDefault();setBusy(true);setError('');setNotice('');try{await jsonRequest('/api/editorial/calendar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...form,startsAt:new Date(form.startsAt).toISOString(),endsAt:form.endsAt?new Date(form.endsAt).toISOString():null})});setForm(v=>({...v,title:'',description:'',location:''}));await refresh();setNotice('Acara disimpan sebagai draf. Terbitkan apabila butiran telah disahkan.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
@@ -240,7 +248,7 @@ export function CommunityCalendar() {
       {error&&<p className="form-inline-error" role="alert">{error}</p>}{notice&&<p className="form-inline-success" role="status">{notice}</p>}
     </section>
     <section className="admin-panel"><div className="admin-panel-head"><div><h2>Jadual komuniti</h2><p>{events.length} acara berdaftar · susunan kronologi</p></div><button className="button admin-secondary-button" onClick={()=>void refresh()}>Muat semula</button></div>
-      {loading?<p>Memuatkan acara…</p>:ordered.length===0?<p className="admin-empty-small">Belum ada acara komuniti.</p>:<div className="admin-panel-list">{ordered.map(ev=><article className="team-member-row" key={ev.id}><div><strong>{ev.title}</strong><p>{new Date(ev.starts_at).toLocaleString('ms-MY')} · {ev.location||'Lokasi belum ditetapkan'}</p><small>{ev.category} · {ev.status}</small></div><select disabled={busy} value={ev.status} onChange={e=>void setStatus(ev.id,e.target.value)}><option value="draft">Draf</option><option value="published">Terbitkan</option><option value="cancelled">Batal</option></select></article>)}</div>}
+      {loading?<p>Memuatkan acara…</p>:ordered.length===0?<p className="admin-empty-small">Belum ada acara komuniti.</p>:<div className="admin-panel-list">{ordered.map(ev=><article className="team-member-row" key={ev.id}><div><strong>{ev.title}</strong><p>{new Date(ev.starts_at).toLocaleString('ms-MY',{timeZone:'Asia/Kuala_Lumpur'})} · {ev.location||'Lokasi belum ditetapkan'}</p><small>{ev.category} · {ev.status}</small></div><select disabled={busy} value={ev.status} onChange={e=>void setStatus(ev.id,e.target.value)}><option value="draft">Draf</option><option value="published">Terbitkan</option><option value="cancelled">Batal</option></select></article>)}</div>}
     </section>
   </div>;
 }
