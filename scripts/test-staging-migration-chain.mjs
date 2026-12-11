@@ -21,12 +21,13 @@ const migrations = [
   ['20261211003218_bbk_calendar_events_module.sql', '20261211003218_bbk_calendar_events_module.sql'],
   ['20261211003654_bbk_homepage_layout_policy_precision.sql', '20261211003654_bbk_homepage_layout_policy_precision.sql'],
   ['20261211003821_bbk_newsroom_module_privilege_hardening.sql', '20261211003821_bbk_newsroom_module_privilege_hardening.sql'],
+  ['20261211005000_bbk_editorial_inbox_read_access.sql', '20261211005000_bbk_editorial_inbox_read_access.sql'],
   ['20261211034500_bbk_fk_supporting_indexes.sql', '20261211034500_bbk_fk_supporting_indexes.sql'],
 ];
 
-assert.equal(migrations.length, 20, 'the staging source chain must contain 19 applied versions plus the pending FK-index migration');
-assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 20,
-  'all 20 migration timestamps, including the pending FK-index migration, must be unique and ordered');
+assert.equal(migrations.length, 21, 'the staging source chain must contain 20 applied versions plus the pending FK-index migration');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 21,
+  'all 21 migration timestamps, including the pending FK-index migration, must be unique and ordered');
 
 const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
 const rbacStart = workflow.indexOf('  apply-rbac-schema:');
@@ -115,7 +116,7 @@ assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_insert/
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_update/i);
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_delete/i);
 
-console.log('PASS: all 19 applied staging migration versions plus the pending FK-index migration have source files and ordered workflow mappings');
+console.log('PASS: all 20 applied staging migration versions plus the pending FK-index migration have source files and ordered workflow mappings');
 console.log('PASS: new staging prefix and full follow-up chain are separate, manually gated operations');
 console.log('PASS: Storage policies remain Dashboard-owned and the migration only verifies the four exact policies');
 const fkIndexMigration = await readFile('supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql', 'utf8');
