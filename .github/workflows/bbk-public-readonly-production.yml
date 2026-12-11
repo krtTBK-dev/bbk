@@ -1,0 +1,117 @@
+name: BBK public read-only production release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/bbk-public-readonly-production.yml'
+      - 'app/**'
+      - 'components/**'
+      - 'context/**'
+      - 'lib/**'
+      - 'public/**'
+      - 'cloudflare/**'
+      - 'cloudflare-worker.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'next.config.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-public-readonly-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-public-snapshot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: bbk-production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+      NEXT_PUBLIC_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+      NEXT_PUBLIC_BUILD_ID: ${{ github.sha }}
+      # Deliberately keep Supabase unavailable in this temporary public-only release.
+      # This activates the checked-in, reviewed public snapshot and disables writes.
+      NEXT_PUBLIC_SUPABASE_URL: ''
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ''
+      BBK_DEPLOYMENT_ENVIRONMENT: production
+    steps:
+      - name: Checkout exact main commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@1c7d6f7e1c1f83c2f8f8c8f0d4b8c7e8d4f6e5e7 # pinned setup-node action
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate public snapshot and application types
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test "$NEXT_PUBLIC_SITE_URL" = 'https://bbk.krtbukitkepayang.workers.dev'
+          test -z "$NEXT_PUBLIC_SUPABASE_URL"
+          test -z "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+          npm ci
+          npm run typecheck
+          npm run test:public-snapshot-import
+
+      - name: Build public read-only portal
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build:cloudflare
+
+      - name: Deploy public read-only Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          npx wrangler deploy --config cloudflare/wrangler.production.jsonc \
+            --var "NEXT_PUBLIC_SITE_URL:$NEXT_PUBLIC_SITE_URL" \
+            --var "NEXT_PUBLIC_BUILD_ID:$NEXT_PUBLIC_BUILD_ID" \
+            --var 'BBK_DEPLOYMENT_ENVIRONMENT:production' \
+            --var 'BBK_WORKER_TARGET_NAME:bbk' \
+            --var 'BBK_EDITORIAL_RBAC_V2:false' \
+            --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
+
+      - name: Verify public portal and read-only boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$NEXT_PUBLIC_SITE_URL"
+          homepage="$(curl --fail --silent --show-error "$base/")"
+          printf '%s' "$homepage" | grep -qi 'Buletin Bukit Kepayang'
+          printf '%s' "$homepage" | grep -qi 'Taman Bukit Kepayang'
+          for path in /arkib /galeri /tentang-kami /polisi-editorial /aduan /berita/kepayang-fc-tewaskan-tmg-fc-4-3-perlawanan-persahabatan-disember-2026; do
+            curl --fail --silent --show-error --output /dev/null "$base$path"
+          done
+          curl --fail --silent --show-error --output /dev/null "$base/images/gotong-royong-utama.jpg"
+          # Editorial write APIs must fail closed while this release is public-only.
+          editorial_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$base/api/editorial/articles")"
+          test "$editorial_status" = '503'
+          # Public, read-only API routes remain available with safe empty defaults.
+          curl --fail --silent --show-error "$base/api/public/homepage-layout" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!v.layout||!Array.isArray(v.layout.sections))process.exit(1)})"
+          curl --fail --silent --show-error "$base/api/public/calendar" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!Array.isArray(v.events))process.exit(1)})"
+
+      - name: Record release limitation
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '## BBK public release'
+            echo
+            echo '- Public portal: read-only snapshot mode.'
+            echo '- Supabase backend: intentionally disabled for this release.'
+            echo '- Editorial writes: must return HTTP 503 until the production schema, Auth, Storage and secrets are installed and verified.'
+            echo '- This release is not the full editorial CMS activation.'
+          } >> "$GITHUB_STEP_SUMMARY"
