@@ -57,7 +57,7 @@ export function ArticleView({ slug }: { slug: string }) {
     '@context': 'https://schema.org', '@type': 'NewsArticle', headline: article.title, description: article.summary,
     image: [article.heroImage], datePublished: article.publishedAt, dateModified: article.correctedAt || article.updatedAt,
     author: [{ '@type': 'Person', name: article.reporterName }],
-    publisher: { '@type': 'Organization', name: 'Berita Bukit Kepayang' },
+    publisher: { '@type': 'Organization', name: 'BBK — Media Rasmi KRT Taman Bukit Kepayang' },
     isAccessibleForFree: true,
   };
 
