@@ -5,6 +5,9 @@ const config = JSON.parse(await readFile(new URL('../wrangler.jsonc', import.met
 assert.equal(config.name, 'bbk');
 assert.equal(config.previews?.vars?.BBK_DEPLOYMENT_ENVIRONMENT, 'staging');
 assert.equal(config.previews?.vars?.NEXT_PUBLIC_SUPABASE_URL, 'https://xoilwpfffnhzemvftwxs.supabase.co');
+assert.match(config.previews?.vars?.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '', /^sb_publishable_/);
+assert.ok(config.previews.vars.NEXT_PUBLIC_SUPABASE_ANON_KEY.length > 20);
+
 assert.equal(config.previews?.vars?.BBK_STAGING_APP_HOST, 'bbk-editorial-staging.krtbukitkepayang.workers.dev');
 assert.deepEqual(config.previews?.services, [
   { binding: 'WORKER_SELF_REFERENCE', service: 'bbk-editorial-staging' },

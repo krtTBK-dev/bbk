@@ -45,7 +45,8 @@
       "NEXT_PUBLIC_SITE_URL": "https://bbk-editorial-staging.krtbukitkepayang.workers.dev",
       "NEXT_PUBLIC_SUPABASE_URL": "https://xoilwpfffnhzemvftwxs.supabase.co",
       "BBK_EDITORIAL_RBAC_V2": "true",
-      "SUPABASE_MEDIA_BUCKET": "newsroom-media"
+      "SUPABASE_MEDIA_BUCKET": "newsroom-media",
+      "NEXT_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_yq_gEPwrkSN44YB5vLAppA_7eXP4bMc"
     },
     "services": [
       {
