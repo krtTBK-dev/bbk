@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:migration": "node scripts/test-editorial-migration.mjs",
+    "test:production:migration": "node scripts/test-production-editorial-baseline.mjs",
     "test:editorial:validation": "node --experimental-strip-types scripts/test-editorial-validation.mjs",
     "test:editorial:rpc": "node --experimental-strip-types scripts/test-editorial-rpc.mjs",
     "test:editorial:media-replacement": "node --experimental-strip-types scripts/test-editorial-media-replacement.mjs",
