@@ -1,0 +1,74 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { NextResponse } from 'next/server';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
+import { isSameOriginMutation } from '@/lib/security/request-origin';
+
+const TYPES = {
+  contact: 'Mesej kepada editor',
+  correction: 'Permintaan pembetulan',
+  business: 'Cadangan direktori perniagaan',
+  complaint: 'Aduan kejiranan',
+} as const;
+type MessageType = keyof typeof TYPES;
+
+export async function POST(request: Request) {
+  if (!isSameOriginMutation(request)) {
+    return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
+  }
+  const contentLength = Number(request.headers.get('content-length') ?? 0);
+  if (contentLength > 10_000) return NextResponse.json({ error: 'Borang terlalu besar.' }, { status: 413 });
+
+  let body: Record<string, unknown>;
+  try {
+    body = await request.json() as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: 'Data borang tidak sah.' }, { status: 400 });
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'Data borang tidak sah.' }, { status: 400 });
+  }
+  // Honeypot field: normal readers never see or fill this input.
+  if (typeof body.website === 'string' && body.website.trim()) {
+    return NextResponse.json({ error: 'Borang tidak dapat diterima.' }, { status: 400 });
+  }
+
+  const type = typeof body.type === 'string' ? body.type as MessageType : '';
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const contact = typeof body.contact === 'string' ? body.contact.trim() : '';
+  const subjectInput = typeof body.subject === 'string' ? body.subject.trim() : '';
+  const messageInput = typeof body.message === 'string' ? body.message.trim() : '';
+  const articleSlug = typeof body.articleSlug === 'string' ? body.articleSlug.trim() : '';
+  if (!(type in TYPES) || !name || name.length > 100 || !contact || contact.length > 120
+      || !subjectInput || subjectInput.length > 130 || !messageInput || messageInput.length > 3000
+      || (articleSlug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(articleSlug))) {
+    return NextResponse.json({ error: 'Nama, cara dihubungi, perkara atau butiran mesej tidak sah.' }, { status: 400 });
+  }
+
+  const subject = `[${TYPES[type]}] ${subjectInput}`;
+  const message = articleSlug ? `${messageInput}\n\nArtikel berkaitan: ${articleSlug}` : messageInput;
+  const accessCode = randomBytes(16).toString('hex').toUpperCase();
+  const accessCodeHash = createHash('sha256').update(accessCode).digest('hex');
+  const submissionKey = randomUUID();
+
+  try {
+    const admin = createSupabaseAdminClient();
+    const { data, error } = await admin.from('editorial_complaints').insert({
+      submission_key: submissionKey,
+      access_code_hash: accessCodeHash,
+      name,
+      contact,
+      subject,
+      message,
+    }).select('reference_number').single();
+    if (error || !data?.reference_number) {
+      return NextResponse.json({ error: 'Peti mesej newsroom tidak dapat menerima kiriman buat masa ini.' }, { status: 503 });
+    }
+    return NextResponse.json({
+      code: 'SAVED',
+      referenceNumber: data.reference_number,
+      accessCode,
+    }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return NextResponse.json({ error: 'Perkhidmatan newsroom tidak tersedia buat masa ini.' }, { status: 503 });
+  }
+}
