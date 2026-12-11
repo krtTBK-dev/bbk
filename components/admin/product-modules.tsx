@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNewsroom } from '@/context/newsroom';
 import { DEFAULT_IDENTITY, FONT_PILIHAN, identityStyle, type IdentityConfig } from '@/lib/site-identity';
-import { createDefaultSections, HOMEPAGE_SECTION_META, META_BY_ID, type HomepageSectionConfig, type HomepageSectionId, type HomepageZone } from '@/lib/homepage-layout';
+import { createDefaultSections, META_BY_ID, type HomepageSectionConfig, type HomepageSectionId, type HomepageZone } from '@/lib/homepage-layout';
 
 type TeamRole = { user_id: string; role: string; status: string };
 type TeamProfile = { user_id: string; full_name: string };
@@ -86,7 +86,7 @@ export function AssignmentDesk() {
 }
 
 export function HomepageVisualManager() {
-  const { articles } = useNewsroom();
+  const { articles, updateArticle } = useNewsroom();
   const [sections,setSections]=useState<HomepageSectionConfig[]>(createDefaultSections);
   const [published,setPublished]=useState<HomepageSectionConfig[]>([]);
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
@@ -136,6 +136,16 @@ export function HomepageVisualManager() {
       });
       if(publish)setPublished(result.published?.sections??sections);
       setNotice(publish?'Susun atur muka hadapan sudah diterbitkan kepada pembaca.':'Draf susun atur berjaya disimpan.');
+    }catch(cause){setError(feedbackError(cause));}
+    finally{setBusy(false);}
+  }
+  async function toggleArticle(articleId:string, field:'lead'|'editorPick', value:boolean){
+    setBusy(true);setError('');setNotice('');
+    try{
+      if(!await updateArticle(articleId,{[field]:value},field==='lead'?'Penempatan berita utama diubah oleh Ketua Editor.':'Pilihan editor muka hadapan diubah oleh Ketua Editor.')){
+        throw new Error('Penempatan artikel gagal disimpan.');
+      }
+      setNotice('Penempatan artikel disimpan dan direkodkan.');
     }catch(cause){setError(feedbackError(cause));}
     finally{setBusy(false);}
   }
@@ -195,7 +205,8 @@ export function HomepageVisualManager() {
         {visibleArticles.slice(0,100).map(article=><article className="team-member-row" key={article.id}>
           <div><strong>{article.title}</strong><p>{article.category} · {article.reporterName}</p></div>
           <div className="team-member-actions">
-            <label className="toggle-field"><input type="checkbox" checked={article.lead} disabled={busy} onChange={event=>void (async()=>{setBusy(true);try{if(!await (await import('@/context/newsroom')).useNewsroom){} }finally{setBusy(false);}})()}/><span>Utama</span></label>
+            <label className="toggle-field"><input type="checkbox" checked={article.lead} disabled={busy} onChange={event=>void toggleArticle(article.id,'lead',event.target.checked)}/><span>Utama</span></label>
+            <label className="toggle-field"><input type="checkbox" checked={article.editorPick} disabled={busy} onChange={event=>void toggleArticle(article.id,'editorPick',event.target.checked)}/><span>Pilihan editor</span></label>
           </div>
         </article>)}
         {!visibleArticles.length&&<p className="admin-empty-small">Belum ada artikel diterbitkan.</p>}
