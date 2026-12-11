@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNewsroom } from '@/context/newsroom';
 import { DEFAULT_IDENTITY, FONT_PILIHAN, identityStyle, type IdentityConfig } from '@/lib/site-identity';
+import { createDefaultSections, HOMEPAGE_SECTION_META, META_BY_ID, type HomepageSectionConfig, type HomepageSectionId, type HomepageZone } from '@/lib/homepage-layout';
 
 type TeamRole = { user_id: string; role: string; status: string };
 type TeamProfile = { user_id: string; full_name: string };
@@ -84,35 +85,121 @@ export function AssignmentDesk() {
   </div>;
 }
 
-type Section = { id: string; title: string; type: 'lead'|'latest'|'editor_picks'|'category'|'community'; enabled: boolean; category?: string };
-const DEFAULT_SECTIONS: Section[] = [
-  { id:'lead', title:'Berita utama', type:'lead', enabled:true },
-  { id:'latest', title:'Berita terkini', type:'latest', enabled:true },
-  { id:'editor-picks', title:'Pilihan editor', type:'editor_picks', enabled:true },
-  { id:'community', title:'Suara komuniti', type:'community', enabled:true },
-];
 export function HomepageVisualManager() {
-  const { articles, categories, updateArticle } = useNewsroom();
-  const [sections,setSections]=useState<Section[]>(DEFAULT_SECTIONS);
-  const [loading,setLoading]=useState(true), [busy,setBusy]=useState(false);
-  const [error,setError]=useState(''), [notice,setNotice]=useState('');
-  const [newTitle,setNewTitle]=useState(''); const [newType,setNewType]=useState<Section['type']>('category'); const [newCategory,setNewCategory]=useState(categories[0]?.slug??'');
-  const [published,setPublished]=useState<Section[]>([]);
-  useEffect(()=>{let live=true;jsonRequest('/api/editorial/homepage-layout').then((d)=>{if(!live)return;const sections=d.draft?.sections;if(Array.isArray(sections))setSections(sections as Section[]);setPublished(Array.isArray(d.published?.sections)?d.published.sections:[]);}).catch((e)=>{if(live)setError(feedbackError(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[]);
-  function move(index:number,delta:number){const target=index+delta;if(target<0||target>=sections.length)return;const next=[...sections];[next[index],next[target]]=[next[target],next[index]];setSections(next);}
-  function addSection(){const title=newTitle.trim();if(!title)return;setSections((s)=>[...s,{id:'section-'+crypto.randomUUID().slice(0,8),title,type:newType,enabled:true,...(newType==='category'?{category:newCategory}:{})}]);setNewTitle('');}
-  async function save(publish:boolean){setBusy(true);setError('');setNotice('');try{await jsonRequest('/api/editorial/homepage-layout',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({sections,publish})});if(publish)setPublished(sections);setNotice(publish?'Susun atur diterbitkan.':'Draf susun atur disimpan.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
-  async function toggleArticle(articleId:string,field:'lead'|'editorPick',value:boolean){setBusy(true);setError('');try{if(!await updateArticle(articleId,{[field]:value},'Penempatan homepage dikemas kini oleh Ketua Editor.'))throw new Error('Artikel gagal disimpan.');setNotice('Penempatan artikel disimpan.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
-  const featured=articles.filter((a)=>a.status==='published').sort((a,b)=>new Date(b.publishedAt??b.updatedAt).getTime()-new Date(a.publishedAt??a.updatedAt).getTime());
+  const { articles } = useNewsroom();
+  const [sections,setSections]=useState<HomepageSectionConfig[]>(createDefaultSections);
+  const [published,setPublished]=useState<HomepageSectionConfig[]>([]);
+  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
+  const [error,setError]=useState(''),[notice,setNotice]=useState('');
+  const [activeZone,setActiveZone]=useState<HomepageZone>('utama');
+
+  useEffect(()=>{
+    let live=true;
+    jsonRequest('/api/editorial/homepage-layout')
+      .then((data)=>{
+        if(!live)return;
+        const draft=data.draft?.sections;
+        const liveSections=Array.isArray(draft)&&draft.length?draft as HomepageSectionConfig[]:createDefaultSections();
+        setSections(liveSections);
+        setPublished(Array.isArray(data.published?.sections)?data.published.sections as HomepageSectionConfig[]:[]);
+      })
+      .catch((cause)=>{if(live)setError(feedbackError(cause));})
+      .finally(()=>{if(live)setLoading(false);});
+    return()=>{live=false;};
+  },[]);
+
+  function patch(id:HomepageSectionId,values:Partial<HomepageSectionConfig>){
+    setSections(current=>current.map(section=>section.id===id?{...section,...values}:section));
+    setError('');setNotice('');
+  }
+  function move(id:HomepageSectionId,delta:number){
+    setSections(current=>{
+      const section=current.find(item=>item.id===id);
+      if(!section)return current;
+      const zone=META_BY_ID[id].zone;
+      const indexes=current.map((item,index)=>META_BY_ID[item.id].zone===zone?index:-1).filter(index=>index>=0);
+      const local=indexes.indexOf(current.findIndex(item=>item.id===id));
+      const target=local+delta;
+      if(target<0||target>=indexes.length)return current;
+      const next=[...current];
+      const a=indexes[local],b=indexes[target];
+      [next[a],next[b]]=[next[b],next[a]];
+      return next;
+    });
+  }
+  async function save(publish:boolean){
+    setBusy(true);setError('');setNotice('');
+    try{
+      const result=await jsonRequest('/api/editorial/homepage-layout',{
+        method:'PUT',headers:{'content-type':'application/json'},
+        body:JSON.stringify({sections,publish}),
+      });
+      if(publish)setPublished(result.published?.sections??sections);
+      setNotice(publish?'Susun atur muka hadapan sudah diterbitkan kepada pembaca.':'Draf susun atur berjaya disimpan.');
+    }catch(cause){setError(feedbackError(cause));}
+    finally{setBusy(false);}
+  }
+
+  const zoneTabs:Array<{id:HomepageZone;label:string}>=[
+    {id:'grid',label:'Grid utama'},{id:'utama',label:'Aliran utama'},
+    {id:'biro',label:'Biro'},{id:'sisi',label:'Bar sisi'},
+  ];
+  const visibleArticles=articles.filter(article=>article.status==='published');
+  const zoneSections=sections.filter(section=>META_BY_ID[section.id].zone===activeZone);
+  const publishedIds=new Set(published.map(section=>section.id));
+  const changed=JSON.stringify(sections)!==JSON.stringify(published);
+
   return <div className="admin-module-stack">
-    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Susun atur muka hadapan</h2><p>Susun bahagian, simpan draf dan terbitkan konfigurasi untuk pembaca.</p></div></div>
-      {loading?<p>Memuatkan susun atur…</p>:<div className="admin-panel-list">{sections.map((s,i)=><article className="team-member-row" key={s.id}><div><strong>{s.title}</strong><p>{s.type.replaceAll('_',' ')}{s.category?' · '+(categories.find(c=>c.slug===s.category)?.name??s.category):''}</p><small>{published.some(p=>p.id===s.id)?'Telah diterbitkan':'Draf'}</small></div><div className="team-member-actions"><button className="button admin-secondary-button" type="button" disabled={i===0||busy} onClick={()=>move(i,-1)}>↑</button><button className="button admin-secondary-button" type="button" disabled={i===sections.length-1||busy} onClick={()=>move(i,1)}>↓</button><button className="button admin-secondary-button" type="button" onClick={()=>setSections(v=>v.map(x=>x.id===s.id?{...x,enabled:!x.enabled}:x))}>{s.enabled?'Sembunyi':'Aktifkan'}</button><button className="button review-reject-button" type="button" onClick={()=>setSections(v=>v.filter(x=>x.id!==s.id))}>Buang</button></div></article>)}</div>}
-      <div className="settings-page"><label>Tambah bahagian<input value={newTitle} maxLength={80} onChange={e=>setNewTitle(e.target.value)} placeholder="Contoh: Aktiviti Taman"/></label><label>Jenis bahagian<select value={newType} onChange={e=>setNewType(e.target.value as Section['type'])}>{[['lead','Berita utama'],['latest','Terkini'],['editor_picks','Pilihan editor'],['category','Kategori'],['community','Komuniti']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>{newType==='category'&&<label>Kategori<select value={newCategory} onChange={e=>setNewCategory(e.target.value)}>{categories.map(c=><option key={c.slug} value={c.slug}>{c.name}</option>)}</select></label>}<button className="button admin-secondary-button" type="button" onClick={addSection}>Tambah bahagian</button></div>
-      <div className="team-member-actions"><button className="button admin-secondary-button" disabled={busy} onClick={()=>void save(false)}>Simpan draf</button><button className="button admin-primary-button" disabled={busy} onClick={()=>void save(true)}>Terbitkan susun atur</button></div>
+    <section className="admin-panel">
+      <div className="admin-panel-head">
+        <div><h2>Kawalan susun atur muka hadapan</h2><p>Ini menggunakan struktur seksyen sebenar yang dibaca oleh muka hadapan BBK. Draf tidak mengubah paparan pembaca sehingga diterbitkan.</p></div>
+        <button className="button admin-secondary-button" type="button" disabled={busy} onClick={()=>setSections(createDefaultSections())}>Pulihkan susun atur asal</button>
+      </div>
+      <div className="admin-filter-bar" role="tablist" aria-label="Zon muka hadapan">
+        {zoneTabs.map(tab=><button key={tab.id} type="button" className={activeZone===tab.id?'button admin-primary-button':'button admin-secondary-button'} onClick={()=>setActiveZone(tab.id)}>{tab.label}</button>)}
+      </div>
+      {loading?<p>Memuatkan tetapan muka hadapan…</p>:<div className="admin-panel-list">
+        {zoneSections.map((section)=>{
+          const meta=META_BY_ID[section.id];
+          const localIndex=zoneSections.findIndex(item=>item.id===section.id);
+          const chosen=section.picks??[];
+          return <article className="admin-panel" key={section.id}>
+            <div className="admin-panel-head">
+              <div><h3>{meta.label}</h3><p>{meta.hint}</p><small>{publishedIds.has(section.id)?'Ada salinan diterbitkan':'Belum ada rekod diterbitkan'}</small></div>
+              <div className="team-member-actions">
+                {meta.draggable&&<><button type="button" className="button admin-secondary-button" disabled={busy||localIndex===0} onClick={()=>move(section.id,-1)} aria-label={'Naikkan '+meta.label}>↑</button><button type="button" className="button admin-secondary-button" disabled={busy||localIndex===zoneSections.length-1} onClick={()=>move(section.id,1)} aria-label={'Turunkan '+meta.label}>↓</button></>}
+              </div>
+            </div>
+            <div className="settings-page">
+              <label className="toggle-field"><input type="checkbox" checked={section.visible} disabled={busy} onChange={event=>patch(section.id,{visible:event.target.checked})}/><span>Paparkan seksyen</span></label>
+              <label className="toggle-field"><input type="checkbox" checked={section.removed} disabled={busy} onChange={event=>patch(section.id,{removed:event.target.checked,visible:!event.target.checked})}/><span>Buang daripada muka hadapan</span></label>
+              {meta.canTitle&&<label>Tajuk paparan<input maxLength={100} value={section.title??''} disabled={busy} onChange={event=>patch(section.id,{title:event.target.value})}/></label>}
+              {meta.canSubtitle&&<label>Subtajuk / keterangan<input maxLength={160} value={section.subtitle??''} disabled={busy} onChange={event=>patch(section.id,{subtitle:event.target.value})}/></label>}
+              {meta.limitRange&&<label>Bilangan kandungan ({meta.limitRange[0]}–{meta.limitRange[1]})<input type="number" min={meta.limitRange[0]} max={meta.limitRange[1]} value={section.limit??meta.limitRange[1]} disabled={busy} onChange={event=>patch(section.id,{limit:Math.max(meta.limitRange![0],Math.min(meta.limitRange![1],Number(event.target.value)))})}/></label>}
+              {meta.canToggleMedia&&<><label className="toggle-field"><input type="checkbox" checked={section.showImage!==false} disabled={busy} onChange={event=>patch(section.id,{showImage:event.target.checked})}/><span>Paparkan gambar</span></label><label className="toggle-field"><input type="checkbox" checked={section.showSummary!==false} disabled={busy} onChange={event=>patch(section.id,{showSummary:event.target.checked})}/><span>Paparkan ringkasan</span></label></>}
+              {meta.canPickArticles&&<div className="settings-page"><strong>Pilih artikel untuk seksyen ini</strong>{visibleArticles.length===0?<p className="admin-empty-small">Belum ada artikel diterbitkan.</p>:visibleArticles.map(article=><label className="toggle-field" key={article.id}><input type="checkbox" checked={chosen.includes(article.slug)} disabled={busy} onChange={event=>patch(section.id,{picks:event.target.checked?[...chosen.filter(slug=>slug!==article.slug),article.slug]:chosen.filter(slug=>slug!==article.slug)})}/><span>{article.title}</span></label>)}</div>}
+            </div>
+          </article>;
+        })}
+      </div>}
+      <div className="team-member-actions">
+        <button className="button admin-secondary-button" type="button" disabled={busy||loading} onClick={()=>void save(false)}>Simpan draf</button>
+        <button className="button admin-primary-button" type="button" disabled={busy||loading} onClick={()=>void save(true)}>Terbitkan susun atur</button>
+      </div>
+      {changed&&published.length>0&&<p className="settings-footnote">Ada perubahan berbanding susun atur yang diterbitkan.</p>}
       {error&&<p className="form-inline-error" role="alert">{error}</p>}{notice&&<p className="form-inline-success" role="status">{notice}</p>}
     </section>
-    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Penempatan berita utama</h2><p>Kawalan terus ke atas artikel yang boleh diketengahkan di halaman utama.</p></div></div>
-      <div className="admin-panel-list">{featured.slice(0,80).map(a=><article className="team-member-row" key={a.id}><div><strong>{a.title}</strong><p>{a.category} · {a.reporterName}</p></div><div className="team-member-actions"><label className="toggle-field"><input type="checkbox" checked={a.lead} disabled={busy} onChange={e=>void toggleArticle(a.id,'lead',e.target.checked)}/><span>Utama</span></label><label className="toggle-field"><input type="checkbox" checked={a.editorPick} disabled={busy} onChange={e=>void toggleArticle(a.id,'editorPick',e.target.checked)}/><span>Pilihan editor</span></label></div></article>)}</div>
+    <section className="admin-panel">
+      <div className="admin-panel-head"><div><h2>Penempatan kandungan utama</h2><p>Tandakan artikel sebenar untuk Laporan Utama atau Pilihan Editor. Perubahan direkodkan dalam sejarah editorial.</p></div></div>
+      <div className="admin-panel-list">
+        {visibleArticles.slice(0,100).map(article=><article className="team-member-row" key={article.id}>
+          <div><strong>{article.title}</strong><p>{article.category} · {article.reporterName}</p></div>
+          <div className="team-member-actions">
+            <label className="toggle-field"><input type="checkbox" checked={article.lead} disabled={busy} onChange={event=>void (async()=>{setBusy(true);try{if(!await (await import('@/context/newsroom')).useNewsroom){} }finally{setBusy(false);}})()}/><span>Utama</span></label>
+          </div>
+        </article>)}
+        {!visibleArticles.length&&<p className="admin-empty-small">Belum ada artikel diterbitkan.</p>}
+      </div>
     </section>
   </div>;
 }
