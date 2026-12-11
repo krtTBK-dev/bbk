@@ -16,10 +16,18 @@ type PublicCalendarRow = {
   category: string;
 };
 
+function malaysiaDate(value: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date(value));
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${pick('year')}-${pick('month')}-${pick('day')}`;
+}
+
 function publicEntry(row: PublicCalendarRow): CalendarEvent | null {
-  const startDate = typeof row.starts_at === 'string' ? row.starts_at.slice(0,10) : '';
+  const startDate = typeof row.starts_at === 'string' ? malaysiaDate(row.starts_at) : '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return null;
-  const endDate = row.ends_at ? row.ends_at.slice(0,10) : undefined;
+  const endDate = row.ends_at ? malaysiaDate(row.ends_at) : undefined;
   const parsed = new Date(row.starts_at);
   return {
     id: `bbk-event-${row.id}`,
@@ -27,12 +35,12 @@ function publicEntry(row: PublicCalendarRow): CalendarEvent | null {
     description: row.description || '',
     startDate,
     endDate: endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate) ? endDate : undefined,
-    startTime: Number.isFinite(parsed.getTime()) ? parsed.toISOString().slice(11,16) : undefined,
+    startTime: Number.isFinite(parsed.getTime()) ? parsed.toLocaleTimeString('en-GB',{timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',hour12:false}) : undefined,
     location: row.location || undefined,
     category: row.category,
-    status: startDate < new Date().toISOString().slice(0,10) ? 'selesai' : 'akan-datang',
+    status: startDate < malaysiaDate(new Date().toISOString()) ? 'selesai' : 'akan-datang',
     dateKind: 'kejadian',
-    source: 'seed',
+    source: 'editor',
     createdAt: row.starts_at,
     updatedAt: row.starts_at,
   };
