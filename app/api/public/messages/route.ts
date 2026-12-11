@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Borang tidak dapat diterima.' }, { status: 400 });
   }
 
-  const type = typeof body.type === 'string' ? body.type as MessageType : '';
+  const type = (typeof body.type === 'string' ? body.type : '') as MessageType;
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const contact = typeof body.contact === 'string' ? body.contact.trim() : '';
   const subjectInput = typeof body.subject === 'string' ? body.subject.trim() : '';
@@ -48,8 +48,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Nama, cara dihubungi, perkara atau butiran mesej tidak sah.' }, { status: 400 });
   }
 
-  const subject = `[${TYPES[type]}] ${subjectInput}`;
+  const subject = type === 'correction'
+    ? '[Permintaan pembetulan] Artikel'
+    : `[${TYPES[type]}] ${subjectInput}`;
   const message = articleSlug ? `${messageInput}\n\nArtikel berkaitan: ${articleSlug}` : messageInput;
+  if (message.length > 3000) {
+    return NextResponse.json({ error: 'Butiran mesej melebihi had selepas pautan artikel ditambah.' }, { status: 400 });
+  }
   const accessCode = randomBytes(16).toString('hex').toUpperCase();
   const accessCodeHash = createHash('sha256').update(accessCode).digest('hex');
   const submissionKey = randomUUID();
