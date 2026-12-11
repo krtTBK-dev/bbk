@@ -26,10 +26,11 @@ const migrations = [
   ['20261211034500_bbk_fk_supporting_indexes.sql', '20261211034500_bbk_fk_supporting_indexes.sql'],
   ['20261211035000_bbk_identity_upsert_select.sql', '20261211035000_bbk_identity_upsert_select.sql'],
   ['20261211035500_bbk_identity_upsert_update.sql', '20261211035500_bbk_identity_upsert_update.sql'],
+  ['20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql', '20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql'],
 ];
 
-assert.equal(migrations.length, 24, 'the staging source chain must contain the 23 existing migrations plus the identity upsert UPDATE privilege migration');
-assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 24,
+assert.equal(migrations.length, 25, 'the staging source chain must include all existing migrations plus the Inbox E2E cleanup privilege migration');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 25,
   'all 24 migration timestamps must be unique and ordered');
 
 const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
@@ -155,6 +156,14 @@ assert.ok(!normalizedIdentityGrant.includes('DISABLE ROW LEVEL SECURITY')
   && !normalizedIdentityGrant.includes('DROP POLICY')
   && !normalizedIdentityGrant.includes('GRANT ALL'),
   'identity upsert repair must retain RLS and must not broaden write privileges');
+const inboxCleanupGrant = await readFile(
+  'supabase/staging/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql', 'utf8',
+);
+assert.match(inboxCleanupGrant, /GRANT DELETE ON TABLE public\\.editorial_complaint_notification_outbox TO service_role;/);
+assert.match(inboxCleanupGrant, /REVOKE DELETE ON TABLE public\\.editorial_complaint_notification_outbox\\s+FROM PUBLIC, anon, authenticated;/);
+assert.doesNotMatch(inboxCleanupGrant, /GRANT DELETE[^;]+TO (PUBLIC|anon|authenticated)/i,
+  'only the staging service_role may delete E2E notification outbox rows');
+
 const identityUpdateGrant = await readFile(
   'supabase/staging/20261211035500_bbk_identity_upsert_update.sql', 'utf8',
 );

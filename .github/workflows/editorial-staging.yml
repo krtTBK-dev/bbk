@@ -226,6 +226,7 @@ jobs:
           cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
           cp supabase/staging/20261211035000_bbk_identity_upsert_select.sql "$workdir/supabase/migrations/20261211035000_bbk_identity_upsert_select.sql"
           cp supabase/staging/20261211035500_bbk_identity_upsert_update.sql "$workdir/supabase/migrations/20261211035500_bbk_identity_upsert_update.sql"
+          cp supabase/staging/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql "$workdir/supabase/migrations/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql"
           # The Dashboard-owned four Storage policies must already exist.
           # Migration 20261208051151 is verification-only and fails closed otherwise.
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run

@@ -61,7 +61,7 @@ function runPlaywright(env) {
   });
 }
 
-async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId, runId, categorySnapshot, siteContent, userMetadata, homepageLayout }) {
+async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId, runId, runStartedAt, categorySnapshot, siteContent, userMetadata, homepageLayout }) {
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
@@ -216,8 +216,9 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
   // communications first because the foreign key intentionally restricts parent deletion.
   const inboxSubject = `[Aduan kejiranan] BBK E2E Inbox ${runId}`;
   const complaintUrl = new URL('/rest/v1/editorial_complaints', supabaseUrl.origin);
-  complaintUrl.searchParams.set('select', 'id,subject');
+  complaintUrl.searchParams.set('select', 'id,subject,created_at');
   complaintUrl.searchParams.set('subject', `eq.${inboxSubject}`);
+  complaintUrl.searchParams.set('created_at', `gte.${runStartedAt}`);
   let complaintRows;
   try {
     const result = await requestJson(complaintUrl, { headers: serviceHeaders });
@@ -231,8 +232,50 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
       fail('refusing Inbox cleanup for a complaint without a valid ID');
       continue;
     }
+    if (typeof complaint.created_at !== 'string' || Date.parse(complaint.created_at) < Date.parse(runStartedAt)) {
+      fail(`refusing Inbox cleanup for complaint ${complaint.id} created before this run`);
+      continue;
+    }
+
+    // Outbox and communications have RESTRICT foreign keys to the complaint.
+    // Delete only their rows attached to this exact run-tagged complaint first.
+    const outboxUrl = new URL('/rest/v1/editorial_complaint_notification_outbox', supabaseUrl.origin);
+    outboxUrl.searchParams.set('select', 'id,created_at');
+    outboxUrl.searchParams.set('complaint_id', `eq.${complaint.id}`);
+    try {
+      const outboxResult = await requestJson(outboxUrl, { headers: serviceHeaders });
+      if (!outboxResult.response.ok || !Array.isArray(outboxResult.body)) {
+        fail(`could not enumerate Inbox outbox rows for complaint ${complaint.id}`, outboxResult.response.status);
+        continue;
+      }
+      for (const outbox of outboxResult.body) {
+        if (typeof outbox.id !== 'number' || typeof outbox.created_at !== 'string'
+            || Date.parse(outbox.created_at) < Date.parse(runStartedAt)) {
+          fail(`refusing to remove an Inbox outbox row outside this run for complaint ${complaint.id}`);
+          continue;
+        }
+        const deleteOutboxUrl = new URL('/rest/v1/editorial_complaint_notification_outbox', supabaseUrl.origin);
+        deleteOutboxUrl.searchParams.set('id', `eq.${outbox.id}`);
+        const deletedOutbox = await requestJson(deleteOutboxUrl, {
+          method: 'DELETE',
+          headers: { ...serviceHeaders, Prefer: 'return=representation' },
+        });
+        if (!deletedOutbox.response.ok || !Array.isArray(deletedOutbox.body) || deletedOutbox.body.length !== 1) {
+          fail(`could not remove Inbox notification outbox row ${outbox.id}`, deletedOutbox.response.status);
+        }
+      }
+      const verifyOutbox = await requestJson(outboxUrl, { headers: serviceHeaders });
+      if (!verifyOutbox.response.ok || !Array.isArray(verifyOutbox.body) || verifyOutbox.body.length !== 0) {
+        fail(`Inbox notification outbox rows remain for complaint ${complaint.id}`, verifyOutbox.response.status);
+        continue;
+      }
+    } catch {
+      fail(`could not clean Inbox notification outbox rows for complaint ${complaint.id}`);
+      continue;
+    }
+
     const communicationUrl = new URL('/rest/v1/editorial_complaint_communications', supabaseUrl.origin);
-    communicationUrl.searchParams.set('select', 'id');
+    communicationUrl.searchParams.set('select', 'id,created_at');
     communicationUrl.searchParams.set('complaint_id', `eq.${complaint.id}`);
     try {
       const communicationResult = await requestJson(communicationUrl, { headers: serviceHeaders });
@@ -241,6 +284,11 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
         continue;
       }
       for (const communication of communicationResult.body) {
+        if (typeof communication.id !== 'string' || typeof communication.created_at !== 'string'
+            || Date.parse(communication.created_at) < Date.parse(runStartedAt)) {
+          fail(`refusing to remove an Inbox communication outside this run for complaint ${complaint.id}`);
+          continue;
+        }
         const deleteCommunicationUrl = new URL('/rest/v1/editorial_complaint_communications', supabaseUrl.origin);
         deleteCommunicationUrl.searchParams.set('id', `eq.${communication.id}`);
         const deleted = await requestJson(deleteCommunicationUrl, {
@@ -250,6 +298,11 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
         if (!deleted.response.ok || !Array.isArray(deleted.body) || deleted.body.length !== 1) {
           fail(`could not remove Inbox communication ${communication.id}`, deleted.response.status);
         }
+      }
+      const verifyCommunications = await requestJson(communicationUrl, { headers: serviceHeaders });
+      if (!verifyCommunications.response.ok || !Array.isArray(verifyCommunications.body) || verifyCommunications.body.length !== 0) {
+        fail(`Inbox communications remain for complaint ${complaint.id}`, verifyCommunications.response.status);
+        continue;
       }
       const deleteComplaintUrl = new URL('/rest/v1/editorial_complaints', supabaseUrl.origin);
       deleteComplaintUrl.searchParams.set('id', `eq.${complaint.id}`);
@@ -354,7 +407,7 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     }
   } catch { fail('could not restore and verify original portal settings and announcements'); }
 
-  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, assignments, calendar events, Inbox complaint, category, media, homepage layout, profile and portal state handled.`);
+  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, assignments, calendar events, Inbox outbox, communications and complaint, category, media, homepage layout, profile and portal state handled.`);
   return !failed;
 }
 
@@ -389,7 +442,8 @@ async function main() {
         || !pendingRecovery?.siteContent || typeof pendingRecovery.siteContent !== 'object'
         || !pendingRecovery?.userMetadata || typeof pendingRecovery.userMetadata !== 'object'
         || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pendingRecovery?.userId ?? '')
-        || !pendingRecovery?.category || typeof pendingRecovery.category !== 'object') {
+        || !pendingRecovery?.category || typeof pendingRecovery.category !== 'object'
+        || typeof pendingRecovery?.startedAt !== 'string' || !Number.isFinite(Date.parse(pendingRecovery.startedAt))) {
       throw new Error('The recovery snapshot does not match the selected non-production project or is incomplete; no request was sent.');
     }
   } else if (recoveryOnly) {
@@ -411,6 +465,7 @@ async function main() {
   let originalHomepageLayout;
   let categorySnapshot;
   const runId = recoveryOnly ? pendingRecovery.runId : `bbk-e2e-${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  const runStartedAt = recoveryOnly ? pendingRecovery.startedAt : new Date().toISOString();
   let testExitCode = 1;
   let cleanupFailed = false;
 
@@ -488,7 +543,7 @@ async function main() {
       originalUserMetadata = authResult.body.user.user_metadata ?? {};
       const recoverySnapshot = {
         projectRef: expectedRef, runId, userId: authenticatedUserId,
-        siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot, homepageLayout: originalHomepageLayout,
+        siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot, homepageLayout: originalHomepageLayout, startedAt: runStartedAt,
       };
       writeFileSync(recoveryFile, encryptRecoverySnapshot(recoverySnapshot, recoveryServiceKey), {
         encoding: 'utf8', mode: 0o600, flag: 'wx',
@@ -521,7 +576,7 @@ async function main() {
     testExitCode = 1;
   } finally {
     if (originalSiteContent && originalUserMetadata && accessToken) {
-      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId: authenticatedUserId, runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata, homepageLayout: originalHomepageLayout });
+      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId: authenticatedUserId, runId, runStartedAt, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata, homepageLayout: originalHomepageLayout });
       if (!cleanupFailed) {
         try { unlinkSync(recoveryFile); }
         catch {
