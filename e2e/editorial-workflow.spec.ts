@@ -537,7 +537,7 @@ test('Public portal presents Buletin Bukit Kepayang and preserves BBK media iden
 
 
 test('Category Manager saves an edit to PostgreSQL and can read it back', async ({ browser }) => {
-  test.setTimeout(75_000);
+  test.setTimeout(60_000);
   const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
   const snapshot = JSON.parse(process.env.BBK_E2E_CATEGORY_SNAPSHOT ?? 'null') as {
     id: string; name: string; slug: string; description: string;
@@ -559,7 +559,9 @@ test('Category Manager saves an edit to PostgreSQL and can read it back', async 
     console.info('[bbk-modules] Category: target row visible; open edit');
     await row.getByRole('button', { name: `Edit ${snapshot.name}` }).click();
     const description = `Ujian simpan kategori BBK ${runId}`;
-    await page.getByLabel('Penerangan', { exact: true }).fill(description);
+    const descriptionField = page.locator('#bbk-category-description');
+    await expect(descriptionField).toBeVisible({ timeout: 10_000 });
+    await descriptionField.fill(description);
     const save = page.waitForResponse(response =>
       response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT',
       { timeout: 15_000 });
@@ -639,7 +641,7 @@ test('Editorial profile updates the authenticated Supabase Auth profile', async 
     const readback = await page.request.get('/api/editorial/profile');
     expect(readback.ok()).toBeTruthy();
     const data = await readback.json() as { profile: { displayName: string } };
-    expect(data.profile.displayName).toBe(name);
+    await expect.poll(async () => data.profile.displayName, { timeout: 15_000 }).toBe(name);
     console.info('[bbk-modules] Profile: Auth save and read-back passed');
   } finally {
     await context.close().catch(() => undefined);
@@ -647,7 +649,7 @@ test('Editorial profile updates the authenticated Supabase Auth profile', async 
 });
 
 test('Important announcements publish to anonymous readers and can be hidden', async ({ browser }) => {
-  test.setTimeout(75_000);
+  test.setTimeout(60_000);
   const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
   if (!appUrl) throw new Error('Staging app URL is missing.');
   const editorContext = await browser.newContext({ baseURL: appUrl.origin });
@@ -664,7 +666,9 @@ test('Important announcements publish to anonymous readers and can be hidden', a
     await editor.getByRole('button', { name: 'Pengumuman Penting', exact: true }).click();
     const announcement = `BBK E2E Announcement ${runId}`;
     await editor.getByLabel('Teks pengumuman', { exact: true }).fill(announcement);
-    await editor.getByLabel('Keutamaan', { exact: true }).selectOption('important');
+    const priorityField = editor.locator('#bbk-announcement-priority');
+    await expect(priorityField).toBeVisible({ timeout: 10_000 });
+    await priorityField.selectOption('important');
     const save = editor.waitForResponse(response =>
       response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT',
       { timeout: 15_000 });
@@ -744,9 +748,15 @@ test('Public complaint is processed in Inbox and internal note is persisted', as
     await expect(row).toBeVisible();
     await row.click();
     const note = `Nota dalaman E2E ${runId}`;
-    await editor.getByLabel('Status', { exact: true }).selectOption('reviewing');
-    await editor.getByLabel('Tindakan', { exact: true }).selectOption('internal_note');
-    await editor.getByLabel('Catatan / balasan', { exact: true }).fill(note);
+    const statusField = editor.locator('#bbk-inbox-status');
+    const actionField = editor.locator('#bbk-inbox-action');
+    const noteField = editor.locator('#bbk-inbox-note');
+    await expect(statusField).toBeVisible({ timeout: 10_000 });
+    await expect(actionField).toBeVisible({ timeout: 10_000 });
+    await expect(noteField).toBeVisible({ timeout: 10_000 });
+    await statusField.selectOption('reviewing');
+    await actionField.selectOption('internal_note');
+    await noteField.fill(note);
     const saveNote = editor.waitForResponse(response =>
       response.url().includes('/api/editorial/inbox') && response.request().method() === 'POST',
       { timeout: 15_000 });
