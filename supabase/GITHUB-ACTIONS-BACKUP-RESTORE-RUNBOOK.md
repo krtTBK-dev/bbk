@@ -1,6 +1,6 @@
 # Runbook: BBK application-schema backup and local restore rehearsal
 
-**Status: draft implementation; not yet run against production credentials. Production remains NO-GO.**
+**Status: backup/restore implementation and Local Stack rehearsal tested; production-origin backup has not yet been run. Production remains NO-GO.**
 
 Workflow:
 - `.github/workflows/bbk-supabase-backup-restore.yml`
@@ -13,7 +13,7 @@ The live Supabase organization is on the **Free** plan (verified through the con
 
 This is deliberately an **application-schema logical backup**, not a full Supabase project backup. It is designed for BBK's pre-launch state and is a **one-time pre-baseline release gate**, not a continuous production disaster-recovery system. Run it before `0001_bbk_editorial_production_baseline.sql`; it restores the pre-baseline app schema and rehearses that baseline on Local Stack. The current script fails closed if it detects any Auth users, any Storage bucket, any Storage object or PostgreSQL large objects. After the baseline creates `newsroom-media`, this exact workflow is no longer an eligible recovery path; a separate post-baseline database-and-Storage backup design is required before future content/media writes. It does not back up Auth users, Storage buckets/objects, global database roles, project secrets, OAuth provider configuration, Edge Functions, DNS or Cloudflare configuration.
 
-The workflow is manual-only, restricted to `main`, requires a fixed confirmation string, a change reference and the `bbk-backup-restore-approval` GitHub Environment. GitHub requires a `workflow_dispatch` workflow file to exist on the repository's default branch before it can be launched. At the time of this report the backup workflow exists on the operations branch, not on `main`; PR #6 (`Add manually gated backup workflow trigger to main`) adds a one-file trigger-only workflow to `main`, pinned to CI-passed implementation commit `b2df03f403499aac7f22939e55955a4ec8a32664`. PR #6 remains draft and must be independently reviewed/approved/merged before any dispatch is possible. It does not merge the portal or apply SQL. A backup run does not authorize production migration or deployment.
+The workflow is manual-only, restricted to `main`, and requires a fixed confirmation string, a change reference and the `bbk-backup-restore-approval` GitHub Environment. PR #6 was merged to `main` as commit `ae8d3a9e3099c6daca62bc4001bdf8241eca79ee`; it adds only the manual `workflow_dispatch` file and pins the operations source to tested commit `08d8314f94e72bb22efc34f8f22f7a0538ba60da`. It has no push, pull-request or schedule trigger, and the merge did not run the backup. The manual workflow is now available on the default branch, but remains undispatched until the protected Environment, reviewer, role password/DB URI and age recipient are configured. A backup run does not authorize production migration or deployment.
 
 ## Why the backup method changed
 
@@ -31,16 +31,16 @@ No `--role` flag is passed. The connection principal has `BYPASSRLS` so `pg_dump
 
 ## One-time DB principal provisioning
 
-The SQL file `supabase/ops/bbk-backup-reader-provision.sql` is an operator-run script, not a migration and not part of the backup workflow. It has not been executed on production.
+The SQL file `supabase/ops/bbk-backup-reader-provision.sql` is an operator-run script, not a migration and not part of the backup workflow. It was executed on production on 11 December 2026 as `postgres`; postflight confirms `bbk_backup_reader` exists as `NOLOGIN`, no password, no memberships, no write/CREATE/ownership privileges, and no migration history was added. Do not rerun it: it intentionally fails closed if the role or helper already exists.
 
 After a written CTO/DBA approval:
 1. Run `supabase/ops/bbk-backup-reader-provision.sql` once in the Supabase SQL Editor as the database administrator. It creates `bbk_backup_reader` as `NOLOGIN`, with no password. It must remain unable to connect at this stage.
 2. From an approved administrator workstation, open an interactive TLS `psql` session to the same database. Do not put the administrator password in a shell argument or command history.
-3. In that interactive `psql` session, run `\password bbk_backup_reader`. Enter and confirm a unique, high-entropy password at the hidden prompts. Then run `ALTER ROLE bbk_backup_reader LOGIN;`. The role becomes usable only after this deliberate second step.
+3. In that interactive `psql` session, run `\password bbk_backup_reader`. Enter and confirm a unique, high-entropy password at the hidden prompts. Then run `ALTER ROLE bbk_backup_reader LOGIN;`. The role becomes usable only after this deliberate second step. The production role currently remains NOLOGIN; this step has not been performed.
 4. Store the resulting Session Pooler URI only as the GitHub Environment secret `BBK_SUPABASE_DB_URL`. Do not commit or print the password/URI. The backup workflow remains manual-only and requires a separate reviewer approval.
 5. The URI must use the session pooler, database `postgres`, port `5432`, TLS (`sslmode=require` or `verify-full`) and username `bbk_backup_reader.mplzoqudbzrevhehghbc`.
 
-The provisioned role has `NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`, no role memberships and no write, schema-create or ownership rights. The SQL grants SELECT only on BBK application schemas/tables/sequences (`public`, `bbk_internal`, `bbk_public_projection`). It does **not** grant direct USAGE or SELECT on Supabase-managed `auth` or `storage` schemas. The separate `bbk_internal.bbk_backup_platform_inventory()` SECURITY DEFINER function, owned by `postgres` and fixed to `search_path=pg_catalog`, is executable only by this backup role and returns only four exact counts: Auth users, Storage buckets, Storage objects and PostgreSQL large objects. Its owner/search_path/ACL are checked before use. The production catalog preflight verified that `postgres` can read those exact managed tables and owns the helper; no membership in `supabase_auth_admin` or `supabase_storage_admin` is granted. Default SELECT privileges are scoped only to `public`, `bbk_internal` and `bbk_public_projection` for objects created by `postgres`.
+The provisioned role has `NOLOGIN NOINHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION`, no role memberships and no write, schema-create or ownership rights. It has SELECT only on BBK application schemas/tables/sequences and no direct USAGE/SELECT on managed `auth` or `storage` schemas. `bbk_internal.bbk_backup_platform_inventory()` is a postgres-owned SECURITY DEFINER helper that returns only four exact counts. The companion `bbk_internal.bbk_backup_storage_policy_ready()` is a postgres-owned SECURITY DEFINER helper that returns only a boolean and dynamically calls `public.bbk_storage_policy_ready()` once the app baseline exists; before that it returns false. Both are fixed to `search_path=pg_catalog`, executable only by `bbk_backup_reader`, and rejected for anon/authenticated/service_role. The production helper inventory was provisioned and verified; the Storage-readiness companion delta script is `supabase/ops/bbk-backup-reader-storage-policy-readiness.sql`. No membership in `supabase_auth_admin` or `supabase_storage_admin` is granted. Default SELECT privileges are scoped only to BBK application schemas.
 
 The role is deliberately created as NOLOGIN with no password. Only the separate interactive `\password` + `ALTER ROLE ... LOGIN` operation activates a connection credential. The shared live-session guard requires `rolcanlogin=true`, `default_transaction_read_only=on`, BYPASSRLS, no memberships and no write capabilities.
 
@@ -117,18 +117,18 @@ Only after a CTO/DBA approval for this read-only operation and after the princip
 
 This workflow does not apply production SQL, modify Auth/Storage, or deploy the Cloudflare Worker.
 
-- Post-baseline media backup is handled separately by `.github/workflows/bbk-storage-backup-restore.yml` and `scripts/ci/run-bbk-storage-backup-restore.sh`. It is manual-only, not yet on `main`, not dispatched and still requires its own GitHub Environment, production Auth backup identity, backup-reader credential, ciphertext custody, offline decryption and independent retention. See `supabase/PRODUCTION-ACTIVATION-RUNBOOK.md` section 13.
+- Post-baseline media backup is handled separately by `.github/workflows/bbk-storage-backup-restore.yml` and `scripts/ci/run-bbk-storage-backup-restore.sh`. It remains on the production-candidate branch, not `main`, and has not been dispatched. It now fails closed unless `bbk_internal.bbk_backup_storage_policy_ready()` returns true, which requires the exact five-policy set and rejects a sixth permissive policy. It still requires its own GitHub Environment, production Auth backup identity, backup-reader credential, ciphertext custody, offline decryption and independent retention. See `supabase/PRODUCTION-ACTIVATION-RUNBOOK.md` section 13.
 
 ## Current evidence and blockers
 
 - Latest complete local rehearsal CI passed on GitHub Actions run [48591546856](https://github.com/krtTBK-dev/bbk/actions/runs/48591546856), tested head `722204e`. It passed native Supabase Local Stack baseline + five local Storage policies + readiness, list-only media backup identity and media backup/restore SHA-256 round-trip, PostgreSQL 17.12 dump/restore regression, PGlite, 14/2/11 importer, outbox/cron and TypeScript.
 - PostgreSQL 17 role-attribute regression passed: a non-superuser with `CREATEROLE+BYPASSRLS` can create a child role with BYPASSRLS; a CREATEROLE role without BYPASSRLS cannot. Production role attributes were checked read-only and match the positive case; this test did not modify production.
 - The PostgreSQL 17.12 dump/restore regression uses disposable synthetic rows. It verifies RLS reads, denied INSERT/SET ROLE, portable default-ACL filtering, restore of schema/data/ACL/RLS trigger and future public/private defaults. It is not a dump from production and does not prove offline decryption.
-- The production backup principal has **not** been created or activated. No production password, database URI secret or GitHub Environment secret has been provisioned.
+- The production backup principal has been created in NOLOGIN state. No production password, login activation, database URI secret or GitHub Environment secret has been provisioned.
 - The manual backup workflow has **not** been dispatched against production. No production dump, encrypted production artifact, offline decryption or production-origin restore has been performed.
 - The backup workflow is a one-time **pre-baseline** gate and fails closed if it sees any Auth user, Storage bucket/object or PostgreSQL large object. It is not a continuous post-launch backup system.
 - Storage object bytes, Auth state beyond the zero-user gate, project-level Auth settings, Edge Functions, secrets, DNS and Cloudflare configuration are not covered.
-- The workflow dispatch file is not yet on `main`; draft PR #6 adds the one-file manual-only trigger pinned to the CI-tested implementation SHA. PR #6 requires independent review/merge and GitHub Environment configuration before dispatch.
+- The workflow-dispatch file is now on `main` through PR #6 commit `ae8d3a9`; it is manual-only and pinned to `08d8314`. It has not been dispatched. GitHub Environment reviewer/secrets/variables still require manual setup.
 - No production SQL, Auth configuration, Storage policy, Worker or main branch has been changed.
 
 ## Technical references

@@ -57,6 +57,20 @@ $inventory_schema_guard$;
 
 DO $inventory_function_collision_guard$
 BEGIN
+  IF NOT pg_catalog.has_function_privilege(r.oid, 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
+     OR NOT (
+       SELECT p.prosecdef
+              AND p.proowner = 'postgres'::regrole
+              AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       FROM pg_catalog.pg_proc p
+       WHERE p.oid = 'bbk_internal.bbk_backup_storage_policy_ready()'::regprocedure
+     ) THEN
+    RAISE EXCEPTION 'Storage readiness probe owner/search_path/SECURITY DEFINER/EXECUTE ACL is not restricted to backup reader';
+  END IF;
+
   IF pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()') IS NOT NULL THEN
     RAISE EXCEPTION 'bbk_internal.bbk_backup_platform_inventory() already exists; inspect and reconcile it manually instead of replacing it';
   END IF;
@@ -95,6 +109,30 @@ CREATE ROLE bbk_backup_reader
   NOREPLICATION
   CONNECTION LIMIT 2;
 
+-- Boolean-only check of the full Storage policy manifest. The public
+-- function is created by the later application baseline, so the dynamic call
+-- returns false until that function and all five exact Dashboard policies exist.
+CREATE FUNCTION bbk_internal.bbk_backup_storage_policy_ready()
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+DECLARE
+  v_ready boolean;
+BEGIN
+  IF pg_catalog.to_regprocedure('public.bbk_storage_policy_ready()') IS NULL THEN
+    RETURN false;
+  END IF;
+  EXECUTE 'SELECT public.bbk_storage_policy_ready()' INTO v_ready;
+  RETURN COALESCE(v_ready, false);
+END;
+$function$;
+ALTER FUNCTION bbk_internal.bbk_backup_storage_policy_ready() OWNER TO postgres;
+REVOKE ALL ON FUNCTION bbk_internal.bbk_backup_storage_policy_ready()
+  FROM PUBLIC, anon, authenticated, service_role;
+
 GRANT CONNECT ON DATABASE postgres TO bbk_backup_reader;
 
 -- Direct access is limited to the BBK application schemas. Do not request
@@ -123,6 +161,7 @@ BEGIN
   END IF;
   EXECUTE 'GRANT USAGE ON SCHEMA bbk_internal TO bbk_backup_reader';
   EXECUTE 'GRANT EXECUTE ON FUNCTION bbk_internal.bbk_backup_platform_inventory() TO bbk_backup_reader';
+  EXECUTE 'GRANT EXECUTE ON FUNCTION bbk_internal.bbk_backup_storage_policy_ready() TO bbk_backup_reader';
 END;
 $private_backup_reader_access$;
 
@@ -198,7 +237,10 @@ BEGIN
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
       AND p.prosecdef
-      AND p.oid <> pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()')
+      AND p.oid NOT IN (
+        pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()'),
+        pg_catalog.to_regprocedure('bbk_internal.bbk_backup_storage_policy_ready()')
+      )
       AND pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE')
   ) THEN
     RAISE EXCEPTION 'backup-reader can execute an unapproved BBK SECURITY DEFINER function';

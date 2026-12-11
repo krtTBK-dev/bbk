@@ -52,6 +52,28 @@ BEGIN
     RAISE EXCEPTION 'Approved platform inventory function EXECUTE ACL is not backup-reader-only';
   END IF;
 
+  IF NOT pg_catalog.has_function_privilege('bbk_backup_reader','bbk_internal.bbk_backup_storage_policy_ready()','EXECUTE')
+     OR pg_catalog.has_function_privilege('anon','bbk_internal.bbk_backup_storage_policy_ready()','EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated','bbk_internal.bbk_backup_storage_policy_ready()','EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role','bbk_internal.bbk_backup_storage_policy_ready()','EXECUTE') THEN
+    RAISE EXCEPTION 'Storage readiness probe EXECUTE ACL is not backup-reader-only';
+  END IF;
+
+  IF bbk_internal.bbk_backup_storage_policy_ready() IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'The exact reviewed five-policy Storage set must be ready before backup';
+  END IF;
+
+  -- Permissive policies are ORed. A sixth broad policy must fail closed.
+  CREATE POLICY bbk_backup_reader_unsafe_policy_probe ON storage.objects
+    FOR SELECT TO authenticated USING (true);
+  IF bbk_internal.bbk_backup_storage_policy_ready() IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'Storage readiness probe accepted an extra permissive policy';
+  END IF;
+  DROP POLICY bbk_backup_reader_unsafe_policy_probe ON storage.objects;
+  IF bbk_internal.bbk_backup_storage_policy_ready() IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'Storage readiness probe did not recover after the extra policy was removed';
+  END IF;
+
   IF EXISTS (
        SELECT 1
        FROM pg_catalog.pg_namespace n
@@ -77,7 +99,10 @@ BEGIN
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname IN ('public','bbk_internal','bbk_public_projection')
       AND p.prosecdef
-      AND p.oid <> pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()')
+      AND p.oid NOT IN (
+        pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()'),
+        pg_catalog.to_regprocedure('bbk_internal.bbk_backup_storage_policy_ready()')
+      )
       AND pg_catalog.has_function_privilege('bbk_backup_reader',p.oid,'EXECUTE')
   ) THEN
     RAISE EXCEPTION 'Backup reader can execute an unapproved BBK SECURITY DEFINER function after baseline installation';
@@ -87,4 +112,4 @@ $backup_reader_access$;
 
 ROLLBACK;
 
-\echo PASS: pre-provisioned backup reader has future public/private SELECT ACLs, no app writes and no SECURITY DEFINER execution
+\echo PASS: backup reader helper ACLs are restricted; readiness rejects extra permissive Storage policies

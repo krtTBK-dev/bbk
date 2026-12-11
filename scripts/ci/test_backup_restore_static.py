@@ -237,6 +237,7 @@ def main() -> int:
         for token in (
             "assert-bbk-backup-reader.sql",
             "bbk_backup_platform_inventory()",
+            "bbk_backup_storage_policy_ready()",
             "default_transaction_read_only=on",
             "backup-bbk-storage-objects.mjs",
             "age --encrypt",
