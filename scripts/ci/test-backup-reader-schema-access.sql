@@ -64,12 +64,11 @@ BEGIN
   END IF;
 
   -- Permissive policies are ORed. A sixth broad policy must fail closed.
-  CREATE POLICY bbk_backup_reader_unsafe_policy_probe ON storage.objects
-    FOR SELECT TO authenticated USING (true);
+  EXECUTE 'CREATE POLICY bbk_backup_reader_unsafe_policy_probe ON storage.objects FOR SELECT TO authenticated USING (true)';
   IF bbk_internal.bbk_backup_storage_policy_ready() IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'Storage readiness probe accepted an extra permissive policy';
   END IF;
-  DROP POLICY bbk_backup_reader_unsafe_policy_probe ON storage.objects;
+  EXECUTE 'DROP POLICY bbk_backup_reader_unsafe_policy_probe ON storage.objects';
   IF bbk_internal.bbk_backup_storage_policy_ready() IS DISTINCT FROM true THEN
     RAISE EXCEPTION 'Storage readiness probe did not recover after the extra policy was removed';
   END IF;

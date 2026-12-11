@@ -57,20 +57,6 @@ $inventory_schema_guard$;
 
 DO $inventory_function_collision_guard$
 BEGIN
-  IF NOT pg_catalog.has_function_privilege(r.oid, 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
-     OR pg_catalog.has_function_privilege('anon', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
-     OR pg_catalog.has_function_privilege('authenticated', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
-     OR pg_catalog.has_function_privilege('service_role', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
-     OR NOT (
-       SELECT p.prosecdef
-              AND p.proowner = 'postgres'::regrole
-              AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
-       FROM pg_catalog.pg_proc p
-       WHERE p.oid = 'bbk_internal.bbk_backup_storage_policy_ready()'::regprocedure
-     ) THEN
-    RAISE EXCEPTION 'Storage readiness probe owner/search_path/SECURITY DEFINER/EXECUTE ACL is not restricted to backup reader';
-  END IF;
-
   IF pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()') IS NOT NULL THEN
     RAISE EXCEPTION 'bbk_internal.bbk_backup_platform_inventory() already exists; inspect and reconcile it manually instead of replacing it';
   END IF;
@@ -260,6 +246,20 @@ BEGIN
        ) THEN
       RAISE EXCEPTION 'platform inventory function owner/search_path/SECURITY DEFINER/EXECUTE ACL is not restricted to backup reader';
     END IF;
+  END IF;
+
+  IF NOT pg_catalog.has_function_privilege(r.oid, 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'bbk_internal.bbk_backup_storage_policy_ready()', 'EXECUTE')
+     OR NOT (
+       SELECT p.prosecdef
+              AND p.proowner = 'postgres'::regrole
+              AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       FROM pg_catalog.pg_proc p
+       WHERE p.oid = 'bbk_internal.bbk_backup_storage_policy_ready()'::regprocedure
+     ) THEN
+    RAISE EXCEPTION 'Storage readiness probe owner/search_path/SECURITY DEFINER/EXECUTE ACL is not restricted to backup reader';
   END IF;
 
   IF EXISTS (
