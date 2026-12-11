@@ -90,8 +90,8 @@ jobs:
           set -euo pipefail
           base="$NEXT_PUBLIC_SITE_URL"
           homepage="$(curl --fail --silent --show-error "$base/")"
-          printf '%s' "$homepage" | grep -qi 'Buletin Bukit Kepayang'
-          printf '%s' "$homepage" | grep -qi 'Taman Bukit Kepayang'
+          [[ "$homepage" == *'Buletin Bukit Kepayang'* ]]
+          [[ "$homepage" == *'Taman Bukit Kepayang'* ]]
           for path in /arkib /galeri /tentang-kami /polisi-editorial /aduan /berita/kepayang-fc-tewaskan-tmg-fc-4-3-perlawanan-persahabatan-disember-2026; do
             curl --fail --silent --show-error --output /dev/null "$base$path"
           done
