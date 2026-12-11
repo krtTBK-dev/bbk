@@ -79,10 +79,10 @@ jobs:
           AGE_SHA256='63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd'
           AGE_ARCHIVE="$RUNNER_TEMP/age-v${AGE_VERSION}-linux-amd64.tar.gz"
           AGE_EXTRACT="$RUNNER_TEMP/age-v${AGE_VERSION}"
-          curl --fail --silent --show-error --location \\
-            "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" \\
+          curl --fail --silent --show-error --location \
+            "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" \
             --output "$AGE_ARCHIVE"
-          printf '%s  %s\\n' "$AGE_SHA256" "$AGE_ARCHIVE" | sha256sum --check --status
+          printf '%s  %s\n' "$AGE_SHA256" "$AGE_ARCHIVE" | sha256sum --check --status
           mkdir -p "$AGE_EXTRACT"
           tar -xzf "$AGE_ARCHIVE" -C "$AGE_EXTRACT"
           AGE_BINARY="$(find "$AGE_EXTRACT" -type f -name age -perm -u+x -print -quit)"
