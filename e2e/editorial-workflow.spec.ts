@@ -822,16 +822,59 @@ test('User Management suspends and restores staging accounts; Analytics reads li
   }
 
   async function restoreActive(userId: string | undefined, role: 'journalist' | 'assistant_chief_editor') {
-    if (!userId || await currentRoleStatus(userId, role) !== 'suspended') return;
-    const response = await page.request.post('/api/editorial/team', {
-      data: {
-        action: role === 'journalist' ? 'reactivate_journalist' : 'reactivate_assistant',
-        userId,
-        note: 'Pemulihan automatik E2E: pastikan identiti staging kembali aktif.',
-      },
+    if (!userId) return;
+    if (!supabaseUrl || !anonKey) throw new Error('E2E cleanup is missing the pinned staging Supabase configuration.');
+
+    // This recovery path is deliberately independent of the Playwright page/context:
+    // Playwright closes the browser context when a test times out.
+    const loginResponse = await fetch(new URL('/auth/v1/token?grant_type=password', supabaseUrl), {
+      method: 'POST',
+      headers: { apikey: anonKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
     });
-    if (!response.ok()) throw new Error(`E2E cleanup could not reactivate ${role} (HTTP ${response.status()}).`);
-    await waitForRoleStatus(userId, role, 'active');
+    if (!loginResponse.ok) throw new Error(`E2E cleanup could not re-authenticate the staging Chief Editor (HTTP ${loginResponse.status}).`);
+    const login = await loginResponse.json() as { access_token?: string };
+    if (!login.access_token) throw new Error('E2E cleanup did not receive a staging Chief Editor access token.');
+
+    const headers = {
+      apikey: anonKey,
+      Authorization: `Bearer ${login.access_token}`,
+      'content-type': 'application/json',
+    };
+    const queryStatus = async () => {
+      const url = new URL('/rest/v1/editorial_roles', supabaseUrl);
+      url.searchParams.set('select', 'status');
+      url.searchParams.set('user_id', `eq.${userId}`);
+      url.searchParams.set('role', `eq.${role}`);
+      const response = await fetch(url, { headers });
+      if (!response.ok) throw new Error(`E2E cleanup could not read ${role} status (HTTP ${response.status}).`);
+      const rows = await response.json() as Array<{ status: string }>;
+      return rows[0]?.status ?? 'missing';
+    };
+
+    try {
+      const status = await queryStatus();
+      if (status === 'active') return;
+      if (status !== 'suspended') throw new Error(`E2E cleanup expected ${role} to be suspended or active; received ${status}.`);
+
+      const rpcName = role === 'journalist' ? 'bbk_set_journalist_status' : 'bbk_set_assistant_chief_status';
+      const response = await fetch(new URL(`/rest/v1/rpc/${rpcName}`, supabaseUrl), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          p_user_id: userId,
+          p_status: 'active',
+          p_note: 'Pemulihan automatik E2E: pulihkan identiti staging kepada status aktif asal.',
+        }),
+      });
+      if (!response.ok) throw new Error(`E2E cleanup could not reactivate ${role} (HTTP ${response.status}).`);
+      const result = await response.json() as { status?: string };
+      if (result.status !== 'active' || await queryStatus() !== 'active') {
+        throw new Error(`E2E cleanup could not verify ${role} returned to active status.`);
+      }
+    } finally {
+      await fetch(new URL('/auth/v1/logout', supabaseUrl), { method: 'POST', headers }).catch(() => undefined);
+    }
   }
 
   try {
