@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useNewsroom } from '@/context/newsroom';
-import { DEFAULT_IDENTITY, FONT_PILIHAN, identityStyle, type IdentityConfig } from '@/lib/site-identity';
+import { DEFAULT_IDENTITY, FONT_PILIHAN, type IdentityConfig } from '@/lib/site-identity';
+import { identityStyle } from '@/lib/use-site-identity';
 import { createDefaultSections, META_BY_ID, type HomepageSectionConfig, type HomepageSectionId, type HomepageZone } from '@/lib/homepage-layout';
 
 type TeamRole = { user_id: string; role: string; status: string };
