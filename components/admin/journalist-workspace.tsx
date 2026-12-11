@@ -148,7 +148,8 @@ export function JournalistWorkspace() {
             {assignment.status === 'new' && <option value="new">Baharu</option>}
             {assignment.status === 'revision' && <option value="revision">Pembetulan diperlukan</option>}
             {assignment.status === 'in_coverage' && <option value="in_coverage">Dalam liputan</option>}
-            <option value="in_coverage">Dalam liputan</option><option value="submitted">Hantar kepada editor</option>
+            {assignment.status !== 'in_coverage' && <option value="in_coverage">Dalam liputan</option>}
+            <option value="submitted">Hantar kepada editor</option>
           </select>}
         </div>
       </article>) : <p className="admin-empty-small">Belum ada tugasan diagihkan kepada akaun ini.</p>}
