@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Check, CheckCircle2, Copy, FileImage, Film, FolderOpen, ImagePlus, Library, Link2, Search, Trash2, Video, X } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
 import type { MediaAsset } from '@/lib/types';
@@ -19,6 +19,16 @@ export function MediaLibrary() {
   const [error, setError] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [copied, setCopied] = useState('');
+
+  // Categories arrive from Supabase after the component's first render.
+  // Keep the upload form on a valid active category instead of retaining an empty
+  // initial value that the media API correctly rejects with HTTP 400.
+  useEffect(() => {
+    if (!categories.length) return;
+    setForm((current) => categories.some((item) => item.slug === current.category)
+      ? current
+      : { ...current, category: categories[0].slug });
+  }, [categories]);
 
   const assets = useMemo(() => {
     const scopedArticles = activeRole === 'reporter' ? articles.filter((article) => article.reporterId === activeReporterId) : articles;

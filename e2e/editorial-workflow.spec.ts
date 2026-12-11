@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from './fixtures';
 import { DEFAULT_IDENTITY, type IdentityConfig } from '../lib/site-identity';
+import { createDefaultSections } from '../lib/homepage-layout';
 
 const productionProjectRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -208,6 +209,196 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     if (identityRestoreFailure) throw new Error(identityRestoreFailure);
     console.info('[bbk-e2e] Header & identity edit, publish and anonymous reader rendering passed.');
 
+    // Assignment Desk: assign a real active staging journalist, then persist a status change.
+    const assignmentTitle = 'BBK E2E Assignment ' + runId;
+    await page.getByRole('button', { name: 'Assignment Desk', exact: true }).click();
+    const reporterSelect = page.getByLabel('Wartawan bertugas');
+    await expect.poll(async () => reporterSelect.locator('option:not([value=""])').count()).toBeGreaterThan(0);
+    const reporterId = await reporterSelect.locator('option:not([value=""])').first().getAttribute('value');
+    expect(reporterId).toBeTruthy();
+    await reporterSelect.selectOption(reporterId!);
+    await page.getByLabel('Tajuk tugasan').fill(assignmentTitle);
+    await page.getByLabel('Lokasi liputan').fill('Taman Bukit Kepayang');
+    await page.getByLabel('Tarikh liputan').fill(new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+    const assignmentCreate = page.waitForResponse((response) =>
+      response.url().includes('/api/editorial/assignments') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Agihkan tugasan', exact: true }).click();
+    const assignmentResponse = await assignmentCreate;
+    const assignmentBody = await assignmentResponse.json().catch(() => ({})) as { assignment?: { id?: string }; error?: string };
+    expect(assignmentResponse.status(),
+      'Assignment create returned HTTP ' + assignmentResponse.status() + ': ' + (assignmentBody.error ?? ''),
+    ).toBe(201);
+    expect(assignmentBody.assignment?.id).toBeTruthy();
+    const assignmentRow = page.locator('.team-member-row').filter({ hasText: assignmentTitle });
+    await expect(assignmentRow).toBeVisible();
+    const assignmentStatus = assignmentRow.getByRole('combobox');
+    const assignmentPatch = page.waitForResponse((response) =>
+      response.url().includes('/api/editorial/assignments') && response.request().method() === 'PATCH');
+    await assignmentStatus.selectOption('completed');
+    expect((await assignmentPatch).ok()).toBeTruthy();
+    const assignmentsRead = await page.request.get('/api/editorial/assignments');
+    expect(assignmentsRead.ok()).toBeTruthy();
+    const assignmentsBody = await assignmentsRead.json() as { assignments: Array<{ title: string; status: string }> };
+    expect(assignmentsBody.assignments.find((item) => item.title === assignmentTitle)?.status).toBe('completed');
+    console.info('[bbk-e2e] Assignment Desk create, assign and status update passed.');
+
+    // Community Calendar: create a draft, publish it to anonymous readers, then cancel it.
+    const eventTitle = 'BBK E2E Event ' + runId;
+    await page.getByRole('button', { name: 'Kalendar Komuniti', exact: true }).click();
+    await page.getByLabel('Nama acara').fill(eventTitle);
+    await page.getByLabel('Penerangan').fill('Acara ujian automatik staging. Tidak untuk edisi awam.');
+    const eventStart = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    const eventStartLocal = new Date(eventStart.getTime() - eventStart.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    await page.getByLabel('Tarikh dan masa mula').fill(eventStartLocal);
+    await page.getByLabel('Lokasi').fill('Taman Bukit Kepayang');
+    const eventCategory = page.getByLabel('Kategori');
+    const eventCategoryValue = await eventCategory.locator('option').first().getAttribute('value');
+    expect(eventCategoryValue).toBeTruthy();
+    await eventCategory.selectOption(eventCategoryValue!);
+    const eventCreate = page.waitForResponse((response) =>
+      response.url().includes('/api/editorial/calendar') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Simpan acara', exact: true }).click();
+    const eventResponse = await eventCreate;
+    const eventBody = await eventResponse.json().catch(() => ({})) as { event?: { id?: string }; error?: string };
+    expect(eventResponse.status(),
+      'Calendar create returned HTTP ' + eventResponse.status() + ': ' + (eventBody.error ?? ''),
+    ).toBe(201);
+    expect(eventBody.event?.id).toBeTruthy();
+    const eventRow = page.locator('.team-member-row').filter({ hasText: eventTitle });
+    await expect(eventRow).toBeVisible();
+    const anonymousCalendar = await browser.newContext({ baseURL: targetAppUrl.origin });
+    try {
+      const publishEvent = page.waitForResponse((response) =>
+        response.url().includes('/api/editorial/calendar') && response.request().method() === 'PATCH');
+      await eventRow.getByRole('combobox').selectOption('published');
+      expect((await publishEvent).ok()).toBeTruthy();
+      const publicCalendar = await anonymousCalendar.request.get('/api/public/calendar');
+      expect(publicCalendar.ok()).toBeTruthy();
+      const publicCalendarBody = await publicCalendar.json() as { events: Array<{ id: string; title: string }> };
+      expect(publicCalendarBody.events.some((item) => item.id === eventBody.event?.id && item.title === eventTitle)).toBe(true);
+
+      const cancelEvent = page.waitForResponse((response) =>
+        response.url().includes('/api/editorial/calendar') && response.request().method() === 'PATCH');
+      await eventRow.getByRole('combobox').selectOption('cancelled');
+      expect((await cancelEvent).ok()).toBeTruthy();
+      const cancelledCalendar = await anonymousCalendar.request.get('/api/public/calendar');
+      expect(cancelledCalendar.ok()).toBeTruthy();
+      const cancelledBody = await cancelledCalendar.json() as { events: Array<{ id: string; title: string }> };
+      expect(cancelledBody.events.some((item) => item.id === eventBody.event?.id)).toBe(false);
+    } finally {
+      await anonymousCalendar.close();
+    }
+    console.info('[bbk-e2e] Community Calendar create, publish, public read and cancellation passed.');
+
+    // Homepage Visual Manager: save a draft, prove it is hidden from readers, publish, and restore.
+    const layoutRead = await page.request.get('/api/editorial/homepage-layout');
+    expect(layoutRead.ok()).toBeTruthy();
+    const layoutSnapshot = await layoutRead.json() as {
+      draft?: { sections?: Array<{ id: string; title?: string; [key: string]: unknown }> };
+      published?: { sections?: Array<{ id: string; title?: string; [key: string]: unknown }> };
+    };
+    const originalDraftSections = Array.isArray(layoutSnapshot.draft?.sections) ? structuredClone(layoutSnapshot.draft.sections) : [];
+    const originalPublishedSections = Array.isArray(layoutSnapshot.published?.sections) ? structuredClone(layoutSnapshot.published.sections) : [];
+    const editorSections = originalDraftSections.length ? structuredClone(originalDraftSections) : createDefaultSections();
+    const targetSection = editorSections.find((section) => section.id === 'lagi-berita');
+    expect(targetSection).toBeTruthy();
+    const homepageTestTitle = 'BBK E2E Homepage ' + runId;
+    targetSection!.title = homepageTestTitle;
+    let homepageTestFailure: unknown;
+    let homepageRestoreFailure: string | undefined;
+    const saveHomepageLayout = async (sections: typeof editorSections, publish: boolean) => {
+      try {
+        return await page.evaluate(async ({ sections, publish }) => {
+          const response = await fetch('/api/editorial/homepage-layout', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ sections, publish }),
+          });
+          const body = await response.json().catch(() => null);
+          return { ok: response.ok, status: response.status, body };
+        }, { sections, publish });
+      } catch (error) {
+        return { ok: false, status: 0, body: String(error) };
+      }
+    };
+    try {
+      await page.getByRole('button', { name: 'Homepage Visual Manager', exact: true }).click();
+      await page.getByRole('button', { name: 'Grid utama', exact: true }).click();
+      const sectionCard = page.locator('article.admin-panel').filter({
+        has: page.getByRole('heading', { name: 'Lagi Berita Hari Ini', exact: true }),
+      }).first();
+      await sectionCard.getByLabel('Tajuk paparan').fill(homepageTestTitle);
+
+      const saveHomepageDraft = page.waitForResponse((response) =>
+        response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'PUT');
+      await page.getByRole('button', { name: 'Simpan draf', exact: true }).click();
+      const homepageDraftResponse = await saveHomepageDraft;
+      expect(homepageDraftResponse.ok()).toBeTruthy();
+      await expect(page.getByText('Draf susun atur berjaya disimpan.')).toBeVisible();
+
+      const draftCheck = await page.request.get('/api/editorial/homepage-layout');
+      expect(draftCheck.ok()).toBeTruthy();
+      const draftCheckBody = await draftCheck.json() as { draft?: { sections?: Array<{ id: string; title?: string }> }; published?: { sections?: Array<{ id: string; title?: string }> } };
+      expect(draftCheckBody.draft?.sections?.find((section) => section.id === 'lagi-berita')?.title).toBe(homepageTestTitle);
+
+      const homepageReader = await browser.newContext({ baseURL: targetAppUrl.origin });
+      try {
+        const beforePublish = await homepageReader.request.get('/api/public/homepage-layout');
+        expect(beforePublish.ok()).toBeTruthy();
+        const beforeBody = await beforePublish.json() as { layout?: { sections?: Array<{ id: string; title?: string }> } };
+        expect(beforeBody.layout?.sections?.find((section) => section.id === 'lagi-berita')?.title).not.toBe(homepageTestTitle);
+      } finally {
+        await homepageReader.close();
+      }
+
+      const publishHomepage = page.waitForResponse((response) =>
+        response.url().includes('/api/editorial/homepage-layout') && response.request().method() === 'PUT');
+      await page.getByRole('button', { name: 'Terbitkan susun atur', exact: true }).click();
+      const homepagePublishResponse = await publishHomepage;
+      expect(homepagePublishResponse.ok()).toBeTruthy();
+      await expect(page.getByText('Susun atur muka hadapan sudah diterbitkan kepada pembaca.')).toBeVisible();
+
+      const publishedReader = await browser.newContext({ baseURL: targetAppUrl.origin });
+      try {
+        const publishedLayout = await publishedReader.request.get('/api/public/homepage-layout');
+        expect(publishedLayout.ok()).toBeTruthy();
+        const publishedLayoutBody = await publishedLayout.json() as { layout?: { sections?: Array<{ id: string; title?: string }> } };
+        expect(publishedLayoutBody.layout?.sections?.find((section) => section.id === 'lagi-berita')?.title).toBe(homepageTestTitle);
+        const publishedPage = await publishedReader.newPage();
+        await publishedPage.goto(targetAppUrl.origin);
+        await expect(publishedPage.getByText(homepageTestTitle, { exact: true })).toBeVisible();
+      } finally {
+        await publishedReader.close();
+      }
+      console.info('[bbk-e2e] Homepage Visual Manager draft, publish and anonymous reader rendering passed.');
+    } catch (error) {
+      homepageTestFailure = error;
+    } finally {
+      const restorePublished = await saveHomepageLayout(originalPublishedSections as typeof editorSections, true);
+      const restoreDraft = await saveHomepageLayout(originalDraftSections as typeof editorSections, false);
+      if (!restorePublished.ok || !restoreDraft.ok) {
+        homepageRestoreFailure = 'published restore HTTP ' + restorePublished.status + '; draft restore HTTP ' + restoreDraft.status;
+        console.error('[bbk-e2e] Homepage layout restore failed: ' + homepageRestoreFailure);
+      } else {
+        const verifyRestore = await page.request.get('/api/editorial/homepage-layout');
+        const verifyBody = await verifyRestore.json().catch(() => ({})) as {
+          draft?: { sections?: Array<{ id: string; title?: string }> };
+          published?: { sections?: Array<{ id: string; title?: string }> };
+        };
+        const restoredDraftTitle = verifyBody.draft?.sections?.find((section) => section.id === 'lagi-berita')?.title;
+        const restoredPublishedTitle = verifyBody.published?.sections?.find((section) => section.id === 'lagi-berita')?.title;
+        if (!verifyRestore.ok || restoredDraftTitle !== originalDraftSections.find((section) => section.id === 'lagi-berita')?.title
+            || restoredPublishedTitle !== originalPublishedSections.find((section) => section.id === 'lagi-berita')?.title) {
+          homepageRestoreFailure = 'Read-back did not confirm the original homepage draft and published values.';
+        }
+      }
+    }
+    if (homepageTestFailure) throw homepageTestFailure;
+    if (homepageRestoreFailure) throw new Error(homepageRestoreFailure);
+    console.info('[bbk-e2e] Homepage Visual Manager original draft and published state restored.');
+ 
+
 
     // Upload one image to the newsroom media library.
     await page.getByRole('button', { name: 'Media Library', exact: true }).click();
@@ -215,14 +406,18 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     await page.getByLabel('Nama aset').fill(mediaName);
     await page.getByLabel('Pilih fail').setInputFiles(mediaPath);
     await page.getByLabel('Kredit jurugambar / pemilik').fill('Kredit ujian dalaman');
+    const mediaCategorySelect = page.getByLabel('Kategori / album');
+    expect(await mediaCategorySelect.locator('option').count()).toBeGreaterThan(0);
+    await mediaCategorySelect.selectOption({ index: 0 });
     const mediaUpload = page.waitForResponse((response) =>
       response.url().includes('/api/editorial/media') && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Simpan aset' }).click();
     const uploadResponse = await mediaUpload;
-    expect(uploadResponse.status()).toBe(201);
-    const uploadResult = await uploadResponse.json() as {
-      asset: { id: string; url: string; storagePath: string };
+    const uploadBody = await uploadResponse.json().catch(() => ({})) as {
+      asset?: { id: string; url: string; storagePath: string }; error?: string;
     };
+    expect(uploadResponse.status(), 'Media upload returned HTTP ' + uploadResponse.status() + ': ' + (uploadBody.error ?? '')).toBe(201);
+    const uploadResult = uploadBody as { asset: { id: string; url: string; storagePath: string } };
     expect(uploadResult.asset.id).toBeTruthy();
     expect(uploadResult.asset.storagePath).toContain('editorial/');
     expect((await page.request.get(uploadResult.asset.url)).ok()).toBeTruthy();

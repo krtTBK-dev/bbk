@@ -179,7 +179,7 @@ export function HomepageVisualManager() {
   return <div className="admin-module-stack">
     <section className="admin-panel">
       <div className="admin-panel-head">
-        <div><h2>Kawalan susun atur muka hadapan</h2><p>Ini menggunakan struktur seksyen sebenar yang dibaca oleh muka hadapan BBK. Draf tidak mengubah paparan pembaca sehingga diterbitkan.</p></div>
+        <div><h2>Kawalan susun atur muka hadapan</h2><p>Ini menggunakan struktur seksyen sebenar yang dibaca oleh muka hadapan Buletin Bukit Kepayang. Draf tidak mengubah paparan pembaca sehingga diterbitkan.</p></div>
         <button className="button admin-secondary-button" type="button" disabled={busy} onClick={()=>setSections(createDefaultSections())}>Pulihkan susun atur asal</button>
       </div>
       <div className="admin-filter-bar" role="tablist" aria-label="Zon muka hadapan">
@@ -285,7 +285,7 @@ export function HeaderIdentityManager() {
   );
   return <div className="admin-module-stack">
     <section className="admin-panel">
-      <div className="admin-panel-head"><div><h2>Kawalan Header & Identiti BBK</h2><p>Semua tetapan mempunyai salinan draf dan salinan terbit. Perubahan hanya dilihat pembaca selepas diterbitkan.</p></div></div>
+      <div className="admin-panel-head"><div><h2>Kawalan Identiti Penerbitan</h2><p>Semua tetapan mempunyai salinan draf dan salinan terbit. Perubahan hanya dilihat pembaca selepas diterbitkan.</p></div></div>
       {loading?<p>Memuatkan identiti…</p>:<>
         <section className="admin-panel">
           <div className="admin-panel-head"><div><h3>Logo rasmi</h3><p>Gunakan fail jenama sedia ada dalam portal atau URL HTTPS yang disahkan.</p></div></div>
@@ -300,7 +300,7 @@ export function HeaderIdentityManager() {
           {config.logo.src&&<div style={{padding:16,background:'#e8eae6',display:'flex',justifyContent:'center',alignItems:'center'}}><img src={config.logo.src} alt="Pratonton logo BBK" style={{height:Math.min(config.logo.heightDesktop,92),maxWidth:'80%',objectFit:'contain',padding:6,background:`rgba(255,255,255,${config.logo.plate/100})`}}/></div>}
         </section>
         <section className="admin-panel">
-          <div className="admin-panel-head"><div><h3>Banner / artwork masthead</h3><p>Kawal imej latar, fokus, lebar, ketinggian dan kelegapan.</p></div></div>
+          <div className="admin-panel-head"><div><h3>Banner / artwork masthead</h3><p>Kawal imej latar masthead Buletin Bukit Kepayang, fokus, lebar, ketinggian dan kelegapan.</p></div></div>
           <div className="settings-page">
             <label>Laluan / URL banner<input value={config.banner.src} disabled={busy} onChange={e=>patch('banner',{src:e.target.value,fileName:e.target.value.split('/').pop()||'banner'})}/></label>
             {numberInput('Fokus mendatar (%)',config.banner.focusX,0,100,1,n=>patch('banner',{focusX:n}))}
@@ -312,10 +312,10 @@ export function HeaderIdentityManager() {
             {numberInput('Kelegapan banner (%)',config.banner.opacity,0,100,1,n=>patch('banner',{opacity:n}))}
             <label className="toggle-field"><input type="checkbox" checked={config.banner.visible} disabled={busy} onChange={e=>patch('banner',{visible:e.target.checked})}/><span>Paparkan banner</span></label>
           </div>
-          {config.banner.src&&<div style={{height:130,position:'relative',overflow:'hidden',background:'#e8eae6'}}><img src={config.banner.src} alt="Pratonton banner BBK" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',objectPosition:`${config.banner.focusX}% ${config.banner.focusY}%`,opacity:config.banner.opacity/100}}/></div>}
+          {config.banner.src&&<div style={{height:130,position:'relative',overflow:'hidden',background:'#e8eae6'}}><img src={config.banner.src} alt="Pratonton banner Buletin Bukit Kepayang" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',objectPosition:`${config.banner.focusX}% ${config.banner.focusY}%`,opacity:config.banner.opacity/100}}/></div>}
         </section>
         <section className="admin-panel">
-          <div className="admin-panel-head"><div><h3>Masthead dan tipografi</h3><p>Kawal gaya tulisan BERITA BUKIT KEPAYANG di bahagian atas portal.</p></div></div>
+          <div className="admin-panel-head"><div><h3>Masthead dan tipografi</h3><p>Kawal gaya tulisan BULETIN BUKIT KEPAYANG di bahagian atas portal.</p></div></div>
           <div className="settings-page">
             {numberInput('Saiz desktop (rem)',config.masthead.sizeDesktop,1,5,0.05,n=>patch('masthead',{sizeDesktop:n}))}
             {numberInput('Saiz mudah alih (rem)',config.masthead.sizeMobile,0.7,3,0.05,n=>patch('masthead',{sizeMobile:n}))}
@@ -326,7 +326,7 @@ export function HeaderIdentityManager() {
             <label>Jenis fon<select value={config.masthead.fontFamily} disabled={busy} onChange={e=>patch('masthead',{fontFamily:e.target.value as IdentityConfig['masthead']['fontFamily']})}>{FONT_PILIHAN.map(f=><option key={f.value} value={f.value}>{f.label}</option>)}</select></label>
             <label>Penjajaran<select value={config.masthead.align} disabled={busy} onChange={e=>patch('masthead',{align:e.target.value as 'left'|'center'})}><option value="left">Kiri</option><option value="center">Tengah</option></select></label>
           </div>
-          <div style={{padding:20,background:'#f4f5f1',color:config.masthead.color,textAlign:config.masthead.align,fontSize:config.masthead.sizeDesktop+'rem',fontWeight:config.masthead.weight,letterSpacing:config.masthead.letterSpacing,fontFamily:config.masthead.fontFamily}}><strong>BERITA BUKIT KEPAYANG</strong></div>
+          <div style={{padding:20,background:'#f4f5f1',color:config.masthead.color,textAlign:config.masthead.align,fontSize:config.masthead.sizeDesktop+'rem',fontWeight:config.masthead.weight,letterSpacing:config.masthead.letterSpacing,fontFamily:config.masthead.fontFamily}}><strong>BULETIN BUKIT KEPAYANG</strong></div>
         </section>
         <section className="admin-panel">
           <div className="admin-panel-head"><div><h3>Slogan portal</h3><p>Kawal saiz, warna dan gaya slogan sedia ada.</p></div></div>

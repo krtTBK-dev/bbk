@@ -38,7 +38,8 @@ if (localEditorTarget) {
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
-  fullyParallel: true,
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI && !stagingEditorTarget ? 1 : 0,
   reporter: 'list',

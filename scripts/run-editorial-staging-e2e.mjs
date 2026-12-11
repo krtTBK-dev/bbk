@@ -61,7 +61,7 @@ function runPlaywright(env) {
   });
 }
 
-async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId, runId, categorySnapshot, siteContent, userMetadata }) {
+async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId, runId, categorySnapshot, siteContent, userMetadata, homepageLayout }) {
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
@@ -123,6 +123,94 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
       }
     }
   } catch { fail(`could not restore and verify category ${categorySnapshot.id}`); }
+
+  // Remove only assignments and calendar events created by this E2E run.
+  // The editor UI has no destructive action for these operational records; cleanup
+  // uses the staging-only service credential and exact unique test titles.
+  async function cleanupRunRows(table, filterColumn, exactTitle, description) {
+    const listUrl = new URL(`/rest/v1/${table}`, supabaseUrl.origin);
+    listUrl.searchParams.set('select', 'id');
+    listUrl.searchParams.set(filterColumn, `eq.${exactTitle}`);
+    let rows;
+    try {
+      const result = await requestJson(listUrl, { headers: serviceHeaders });
+      if (!result.response.ok || !Array.isArray(result.body)) {
+        fail(`could not enumerate this run's ${description}`, result.response.status);
+        return;
+      }
+      rows = result.body;
+    } catch {
+      fail(`could not enumerate this run's ${description}`);
+      return;
+    }
+    for (const row of rows) {
+      if (typeof row.id !== 'string') {
+        fail(`refusing cleanup of a ${description} row without a valid ID`);
+        continue;
+      }
+      const deleteUrl = new URL(`/rest/v1/${table}`, supabaseUrl.origin);
+      deleteUrl.searchParams.set('id', `eq.${row.id}`);
+      try {
+        const response = await fetch(deleteUrl, {
+          method: 'DELETE',
+          headers: { ...serviceHeaders, Prefer: 'return=representation' },
+          signal: AbortSignal.timeout(15_000),
+        });
+        const deleted = await response.json().catch(() => []);
+        if (!response.ok || !Array.isArray(deleted) || deleted.length !== 1) {
+          fail(`could not remove this run's ${description} row ${row.id}`, response.status);
+        }
+      } catch {
+        fail(`could not remove this run's ${description} row ${row.id}`);
+      }
+    }
+    try {
+      const verify = await requestJson(listUrl, { headers: serviceHeaders });
+      if (!verify.response.ok || !Array.isArray(verify.body) || verify.body.length !== 0) {
+        fail(`read-back found remaining ${description} rows for this run`, verify.response.status);
+      }
+    } catch {
+      fail(`could not verify removal of this run's ${description}`);
+    }
+  }
+  await cleanupRunRows('editorial_assignments', 'payload->>title', `BBK E2E Assignment ${runId}`, 'assignment');
+  await cleanupRunRows('editorial_calendar_events', 'title', `BBK E2E Event ${runId}`, 'calendar event');
+
+  // Restore both homepage draft and published payloads, then read them back.
+  if (homepageLayout && typeof homepageLayout === 'object') {
+    try {
+      const restoreUrl = new URL('/rest/v1/editorial_homepage_layout', supabaseUrl.origin);
+      restoreUrl.searchParams.set('on_conflict', 'id');
+      const restorePayload = {
+        id: 'global',
+        payload: homepageLayout.payload ?? { sections: [] },
+        published_payload: homepageLayout.publishedPayload ?? { sections: [] },
+        updated_by: homepageLayout.updatedBy ?? userId,
+        updated_at: new Date().toISOString(),
+      };
+      const restored = await requestJson(restoreUrl, {
+        method: 'POST',
+        headers: { ...serviceHeaders, 'content-type': 'application/json', Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify(restorePayload),
+      });
+      if (!restored.response.ok) {
+        fail('could not restore the original homepage draft and published layout', restored.response.status);
+      } else {
+        const verifyUrl = new URL('/rest/v1/editorial_homepage_layout', supabaseUrl.origin);
+        verifyUrl.searchParams.set('select', 'id,payload,published_payload');
+        verifyUrl.searchParams.set('id', 'eq.global');
+        const verification = await requestJson(verifyUrl, { headers: serviceHeaders });
+        const row = Array.isArray(verification.body) ? verification.body[0] : null;
+        if (!verification.response.ok || !row
+            || !isDeepStrictEqual(row.payload, restorePayload.payload)
+            || !isDeepStrictEqual(row.published_payload, restorePayload.published_payload)) {
+          fail('homepage draft and published layout failed recovery verification', verification.response.status);
+        }
+      }
+    } catch {
+      fail('could not restore and verify the original homepage layout');
+    }
+  }
 
   // Remove only media whose unique name begins with this run's marker.
   const mediaUrl = new URL('/rest/v1/editorial_media', supabaseUrl.origin);
@@ -205,7 +293,7 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     }
   } catch { fail('could not restore and verify original portal settings and announcements'); }
 
-  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, category, media, profile and portal state handled.`);
+  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, assignments, calendar events, category, media, homepage layout, profile and portal state handled.`);
   return !failed;
 }
 
@@ -259,6 +347,7 @@ async function main() {
   let authenticatedUserId = '';
   let originalSiteContent;
   let originalUserMetadata;
+  let originalHomepageLayout;
   let categorySnapshot;
   const runId = recoveryOnly ? pendingRecovery.runId : `bbk-e2e-${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   let testExitCode = 1;
@@ -304,12 +393,14 @@ async function main() {
 
     if (recoveryOnly) {
       originalSiteContent = pendingRecovery.siteContent;
+      originalHomepageLayout = pendingRecovery.homepageLayout ?? null;
       categorySnapshot = pendingRecovery.category;
       console.log('Running recovery-only mode from the saved pre-test snapshot.');
     } else {
-      const [contentResult, categoryResult] = await Promise.all([
+      const [contentResult, categoryResult, homepageResult] = await Promise.all([
         requestJson(`${supabaseUrl.origin}/rest/v1/editorial_site_content?select=payload&id=eq.global`, { headers }),
         requestJson(`${supabaseUrl.origin}/rest/v1/editorial_categories?select=id,name,slug,bureau_id,description,active,sort_order&order=sort_order.asc&limit=1`, { headers }),
+        requestJson(`${supabaseUrl.origin}/rest/v1/editorial_homepage_layout?select=payload,published_payload,updated_by&id=eq.global`, { headers }),
       ]);
       if (!contentResult.response.ok || !Array.isArray(contentResult.body) || contentResult.body.length !== 1 || !contentResult.body[0]?.payload) {
         throw new Error('Could not capture the original portal content; E2E writes were not started.');
@@ -317,7 +408,16 @@ async function main() {
       if (!categoryResult.response.ok || !Array.isArray(categoryResult.body) || !categoryResult.body[0]) {
         throw new Error('Could not capture a category to edit and restore; E2E writes were not started.');
       }
+      if (!homepageResult.response.ok || !Array.isArray(homepageResult.body) || homepageResult.body.length > 1) {
+        throw new Error('Could not capture the original homepage layout; E2E writes were not started.');
+      }
       originalSiteContent = contentResult.body[0].payload;
+      const homepageRow = homepageResult.body[0] ?? {};
+      originalHomepageLayout = {
+        payload: homepageRow.payload ?? { sections: [] },
+        publishedPayload: homepageRow.published_payload ?? { sections: [] },
+        updatedBy: homepageRow.updated_by ?? authResult.body.user.id,
+      };
       const categoryRow = categoryResult.body[0];
       categorySnapshot = {
         id: categoryRow.id, name: categoryRow.name, slug: categoryRow.slug, description: categoryRow.description ?? '',
@@ -327,7 +427,7 @@ async function main() {
       originalUserMetadata = authResult.body.user.user_metadata ?? {};
       const recoverySnapshot = {
         projectRef: expectedRef, runId, userId: authenticatedUserId,
-        siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot,
+        siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot, homepageLayout: originalHomepageLayout,
       };
       writeFileSync(recoveryFile, encryptRecoverySnapshot(recoverySnapshot, recoveryServiceKey), {
         encoding: 'utf8', mode: 0o600, flag: 'wx',
@@ -360,7 +460,7 @@ async function main() {
     testExitCode = 1;
   } finally {
     if (originalSiteContent && originalUserMetadata && accessToken) {
-      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId: authenticatedUserId, runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata });
+      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId: authenticatedUserId, runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata, homepageLayout: originalHomepageLayout });
       if (!cleanupFailed) {
         try { unlinkSync(recoveryFile); }
         catch {

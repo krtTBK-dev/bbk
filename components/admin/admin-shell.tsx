@@ -42,7 +42,7 @@ const titles: Record<AdminModule,{title:string;subtitle:string}> = {
  assignments:{title:'Assignment Desk',subtitle:'Agihan tugasan, wartawan dan tarikh liputan.'},
  review:{title:'Editorial Review',subtitle:'Semakan laporan, pembetulan dan kelulusan.'},
  homepage:{title:'Homepage Visual Manager',subtitle:'Susun bahagian muka hadapan dan berita pilihan.'},
- identity:{title:'Header & Identiti Laman',subtitle:'Urus logo, banner, masthead dan identiti BBK.'},
+ identity:{title:'Header & Identiti Laman',subtitle:'Urus logo organisasi BBK, banner dan masthead Buletin Bukit Kepayang.'},
  calendar:{title:'Kalendar Komuniti',subtitle:'Daftar, susun dan terbitkan acara komuniti.'},
  publications:{title:'Publication Manager',subtitle:'Draf, jadual, penerbitan dan arkib artikel.'},
  media:{title:'Media Library',subtitle:'Pustaka foto, poster dan video editorial.'},
@@ -63,7 +63,7 @@ export function AdminShell({ initialProfile }: { initialProfile: EditorialProfil
   function navigate(next:AdminModule){setModule(next);setSidebarOpen(false);}
   return <div className="admin-shell">
     <aside className={cx('admin-sidebar',sidebarOpen&&'open')}>
-      <div className="admin-sidebar-brand"><Link href="/" className="admin-wordmark"><span>BERITA</span><strong>BUKIT KEPAYANG</strong></Link><span className="admin-environment">EDITOR</span><button className="admin-mobile-close" onClick={()=>setSidebarOpen(false)} aria-label="Tutup menu"><X/></button></div>
+      <div className="admin-sidebar-brand"><Link href="/" className="admin-wordmark"><span>BULETIN</span><strong>BUKIT KEPAYANG</strong></Link><span className="admin-environment">EDITOR</span><button className="admin-mobile-close" onClick={()=>setSidebarOpen(false)} aria-label="Tutup menu"><X/></button></div>
       <nav className="admin-nav">{nav.map(item=><div key={item.id}><button className={cx(module===item.id&&'active')} onClick={()=>navigate(item.id)}><item.icon size={18}/><span>{item.label}</span>{item.id==='review'&&pendingCount>0&&<b>{pendingCount}</b>}</button></div>)}</nav>
       <div className="admin-sidebar-bottom"><div className="admin-session-note"><span>Log masuk sebagai</span><strong>{profile.displayName}</strong><em>{profile.role==='chief_editor'?'Ketua Editor':'Penolong Ketua Editor'} · Supabase Auth</em></div><Link href="/" className="view-portal-link">← Lihat portal pembaca</Link></div>
     </aside>
