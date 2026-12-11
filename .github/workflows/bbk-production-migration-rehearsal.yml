@@ -16,6 +16,16 @@ on:
       - 'lib/editorial/outbox-cron.mjs'
       - 'scripts/test-editorial-outbox-cron.mjs'
       - 'package.json'
+      - 'app/**'
+      - 'components/**'
+      - 'context/**'
+      - 'lib/**'
+      - 'cloudflare-worker.mjs'
+      - 'open-next.config.ts'
+      - 'next.config.ts'
+      - 'wrangler.jsonc'
+      - 'cloudflare/wrangler.production.jsonc'
+      - 'tsconfig.e2e.json'
       - '.github/workflows/bbk-production-migration-rehearsal.yml'
   pull_request:
     branches: [main]
@@ -61,5 +71,18 @@ jobs:
         run: npm run test:editorial:auth-outbox
       - name: Test pinned staging and production outbox dispatch
         run: npm run test:editorial:outbox-cron
-      - name: Type-check production route and worker changes
-        run: npm run typecheck
+      - name: Type-check production routes, worker and browser acceptance suite
+        run: |
+          npm run typecheck
+          npm run typecheck:e2e
+      - name: Build the production Cloudflare Worker without deploying it
+        env:
+          NEXT_PUBLIC_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+          NEXT_PUBLIC_SUPABASE_URL: https://mplzoqudbzrevhehghbc.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: build-only-not-a-real-key
+          BBK_PRODUCTION_APP_HOST: bbk.krtbukitkepayang.workers.dev
+          BBK_DEPLOYMENT_ENVIRONMENT: production
+          BBK_EDITORIAL_RBAC_V2: "true"
+          SUPABASE_MEDIA_BUCKET: newsroom-media
+          BBK_BUILD_ID: production-rehearsal-${{ github.sha }}
+        run: npm run build:cloudflare
