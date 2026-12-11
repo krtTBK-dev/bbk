@@ -367,7 +367,7 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
         expect(publishedLayoutBody.layout?.sections?.find((section) => section.id === 'lagi-berita')?.title).toBe(homepageTestTitle);
         const publishedPage = await publishedReader.newPage();
         await publishedPage.goto(targetAppUrl.origin);
-        await expect(publishedPage.getByText(homepageTestTitle, { exact: true })).toBeVisible();
+        await expect(publishedPage.getByText(homepageTestTitle.toUpperCase(), { exact: true })).toBeVisible();
       } finally {
         await publishedReader.close();
       }
