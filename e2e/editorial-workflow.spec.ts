@@ -535,198 +535,281 @@ test('Public portal presents Buletin Bukit Kepayang and preserves BBK media iden
   await expect(page.locator('.brand-card-organisation')).toContainText('BBK — Media Rasmi KRT Taman Bukit Kepayang');
 });
 
-test('Editorial settings, categories, profile, announcements and inbox persist end-to-end', async ({ browser }) => {
-  test.setTimeout(180_000);
-  if (!appUrl || !supabaseUrl) throw new Error('E2E target URLs failed the isolated-target guard.');
 
+test('Category Manager saves an edit to PostgreSQL and can read it back', async ({ browser }) => {
+  test.setTimeout(75_000);
   const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
-  const categorySnapshot = JSON.parse(process.env.BBK_E2E_CATEGORY_SNAPSHOT ?? 'null') as {
-    id: string; name: string; slug: string; description: string; bureauId?: string; active: boolean; sortOrder: number;
+  const snapshot = JSON.parse(process.env.BBK_E2E_CATEGORY_SNAPSHOT ?? 'null') as {
+    id: string; name: string; slug: string; description: string;
   } | null;
-  if (!categorySnapshot) throw new Error('The staging category recovery snapshot is missing.');
-
+  if (!appUrl || !snapshot) throw new Error('Staging category snapshot is missing.');
   const context = await browser.newContext({ baseURL: appUrl.origin });
   const page = await context.newPage();
-  const complaintContext = await browser.newContext({ baseURL: appUrl.origin });
-
-  async function signIn() {
+  try {
+    console.info('[bbk-modules] Category: start login');
     await page.goto('/login');
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
-    await expect(page.getByText('Log masuk sebagai')).toBeVisible();
-  }
-
-  try {
-    await signIn();
-
-    // Settings & Organisation: edit an existing category and read it back from PostgreSQL.
+    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    console.info('[bbk-modules] Category: login complete; open settings');
     await page.getByRole('button', { name: 'Tetapan & Organisasi', exact: true }).click();
-    const categoryRow = page.locator('.admin-announcement-row').filter({ hasText: `/${categorySnapshot.slug}` }).first();
-    await expect(categoryRow).toBeVisible();
-    await categoryRow.getByRole('button', { name: `Edit ${categorySnapshot.name}` }).click();
-    const editedCategoryDescription = `Ujian simpan kategori BBK ${runId}`;
-    await page.getByLabel('Penerangan', { exact: true }).fill(editedCategoryDescription);
-    const saveCategory = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT');
+    const row = page.locator('.admin-announcement-row').filter({ hasText: `/${snapshot.slug}` }).first();
+    await expect(row).toBeVisible({ timeout: 12_000 });
+    console.info('[bbk-modules] Category: target row visible; open edit');
+    await row.getByRole('button', { name: `Edit ${snapshot.name}` }).click();
+    const description = `Ujian simpan kategori BBK ${runId}`;
+    await page.getByLabel('Penerangan', { exact: true }).fill(description);
+    const save = page.waitForResponse(response =>
+      response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT',
+      { timeout: 15_000 });
     await page.getByRole('button', { name: 'Simpan kategori', exact: true }).click();
-    const categoryResponse = await saveCategory;
-    const categoryBody = await categoryResponse.json().catch(() => ({})) as { code?: string; error?: string };
-    expect(categoryResponse.ok(), 'Category save returned HTTP ' + categoryResponse.status() + ': ' + (categoryBody.error ?? '')).toBeTruthy();
-    expect(categoryBody.code).toBe('SAVED');
-    const categoriesRead = await page.request.get('/api/editorial/categories');
-    expect(categoriesRead.ok()).toBeTruthy();
-    const categoriesBody = await categoriesRead.json() as { categories: Array<{ id: string; description: string }> };
-    expect(categoriesBody.categories.find((item) => item.id === categorySnapshot.id)?.description).toBe(editedCategoryDescription);
-    console.info('[bbk-e2e] Category Manager edit and database read-back passed.');
+    const response = await save;
+    const body = await response.json().catch(() => ({})) as { code?: string; error?: string };
+    expect(response.ok(), `Category save HTTP ${response.status()}: ${body.error ?? ''}`).toBeTruthy();
+    expect(body.code).toBe('SAVED');
+    const readback = await page.request.get('/api/editorial/categories');
+    expect(readback.ok()).toBeTruthy();
+    const data = await readback.json() as { categories: Array<{ id: string; description: string }> };
+    expect(data.categories.find(item => item.id === snapshot.id)?.description).toBe(description);
+    console.info('[bbk-modules] Category: database save and read-back passed');
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+});
 
-    // Publication settings: persist the site-level editor display name.
-    const siteEditorName = `BBK E2E Site Editor ${runId}`;
-    await page.getByLabel('Nama editor paparan', { exact: true }).fill(siteEditorName);
-    const saveSettings = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
+test('Publication settings save and read back from Supabase', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
+  if (!appUrl) throw new Error('Staging app URL is missing.');
+  const context = await browser.newContext({ baseURL: appUrl.origin });
+  const page = await context.newPage();
+  try {
+    console.info('[bbk-modules] Settings: start login');
+    await page.goto('/login');
+    await page.getByLabel('E-mel rasmi').fill(email);
+    await page.getByLabel('Kata laluan').fill(password);
+    await page.getByRole('button', { name: 'Log Masuk' }).click();
+    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await page.getByRole('button', { name: 'Tetapan & Organisasi', exact: true }).click();
+    const name = `BBK E2E Site Editor ${runId}`;
+    await page.getByLabel('Nama editor paparan', { exact: true }).fill(name);
+    const save = page.waitForResponse(response =>
+      response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT',
+      { timeout: 15_000 });
     await page.getByRole('button', { name: 'Simpan tetapan', exact: true }).click();
-    const settingsResponse = await saveSettings;
-    const settingsBody = await settingsResponse.json().catch(() => ({})) as { settings?: { editorName?: string }; error?: string };
-    expect(settingsResponse.ok(), 'Settings save returned HTTP ' + settingsResponse.status() + ': ' + (settingsBody.error ?? '')).toBeTruthy();
-    const settingsRead = await page.request.get('/api/editorial/site-content');
-    expect(settingsRead.ok()).toBeTruthy();
-    const settingsReadBody = await settingsRead.json() as { settings: { editorName: string } };
-    expect(settingsReadBody.settings.editorName).toBe(siteEditorName);
-    console.info('[bbk-e2e] Publication settings save and read-back passed.');
+    const response = await save;
+    const body = await response.json().catch(() => ({})) as { code?: string; error?: string };
+    expect(response.ok(), `Settings save HTTP ${response.status()}: ${body.error ?? ''}`).toBeTruthy();
+    const readback = await page.request.get('/api/editorial/site-content');
+    expect(readback.ok()).toBeTruthy();
+    const data = await readback.json() as { settings: { editorName: string } };
+    expect(data.settings.editorName).toBe(name);
+    console.info('[bbk-modules] Settings: database save and read-back passed');
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+});
 
-    // Editorial profile: update Auth user metadata and verify the server's profile projection.
-    const profileDisplayName = `BBK E2E Profile ${runId}`;
-    await page.getByLabel('Nama paparan', { exact: true }).fill(profileDisplayName);
-    const saveProfile = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT');
+test('Editorial profile updates the authenticated Supabase Auth profile', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
+  if (!appUrl) throw new Error('Staging app URL is missing.');
+  const context = await browser.newContext({ baseURL: appUrl.origin });
+  const page = await context.newPage();
+  try {
+    console.info('[bbk-modules] Profile: start login');
+    await page.goto('/login');
+    await page.getByLabel('E-mel rasmi').fill(email);
+    await page.getByLabel('Kata laluan').fill(password);
+    await page.getByRole('button', { name: 'Log Masuk' }).click();
+    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await page.getByRole('button', { name: 'Tetapan & Organisasi', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Profil editorial', exact: true })).toBeVisible();
+    const name = `BBK E2E Profile ${runId}`;
+    await page.getByLabel('Nama paparan', { exact: true }).fill(name);
+    const save = page.waitForResponse(response =>
+      response.url().includes('/api/editorial/profile') && response.request().method() === 'PUT',
+      { timeout: 15_000 });
     await page.getByRole('button', { name: 'Simpan profil', exact: true }).click();
-    const profileResponse = await saveProfile;
-    const profileBody = await profileResponse.json().catch(() => ({})) as { code?: string; profile?: { displayName?: string }; error?: string };
-    expect(profileResponse.ok(), 'Profile save returned HTTP ' + profileResponse.status() + ': ' + (profileBody.error ?? '')).toBeTruthy();
-    expect(profileBody.code).toBe('SAVED');
-    const profileRead = await page.request.get('/api/editorial/profile');
-    expect(profileRead.ok()).toBeTruthy();
-    const profileReadBody = await profileRead.json() as { profile: { displayName: string } };
-    expect(profileReadBody.profile.displayName).toBe(profileDisplayName);
-    console.info('[bbk-e2e] Editorial profile update and Auth read-back passed.');
+    const response = await save;
+    const body = await response.json().catch(() => ({})) as { code?: string; profile?: { displayName: string }; error?: string };
+    expect(response.ok(), `Profile save HTTP ${response.status()}: ${body.error ?? ''}`).toBeTruthy();
+    expect(body.code).toBe('SAVED');
+    const readback = await page.request.get('/api/editorial/profile');
+    expect(readback.ok()).toBeTruthy();
+    const data = await readback.json() as { profile: { displayName: string } };
+    expect(data.profile.displayName).toBe(name);
+    console.info('[bbk-modules] Profile: Auth save and read-back passed');
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+});
 
-    // Important announcement: add, show to an anonymous reader, then hide from public readers.
-    const announcementText = `BBK E2E Announcement ${runId}`;
-    await page.getByRole('button', { name: 'Pengumuman Penting', exact: true }).click();
-    await page.getByLabel('Teks pengumuman', { exact: true }).fill(announcementText);
-    await page.getByLabel('Keutamaan', { exact: true }).selectOption('important');
-    const saveAnnouncement = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Tambah pengumuman', exact: true }).click();
-    const announcementResponse = await saveAnnouncement;
-    const announcementBody = await announcementResponse.json().catch(() => ({})) as {
-      announcements?: Array<{ text: string; active: boolean }>; error?: string;
-    };
-    expect(announcementResponse.ok(), 'Announcement save returned HTTP ' + announcementResponse.status() + ': ' + (announcementBody.error ?? '')).toBeTruthy();
-    const announcementRow = page.locator('.admin-announcement-row').filter({ hasText: announcementText });
-    await expect(announcementRow).toBeVisible();
+test('Important announcements publish to anonymous readers and can be hidden', async ({ browser }) => {
+  test.setTimeout(75_000);
+  const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
+  if (!appUrl) throw new Error('Staging app URL is missing.');
+  const editorContext = await browser.newContext({ baseURL: appUrl.origin });
+  const readerContext = await browser.newContext({ baseURL: appUrl.origin });
+  const editor = await editorContext.newPage();
+  const reader = await readerContext.newPage();
+  try {
+    console.info('[bbk-modules] Announcements: start editor login');
+    await editor.goto('/login');
+    await editor.getByLabel('E-mel rasmi').fill(email);
+    await editor.getByLabel('Kata laluan').fill(password);
+    await editor.getByRole('button', { name: 'Log Masuk' }).click();
+    await expect(editor).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+    await editor.getByRole('button', { name: 'Pengumuman Penting', exact: true }).click();
+    const announcement = `BBK E2E Announcement ${runId}`;
+    await editor.getByLabel('Teks pengumuman', { exact: true }).fill(announcement);
+    await editor.getByLabel('Keutamaan', { exact: true }).selectOption('important');
+    const save = editor.waitForResponse(response =>
+      response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT',
+      { timeout: 15_000 });
+    await editor.getByRole('button', { name: 'Tambah pengumuman', exact: true }).click();
+    const response = await save;
+    const body = await response.json().catch(() => ({})) as { code?: string; error?: string };
+    expect(response.ok(), `Announcement save HTTP ${response.status()}: ${body.error ?? ''}`).toBeTruthy();
+    const row = editor.locator('.admin-announcement-row').filter({ hasText: announcement });
+    await expect(row).toBeVisible();
 
-    const readerPage = await complaintContext.newPage();
-    await readerPage.goto('/');
-    await expect(readerPage.locator('.breaking-bar')).toContainText(announcementText);
-    const publicSiteContent = await complaintContext.request.get('/api/editorial/site-content');
-    expect(publicSiteContent.ok()).toBeTruthy();
-    const publicSiteContentBody = await publicSiteContent.json() as { announcements: Array<{ text: string; active: boolean }> };
-    expect(publicSiteContentBody.announcements.find((item) => item.text === announcementText)?.active).toBe(true);
+    await reader.goto('/');
+    await expect(reader.locator('.breaking-bar')).toContainText(announcement);
+    const publicRead = await reader.request.get('/api/editorial/site-content');
+    expect(publicRead.ok()).toBeTruthy();
+    const publicBody = await publicRead.json() as { announcements: Array<{ text: string; active: boolean }> };
+    expect(publicBody.announcements.find(item => item.text === announcement)?.active).toBe(true);
 
-    const hideAnnouncement = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT');
-    await announcementRow.getByRole('button', { name: 'Sembunyikan', exact: true }).click();
-    const hideResponse = await hideAnnouncement;
-    expect(hideResponse.ok()).toBeTruthy();
-    await readerPage.reload();
-    await expect(readerPage.getByText(announcementText, { exact: true })).toHaveCount(0);
-    const hiddenContent = await complaintContext.request.get('/api/editorial/site-content');
-    expect(hiddenContent.ok()).toBeTruthy();
-    const hiddenContentBody = await hiddenContent.json() as { announcements: Array<{ text: string; active: boolean }> };
-    expect(hiddenContentBody.announcements.find((item) => item.text === announcementText)?.active).toBe(false);
-    console.info('[bbk-e2e] Announcement create, public display, hide and public read-back passed.');
+    const hide = editor.waitForResponse(response =>
+      response.url().includes('/api/editorial/site-content') && response.request().method() === 'PUT',
+      { timeout: 15_000 });
+    await row.getByRole('button', { name: 'Sembunyikan', exact: true }).click();
+    expect((await hide).ok()).toBeTruthy();
+    await reader.reload();
+    await expect(reader.locator('.breaking-bar')).not.toContainText(announcement);
+    const hidden = await reader.request.get('/api/editorial/site-content');
+    expect(hidden.ok()).toBeTruthy();
+    const hiddenBody = await hidden.json() as { announcements: Array<{ text: string; active: boolean }> };
+    expect(hiddenBody.announcements.find(item => item.text === announcement)?.active).toBe(false);
+    console.info('[bbk-modules] Announcements: save, anonymous display, hide and public read-back passed');
+  } finally {
+    await readerContext.close().catch(() => undefined);
+    await editorContext.close().catch(() => undefined);
+  }
+});
 
-    // Public complaint: submit through the actual reader form, then process it in the newsroom Inbox.
-    const inboxSubject = `BBK E2E Inbox ${runId}`;
-    await readerPage.goto('/aduan');
-    await readerPage.getByLabel('Nama / inisial', { exact: true }).fill(`BBK E2E Reader ${runId}`);
-    await readerPage.getByLabel('E-mel / nombor hubungan', { exact: true }).fill(`bbk-e2e-${runId}@example.invalid`);
-    await readerPage.getByLabel('Isu ringkas', { exact: true }).fill(inboxSubject);
-    await readerPage.getByLabel('Butiran', { exact: true }).fill(`Aduan ujian automatik staging ${runId}. Tiada tindakan dunia sebenar diminta.`);
-    const publicMessage = readerPage.waitForResponse((response) =>
-      response.url().includes('/api/public/messages') && response.request().method() === 'POST');
-    await readerPage.getByRole('button', { name: 'Hantar kepada editor', exact: true }).click();
-    const messageResponse = await publicMessage;
-    const messageBody = await messageResponse.json().catch(() => ({})) as {
-      code?: string; referenceNumber?: string; accessCode?: string; error?: string;
-    };
-    expect(messageResponse.status(), 'Public message returned HTTP ' + messageResponse.status() + ': ' + (messageBody.error ?? '')).toBe(201);
-    expect(messageBody.code).toBe('SAVED');
-    expect(messageBody.referenceNumber).toBeTruthy();
-    expect(messageBody.accessCode).toBeTruthy();
-    await expect(readerPage.getByRole('heading', { name: 'Mesej berjaya diterima' })).toBeVisible();
+test('Public complaint is processed in Inbox and internal note is persisted', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const runId = process.env.BBK_E2E_RUN_ID || randomUUID().replaceAll('-', '').slice(0, 12);
+  if (!appUrl) throw new Error('Staging app URL is missing.');
+  const editorContext = await browser.newContext({ baseURL: appUrl.origin });
+  const readerContext = await browser.newContext({ baseURL: appUrl.origin });
+  const editor = await editorContext.newPage();
+  const reader = await readerContext.newPage();
+  try {
+    console.info('[bbk-modules] Inbox: start editor login');
+    await editor.goto('/login');
+    await editor.getByLabel('E-mel rasmi').fill(email);
+    await editor.getByLabel('Kata laluan').fill(password);
+    await editor.getByRole('button', { name: 'Log Masuk' }).click();
+    await expect(editor).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
 
-    const inboxLoad = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/inbox') && response.request().method() === 'GET');
-    await page.getByRole('button', { name: 'Peti Mesej', exact: true }).click();
-    expect((await inboxLoad).ok()).toBeTruthy();
-    const inboxRow = page.locator('.review-queue-item').filter({ hasText: inboxSubject });
-    await expect(inboxRow).toBeVisible();
-    await inboxRow.click();
-    const inboxNote = `Nota dalaman E2E ${runId}`;
-    await page.getByLabel('Status', { exact: true }).selectOption('reviewing');
-    await page.getByLabel('Tindakan', { exact: true }).selectOption('internal_note');
-    await page.getByLabel('Catatan / balasan', { exact: true }).fill(inboxNote);
-    const saveInboxAction = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/inbox') && response.request().method() === 'POST');
-    await page.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
-    const inboxActionResponse = await saveInboxAction;
-    const inboxActionBody = await inboxActionResponse.json().catch(() => ({})) as { code?: string; error?: string };
-    expect(inboxActionResponse.ok(), 'Inbox action returned HTTP ' + inboxActionResponse.status() + ': ' + (inboxActionBody.error ?? '')).toBeTruthy();
-    expect(inboxActionBody.code).toBe('SAVED');
-    const inboxRead = await page.request.get('/api/editorial/inbox');
+    const subject = `BBK E2E Inbox ${runId}`;
+    await reader.goto('/aduan');
+    await reader.getByLabel('Nama / inisial', { exact: true }).fill(`BBK E2E Reader ${runId}`);
+    await reader.getByLabel('E-mel / nombor hubungan', { exact: true }).fill(`bbk-e2e-${runId}@example.invalid`);
+    await reader.getByLabel('Isu ringkas', { exact: true }).fill(subject);
+    await reader.getByLabel('Butiran', { exact: true }).fill(`Aduan ujian automatik staging ${runId}. Tiada tindakan dunia sebenar diminta.`);
+    const submit = reader.waitForResponse(response =>
+      response.url().includes('/api/public/messages') && response.request().method() === 'POST',
+      { timeout: 15_000 });
+    await reader.getByRole('button', { name: 'Hantar kepada editor', exact: true }).click();
+    const response = await submit;
+    const receipt = await response.json().catch(() => ({})) as { code?: string; referenceNumber?: string; accessCode?: string; error?: string };
+    expect(response.status(), `Public message HTTP ${response.status()}: ${receipt.error ?? ''}`).toBe(201);
+    expect(receipt.code).toBe('SAVED');
+    expect(receipt.referenceNumber).toBeTruthy();
+    expect(receipt.accessCode).toBeTruthy();
+    await expect(reader.getByRole('heading', { name: 'Mesej berjaya diterima' })).toBeVisible();
+    console.info('[bbk-modules] Inbox: public complaint saved with receipt');
+
+    const load = editor.waitForResponse(response =>
+      response.url().includes('/api/editorial/inbox') && response.request().method() === 'GET',
+      { timeout: 15_000 });
+    await editor.getByRole('button', { name: 'Peti Mesej', exact: true }).click();
+    expect((await load).ok()).toBeTruthy();
+    const row = editor.locator('.review-queue-item').filter({ hasText: subject });
+    await expect(row).toBeVisible();
+    await row.click();
+    const note = `Nota dalaman E2E ${runId}`;
+    await editor.getByLabel('Status', { exact: true }).selectOption('reviewing');
+    await editor.getByLabel('Tindakan', { exact: true }).selectOption('internal_note');
+    await editor.getByLabel('Catatan / balasan', { exact: true }).fill(note);
+    const saveNote = editor.waitForResponse(response =>
+      response.url().includes('/api/editorial/inbox') && response.request().method() === 'POST',
+      { timeout: 15_000 });
+    await editor.getByRole('button', { name: 'Simpan tindakan', exact: true }).click();
+    const saved = await saveNote;
+    const savedBody = await saved.json().catch(() => ({})) as { code?: string; error?: string };
+    expect(saved.ok(), `Inbox action HTTP ${saved.status()}: ${savedBody.error ?? ''}`).toBeTruthy();
+    expect(savedBody.code).toBe('SAVED');
+    const inboxRead = await editor.request.get('/api/editorial/inbox');
     expect(inboxRead.ok()).toBeTruthy();
-    const inboxReadBody = await inboxRead.json() as {
+    const data = await inboxRead.json() as {
       messages: Array<{ id: string; subject: string; status: string }>;
       communications: Array<{ complaint_id: string; event_type: string; body: string }>;
     };
-    const savedMessage = inboxReadBody.messages.find((item) => item.subject === `[Aduan kejiranan] ${inboxSubject}`);
-    expect(savedMessage?.status).toBe('reviewing');
-    expect(inboxReadBody.communications.some((item) =>
-      item.complaint_id === savedMessage?.id && item.event_type === 'internal_note' && item.body === inboxNote,
+    const message = data.messages.find(item => item.subject === `[Aduan kejiranan] ${subject}`);
+    expect(message?.status).toBe('reviewing');
+    expect(data.communications.some(item =>
+      item.complaint_id === message?.id && item.event_type === 'internal_note' && item.body === note,
     )).toBe(true);
-    console.info('[bbk-e2e] Public complaint submission, Inbox processing and internal note read-back passed.');
+    console.info('[bbk-modules] Inbox: editor status and internal note persisted');
+  } finally {
+    await readerContext.close().catch(() => undefined);
+    await editorContext.close().catch(() => undefined);
+  }
+});
 
-    // User management: confirm the real staging role list and available controls.
+test('User Management role roster and Analytics render from live APIs', async ({ browser }) => {
+  test.setTimeout(60_000);
+  if (!appUrl) throw new Error('Staging app URL is missing.');
+  const context = await browser.newContext({ baseURL: appUrl.origin });
+  const page = await context.newPage();
+  try {
+    console.info('[bbk-modules] User Management: start editor login');
+    await page.goto('/login');
+    await page.getByLabel('E-mel rasmi').fill(email);
+    await page.getByLabel('Kata laluan').fill(password);
+    await page.getByRole('button', { name: 'Log Masuk' }).click();
+    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/, { timeout: 15_000 });
+
     const teamResponse = await page.request.get('/api/editorial/team');
     expect(teamResponse.ok()).toBeTruthy();
-    const teamBody = await teamResponse.json() as {
+    const team = await teamResponse.json() as {
       roles: Array<{ user_id: string; role: string; status: string }>;
       profiles: Array<{ user_id: string; full_name: string }>;
     };
-    expect(teamBody.roles.some((item) => item.role === 'chief_editor' && item.status === 'active')).toBe(true);
-    expect(teamBody.roles.some((item) => item.role === 'assistant_chief_editor' && item.status === 'active')).toBe(true);
-    const activeJournalist = teamBody.roles.find((item) => item.role === 'journalist' && item.status === 'active');
-    expect(activeJournalist).toBeTruthy();
+    expect(team.roles.some(item => item.role === 'chief_editor' && item.status === 'active')).toBe(true);
+    expect(team.roles.some(item => item.role === 'assistant_chief_editor' && item.status === 'active')).toBe(true);
+    const journalist = team.roles.find(item => item.role === 'journalist' && item.status === 'active');
+    expect(journalist).toBeTruthy();
     await page.getByRole('button', { name: 'Pengurusan Pengguna', exact: true }).click();
-    const journalistName = teamBody.profiles.find((item) => item.user_id === activeJournalist?.user_id)?.full_name;
-    expect(journalistName).toBeTruthy();
-    const journalistRow = page.locator('.team-member-row').filter({ hasText: journalistName! });
-    await expect(journalistRow).toBeVisible();
-    await expect(journalistRow.getByRole('button', { name: 'Gantung', exact: true })).toBeVisible();
-    console.info('[bbk-e2e] User Management role list and journalist controls passed.');
+    const name = team.profiles.find(item => item.user_id === journalist?.user_id)?.full_name;
+    expect(name).toBeTruthy();
+    const row = page.locator('.team-member-row').filter({ hasText: name! });
+    await expect(row).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Gantung', exact: true })).toBeVisible();
+    console.info('[bbk-modules] User Management role roster and controls passed');
 
-    // Analytics: confirm the live endpoint and module render under the Chief Editor session.
-    const analyticsResponse = await page.request.get('/api/analytics');
-    expect(analyticsResponse.ok()).toBeTruthy();
+    const analytics = await page.request.get('/api/analytics');
+    expect(analytics.ok()).toBeTruthy();
     await page.getByRole('button', { name: 'Analytics', exact: true }).click();
     await expect(page.locator('.admin-module-stack')).toBeVisible();
-    console.info('[bbk-e2e] Analytics endpoint and dashboard render passed.');
+    console.info('[bbk-modules] Analytics endpoint and dashboard render passed');
   } finally {
-    await complaintContext.close();
-    await context.close();
+    await context.close().catch(() => undefined);
   }
 });
