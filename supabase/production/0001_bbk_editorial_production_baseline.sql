@@ -784,7 +784,7 @@ BEGIN
   END IF;
 END;
 $storage_preflight$;
--- The Storage Policies dashboard creates these four policies under the
+-- The Storage Policies dashboard creates these five policies under the
 -- platform-owned table role after this transaction. Record only the bucket that
 -- this migration created; platform-managed policy catalog objects are not
 -- claimed as migration-owned and cannot be safely dropped by this SQL role.
