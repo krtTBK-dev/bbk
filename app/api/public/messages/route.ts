@@ -38,8 +38,12 @@ export async function POST(request: Request) {
   const subjectInput = typeof body.subject === 'string' ? body.subject.trim() : '';
   const messageInput = typeof body.message === 'string' ? body.message.trim() : '';
   const articleSlug = typeof body.articleSlug === 'string' ? body.articleSlug.trim() : '';
-  if (!(type in TYPES) || !name || name.length > 100 || !contact || contact.length > 120
-      || !subjectInput || subjectInput.length > 130 || !messageInput || messageInput.length > 3000
+  const validType = Object.hasOwn(TYPES, type);
+  const validSubject = type === 'correction'
+    ? Boolean(articleSlug)
+    : Boolean(subjectInput) && subjectInput.length <= 130;
+  if (!validType || !name || name.length > 100 || !contact || contact.length > 120
+      || !validSubject || !messageInput || messageInput.length > 3000
       || (articleSlug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(articleSlug))) {
     return NextResponse.json({ error: 'Nama, cara dihubungi, perkara atau butiran mesej tidak sah.' }, { status: 400 });
   }
