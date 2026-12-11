@@ -1525,13 +1525,6 @@ BEGIN
 END;
 $move_definers$;
 
--- Reassert the staging-only cleanup RPC ACL after wrapper generation.
--- The cleanup entry point remains callable only by the service role.
-REVOKE ALL PRIVILEGES ON FUNCTION public.cleanup_editorial_staging_test_media(text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.cleanup_editorial_staging_test_media(text) TO service_role;
-REVOKE ALL PRIVILEGES ON FUNCTION bbk_internal.cleanup_editorial_staging_test_media(text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION bbk_internal.cleanup_editorial_staging_test_media(text) TO service_role;
-
 -- Preserve the internal manifest's intentional fail-closed isolation: no API
 -- grants and RLS enabled with no policy means no anon/authenticated visibility.
 

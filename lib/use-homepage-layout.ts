@@ -10,34 +10,33 @@ import {
   type HomepageZone,
 } from '@/lib/homepage-layout';
 
-/** Muka hadapan membaca konfigurasi yang diterbitkan dari backend. */
+/** Pembaca hanya menggunakan konfigurasi yang telah diterbitkan Ketua Editor. */
 export function useHomepageLayout() {
-  const [sections, setSections] = useState<HomepageSectionConfig[]>(() => createDefaultSections());
+  const [sections, setSections] = useState<HomepageSectionConfig[]>(createDefaultSections);
   const [ready, setReady] = useState(false);
-  const [publishedAt, setPublishedAt] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        const response = await fetch('/api/editorial/homepage-layout', { cache: 'no-store' });
-        if (!response.ok) throw new Error('Susun atur muka hadapan tidak dapat dimuatkan.');
-        const payload = await response.json() as { sections?: HomepageSectionConfig[] | null; updatedAt?: string | null };
-        const defaults = createDefaultSections();
-        if (Array.isArray(payload.sections)
-            && payload.sections.length === defaults.length
-            && payload.sections.every((section) => META_BY_ID[section.id] && typeof section.visible === 'boolean' && typeof section.removed === 'boolean')) {
-          if (!cancelled) setSections(payload.sections);
+    let active = true;
+    fetch('/api/public/homepage-layout', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Susun atur muka hadapan tidak tersedia.');
+        return response.json() as Promise<{ layout?: { sections?: HomepageSectionConfig[] } }>;
+      })
+      .then((payload) => {
+        if (!active) return;
+        const saved = payload.layout?.sections;
+        if (Array.isArray(saved) && saved.length > 0) {
+          const allowed = new Set(Object.keys(META_BY_ID));
+          const valid = saved.filter((item) => item && allowed.has(item.id)
+            && typeof item.visible === 'boolean' && typeof item.removed === 'boolean');
+          if (valid.length > 0) setSections(valid);
         }
-        if (!cancelled) setPublishedAt(payload.updatedAt ?? null);
-      } catch {
-        // Keep the official default layout when the public layout endpoint is unavailable.
-      } finally {
-        if (!cancelled) setReady(true);
-      }
-    }
-    void load();
-    return () => { cancelled = true; };
+      })
+      .catch(() => {
+        // Portal kekal menggunakan susun atur lalai apabila backend tidak dapat dicapai.
+      })
+      .finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
   }, []);
 
   const get = (id: HomepageSectionId): HomepageSectionConfig | undefined => sectionOf(sections, id);
@@ -51,5 +50,5 @@ export function useHomepageLayout() {
   const subtitleOf = (id: HomepageSectionId, fallback: string) => get(id)?.subtitle || fallback;
   const limitOf = (id: HomepageSectionId, fallback: number) => get(id)?.limit ?? fallback;
 
-  return { ready, sections, publishedAt, get, shows, order, titleOf, subtitleOf, limitOf };
+  return { ready, sections, publishedAt: null, get, shows, order, titleOf, subtitleOf, limitOf };
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
+import { runEditorialRpc } from '@/lib/editorial/rpc';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
 function profilePayload(user: { email?: string; user_metadata?: Record<string, unknown> }, role: 'chief_editor' | 'assistant_chief_editor') {
@@ -16,10 +17,25 @@ function profilePayload(user: { email?: string; user_metadata?: Record<string, u
   };
 }
 
+function authUserFromResult(result: { ok: boolean; data?: unknown }) {
+  if (!result.ok || !result.data || typeof result.data !== 'object' || !('user' in result.data)) return null;
+  const user = (result.data as { user?: unknown }).user;
+  return user && typeof user === 'object' ? user as { id?: string; email?: string; user_metadata?: Record<string, unknown> } : null;
+}
+
 export async function GET() {
   const auth = await requireEditorialApiEditor('profil editorial');
   if (auth.response) return auth.response;
-  return NextResponse.json({ profile: profilePayload(auth.editor.user, auth.editor.role) }, { headers: { 'Cache-Control': 'no-store' } });
+
+  const lookup = await runEditorialRpc(() => createSupabaseAdminClient().auth.admin.getUserById(auth.editor.user.id));
+  const user = authUserFromResult(lookup);
+  if (!user) {
+    return NextResponse.json({ error: 'Profil Auth tidak dapat disahkan daripada rekod pengguna.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  return NextResponse.json(
+    { profile: profilePayload(user, auth.editor.role) },
+    { headers: { 'Cache-Control': 'no-store', 'X-BBK-Build-SHA': process.env.BBK_BUILD_SHA ?? 'unknown' } },
+  );
 }
 
 export async function PUT(request: Request) {
@@ -38,26 +54,38 @@ export async function PUT(request: Request) {
   }
 
   const displayName = input.displayName.trim();
-  try {
-    // The target user ID comes only from the already-verified editor session.
-    // An editor cannot supply another user ID or change their own role.
-    const admin = createSupabaseAdminClient();
-    const { data: updated, error: updateError } = await admin.auth.admin.updateUserById(
-      auth.editor.user.id,
-      { user_metadata: { ...auth.editor.user.user_metadata, display_name: displayName } },
-    );
-    if (updateError || !updated?.user) {
-      return NextResponse.json({ error: 'Supabase Auth gagal menyimpan nama paparan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
-    }
+  const admin = createSupabaseAdminClient();
 
-    const { data: verified, error: verifyError } = await admin.auth.admin.getUserById(auth.editor.user.id);
-    const savedUser = verified?.user;
-    if (verifyError || !savedUser || savedUser.user_metadata?.display_name !== displayName
-        || savedUser.id !== auth.editor.user.id) {
-      return NextResponse.json({ error: 'Nama paparan tidak sepadan dengan rekod Auth selepas simpanan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
-    }
-    return NextResponse.json({ profile: profilePayload(savedUser, auth.editor.role), code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch {
-    return NextResponse.json({ error: 'Perkhidmatan Supabase Auth tidak tersedia buat sementara.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  // Read the current canonical metadata, then update only this already-verified
+  // editor's own Auth user. The user id comes from the authenticated session,
+  // never from request input.
+  const currentResult = await runEditorialRpc(() => admin.auth.admin.getUserById(auth.editor.user.id));
+  const currentUser = authUserFromResult(currentResult);
+  if (!currentUser || currentUser.id !== auth.editor.user.id) {
+    return NextResponse.json({ error: 'Rekod akaun editor tidak dapat disahkan sebelum simpanan.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
+
+  const update = await runEditorialRpc(() => admin.auth.admin.updateUserById(auth.editor.user.id, {
+    user_metadata: { ...(currentUser.user_metadata ?? {}), display_name: displayName },
+  }));
+  const updatedUser = authUserFromResult(update);
+  if (!updatedUser || updatedUser.id !== auth.editor.user.id) {
+    return NextResponse.json({ error: 'Supabase Auth gagal menyimpan nama paparan.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  // Verify the canonical Auth record after the update before returning SAVED.
+  const verification = await runEditorialRpc(() => admin.auth.admin.getUserById(auth.editor.user.id));
+  const verifiedUser = authUserFromResult(verification);
+  if (!verifiedUser || verifiedUser.id !== auth.editor.user.id
+      || verifiedUser.user_metadata?.display_name !== displayName) {
+    return NextResponse.json({
+      error: 'Supabase Auth belum mengesahkan nama paparan baharu selepas simpanan.',
+      code: 'PROFILE_NOT_CONFIRMED',
+    }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  return NextResponse.json(
+    { profile: profilePayload(verifiedUser, auth.editor.role), code: 'SAVED' },
+    { headers: { 'Cache-Control': 'no-store', 'X-BBK-Build-SHA': process.env.BBK_BUILD_SHA ?? 'unknown' } },
+  );
 }

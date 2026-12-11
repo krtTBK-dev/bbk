@@ -6,7 +6,7 @@ import { useNewsroom } from '@/context/newsroom';
 import { formatDate } from '@/lib/utils';
 import { CategoryManager } from './category-manager';
 
-export function SiteContentManager() {
+export function SiteContentManager({ view = 'all' }: { view?: 'all' | 'announcements' | 'settings' }) {
   const { announcements, settings, articles, addAnnouncement, toggleAnnouncement, deleteAnnouncement, updateSettings } = useNewsroom();
   const [form, setForm] = useState<Partial<typeof settings>>({});
   const [text, setText] = useState('');
@@ -34,6 +34,7 @@ export function SiteContentManager() {
   }
 
   return <div className="site-content-manager">
+    {view !== 'announcements' && <>
     <section className="admin-panel">
       <div className="admin-panel-head"><div><h2>Tetapan penerbitan</h2><p>Nilai ini disimpan merentas sesi dan peranti dalam Supabase.</p></div></div>
       <form className="settings-page" onSubmit={saveSettings}>
@@ -48,18 +49,19 @@ export function SiteContentManager() {
     </section>
 
     <CategoryManager />
+    </>}
 
-    <section className="admin-panel">
+    {view !== 'settings' && <section className="admin-panel">
       <div className="admin-panel-head"><div><h2>Pengumuman portal</h2><p>Pengumuman aktif dipaparkan kepada pembaca; statusnya disegerakkan daripada PostgreSQL.</p></div><Megaphone size={20} /></div>
       <form className="settings-page" onSubmit={createAnnouncement}>
-        <label>Teks pengumuman<textarea required maxLength={500} rows={3} value={text} onChange={(event) => setText(event.target.value)} /></label>
-        <label>Keutamaan<select value={priority} onChange={(event) => setPriority(event.target.value as 'important' | 'urgent')}><option value="important">Penting</option><option value="urgent">Segera</option></select></label>
-        <label>Pautan artikel pilihan (pilihan)<select value={articleSlug} onChange={(event) => setArticleSlug(event.target.value)}><option value="">Tiada pautan artikel</option>{articles.filter((article) => article.status === 'published').map((article) => <option key={article.id} value={article.slug}>{article.title}</option>)}</select></label>
+        <label htmlFor="bbk-announcement-text">Teks pengumuman<textarea id="bbk-announcement-text" required maxLength={500} rows={3} value={text} onChange={(event) => setText(event.target.value)} /></label>
+        <label htmlFor="bbk-announcement-priority">Keutamaan<select id="bbk-announcement-priority" value={priority} onChange={(event) => setPriority(event.target.value as 'important' | 'urgent')}><option value="important">Penting</option><option value="urgent">Segera</option></select></label>
+        <label htmlFor="bbk-announcement-article">Pautan artikel pilihan (pilihan)<select id="bbk-announcement-article" value={articleSlug} onChange={(event) => setArticleSlug(event.target.value)}><option value="">Tiada pautan artikel</option>{articles.filter((article) => article.status === 'published').map((article) => <option key={article.id} value={article.slug}>{article.title}</option>)}</select></label>
         <button className="button admin-primary-button" disabled={busy} type="submit"><Megaphone size={16} /> Tambah pengumuman</button>
       </form>
       <div className="admin-panel-list">{announcements.map((item) => <article key={item.id} className="admin-announcement-row"><div><strong>{item.text}</strong><p>{item.priority === 'urgent' ? 'Segera' : 'Penting'} · {formatDate(item.createdAt, true)} · {item.active ? 'Aktif' : 'Disembunyikan'}</p></div><button className="button admin-secondary-button" disabled={busy} onClick={async () => { setBusy(true); setError(''); setFeedback(''); try { const ok = await toggleAnnouncement(item.id); if (ok) setFeedback(item.active ? 'Pengumuman disembunyikan dan perubahan disimpan.' : 'Pengumuman diaktifkan dan perubahan disimpan.'); else setError('Pengumuman gagal dikemas kini. Semak mesej backend di bahagian atas halaman.'); } catch { setError('Backend gagal mengemas kini pengumuman. Tiada kejayaan disahkan.'); } finally { setBusy(false); } }} type="button">{item.active ? 'Sembunyikan' : 'Aktifkan'}</button><button className="button review-reject-button" disabled={busy} onClick={async () => { setBusy(true); setError(''); setFeedback(''); try { const ok = await deleteAnnouncement(item.id); if (ok) setFeedback('Pengumuman dipadam daripada kandungan portal backend.'); else setError('Pengumuman gagal dipadam. Semak mesej backend di bahagian atas halaman.'); } catch { setError('Backend gagal memadam pengumuman. Tiada kejayaan disahkan.'); } finally { setBusy(false); } }} type="button" aria-label="Padam pengumuman"><Trash2 size={15} /></button></article>)}{!announcements.length && <p className="admin-empty-small">Tiada pengumuman tersimpan.</p>}</div>
       {feedback && <div className="form-inline-success"><Check size={16} />{feedback}</div>}
       {error && <div className="form-inline-error" role="alert">{error}</div>}
-    </section>
+    </section>}
   </div>;
 }

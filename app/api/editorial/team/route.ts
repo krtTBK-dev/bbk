@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 
@@ -14,7 +13,6 @@ function rpcStatus(code?: string) {
 }
 
 export async function GET() {
-  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   const auth = await requireEditorialApiEditor('akaun editorial');
   if (auth.response) return auth.response;
   const { supabase } = auth.editor;
@@ -29,7 +27,6 @@ export async function GET() {
 
 /** Database RPC guards remain authoritative; this route only validates input and maps operations. */
 export async function POST(request: Request) {
-  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   const auth = await requireEditorialApiEditor('akaun editorial');
   if (auth.response) return auth.response;

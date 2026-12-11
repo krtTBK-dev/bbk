@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { AdminShell } from '@/components/admin/admin-shell';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
-import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 
 export const metadata: Metadata = { title: 'Newsroom', robots: { index: false, follow: false, nocache: true } };
 export const dynamic = 'force-dynamic';
@@ -27,6 +26,6 @@ export default async function AdminPage() {
   } catch {
     accessError = 'unavailable';
   }
-  if (initialProfile) return <AdminShell initialProfile={initialProfile} advancedRbacEnabled={editorialRbacV2Enabled()} />;
+  if (initialProfile) return <AdminShell initialProfile={initialProfile} />;
   redirect(`/login?error=${accessError}`);
 }

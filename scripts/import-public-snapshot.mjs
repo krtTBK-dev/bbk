@@ -237,7 +237,7 @@ async function main() {
 
   const manifest = await request(supabaseUrl, '/rest/v1/editorial_install_manifest', {
     anonKey, accessToken,
-    query: { select: 'id', id: 'eq.bbk_editorial_production_baseline' },
+    query: { select: 'id', id: 'eq.0004_editorial_baseline_hardened' },
   });
   if (!Array.isArray(manifest) || manifest.length !== 1) {
     throw new Error('Reviewed editorial baseline manifest is absent; apply no content.');

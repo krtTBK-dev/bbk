@@ -1,13 +1,12 @@
 import { NextResponse } from 'next/server';
+import { toEditorialArticlePayload, toEditorialArticleRpcPayload } from '@/lib/editorial/article-projection';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
-import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { getVerifiedEditor } from '@/lib/supabase/editor';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
 import type { Article, EditorialReview } from '@/lib/types';
-import { validateArticleWrite } from '@/lib/editorial/validation';
+import { validateArticleWrite, validateEditorialArticle } from '@/lib/editorial/validation';
 import { runEditorialRpc } from '@/lib/editorial/rpc';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
-import { publicFallbackArticles } from '@/lib/public-fallback';
 
 const publicColumns = 'id,slug,published_at,payload';
 const editorColumns = 'id,slug,status,published_at,payload,deleted_at';
@@ -21,39 +20,7 @@ export async function GET() {
       : supabase.from('public_editorial_articles').select(publicColumns).order('published_at', { ascending: false });
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: 'Tidak dapat memuat kandungan editorial.' }, { status: 503 });
-    if (!editor && (data ?? []).length === 0) {
-      // Snapshot fallback is only an initial-onboarding bridge. Once any source
-      // article exists, an empty public projection is authoritative: do not
-      // resurrect a withdrawn/retracted catalogue from the static snapshot.
-      try {
-        const admin = createSupabaseAdminClient();
-        const { count: sourceArticleCount, error: sourceCountError } = await admin
-          .from('editorial_articles')
-          .select('id', { count: 'exact', head: true });
-        if (!sourceCountError && sourceArticleCount === 0) {
-          return NextResponse.json(
-            { articles: publicFallbackArticles, source: 'public-snapshot-fallback' },
-            { headers: { 'Cache-Control': 'no-store' } },
-          );
-        }
-      } catch {
-        // Fail closed: without an authoritative source count, never republish
-        // the static snapshot merely because the public projection is empty.
-      }
-    }
-    const articles = (data ?? []).map((row: any) => {
-      const article: Record<string, unknown> = {
-        ...row.payload,
-        id: row.id,
-        slug: row.slug,
-        status: row.status ?? 'published',
-      };
-      // Postgres NULL means an optional publication date has not been set.
-      // Keep the JSON/TypeScript contract consistent by omitting the property.
-      if (row.published_at) article.publishedAt = row.published_at;
-      else delete article.publishedAt;
-      return article;
-    });
+    const articles = (data ?? []).map(toEditorialArticlePayload);
     return NextResponse.json({ articles, source: editor ? 'supabase-editorial' : 'supabase-public' }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'Supabase belum dikonfigurasi.' }, { status: 503 });
@@ -73,31 +40,22 @@ export async function PUT(request: Request) {
 
   const { article, review } = input ?? {};
   if (JSON.stringify(input).length > 1_000_000) return NextResponse.json({ error: 'Artikel dan semakan melebihi had saiz 1 MB.', code: 'INVALID_INPUT' }, { status: 413 });
-
-  // A missing optional publication timestamp may arrive from JSON/Postgres as
-  // null. Normalize those three nullable date fields to omission before
-  // validation and persistence; required article dates remain strict.
-  const normalizedArticle = article && typeof article === 'object'
-    ? { ...article } as Article
-    : article;
-  if (normalizedArticle && typeof normalizedArticle === 'object') {
-    for (const field of ['publishedAt', 'scheduledAt', 'correctedAt'] as const) {
-      if ((normalizedArticle as unknown as Record<string, unknown>)[field] === null) {
-        delete (normalizedArticle as unknown as Record<string, unknown>)[field];
-      }
-    }
-  }
-  const validationError = validateArticleWrite(normalizedArticle, review);
+  const validationError = validateArticleWrite(article, review);
   if (validationError) return NextResponse.json({ error: validationError, code: 'INVALID_INPUT' }, { status: 400 });
 
   const outcome = await runEditorialRpc(() => editor.supabase.rpc('save_editorial_change', {
-    p_article: normalizedArticle,
+    p_article: article,
     p_review: review,
   }));
   if (!outcome.ok || !outcome.data) {
     return NextResponse.json({ error: 'Pangkalan data editorial gagal menyimpan artikel dan semakan; tiada perubahan disahkan.', code: 'DATABASE_UNAVAILABLE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
-  return NextResponse.json({ article: outcome.data as Article, code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
+  const normalizedPayload = toEditorialArticleRpcPayload(outcome.data);
+  if (!validateEditorialArticle(normalizedPayload)) {
+    return NextResponse.json({ error: 'Pangkalan data memulangkan struktur artikel yang tidak sah; perubahan tidak boleh disahkan.', code: 'INVALID_DATABASE_RESPONSE' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
+  const articlePayload: Article = normalizedPayload;
+  return NextResponse.json({ article: articlePayload, code: 'SAVED' }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 /** Soft-delete hides the article but preserves its row and immutable audit event. */

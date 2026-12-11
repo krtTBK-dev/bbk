@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateArticleWrite, validateEditorialArticle, validateSiteContentWrite } from '../lib/editorial/validation.ts';
+import { toEditorialArticlePayload, toEditorialArticleRpcPayload } from '../lib/editorial/article-projection.ts';
 
 const article = {
   id: 'article_test_01', slug: 'berita-ujian', title: 'Berita Ujian', summary: 'Ringkasan',
@@ -27,6 +28,46 @@ test('accepts the editorial article shape submitted by the real admin workflow',
   assert.equal(validateEditorialArticle(article), true);
   assert.equal(validateArticleWrite(article, review), null);
   assert.equal(validateEditorialArticle({ ...article, reporterId: '' }), true);
+});
+
+test('normalizes SQL NULL published_at before strict article validation', () => {
+  const projectedDraft = toEditorialArticlePayload({
+    id: article.id,
+    slug: article.slug,
+    status: 'draft',
+    published_at: null,
+    payload: { ...article, publishedAt: '2026-12-05T09:00:00.000Z' },
+  });
+  const projectedPublished = toEditorialArticlePayload({
+    id: article.id,
+    slug: article.slug,
+    status: 'published',
+    published_at: '2026-12-05T10:00:00.000Z',
+    payload: { ...article, publishedAt: null },
+  });
+  const submittedReview = {
+    ...review,
+    action: 'submitted',
+    note: 'Artikel dihantar untuk semakan editorial.',
+  };
+  assert.equal(Object.hasOwn(projectedDraft, 'publishedAt'), false);
+  assert.equal(projectedPublished.publishedAt, '2026-12-05T10:00:00.000Z');
+  assert.equal(validateEditorialArticle(projectedDraft), true);
+  assert.equal(validateArticleWrite({ ...projectedDraft, status: 'pending_review' }, submittedReview), null);
+});
+
+test('normalizes the SQL RPC write response before returning a draft to the editor', () => {
+  const rpcDraft = toEditorialArticleRpcPayload({ ...article, publishedAt: null });
+  const rpcPublished = toEditorialArticleRpcPayload({ ...article, status: 'published', publishedAt: '2026-12-05T10:00:00.000Z' });
+  const submittedReview = {
+    ...review,
+    action: 'submitted',
+    note: 'Artikel dihantar untuk semakan editorial.',
+  };
+  assert.equal(Object.hasOwn(rpcDraft, 'publishedAt'), false);
+  assert.equal(rpcPublished.publishedAt, '2026-12-05T10:00:00.000Z');
+  assert.equal(validateArticleWrite({ ...rpcDraft, status: 'pending_review' }, submittedReview), null);
+  assert.throws(() => toEditorialArticleRpcPayload(null), /non-object payload/);
 });
 
 test('rejects malformed values that would crash public rendering', () => {

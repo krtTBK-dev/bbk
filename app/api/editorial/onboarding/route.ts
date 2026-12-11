@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 
@@ -7,7 +6,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 /** Invitation metadata only supplies an opaque lookup id; the DB verifies its email, role and state. */
 export async function GET() {
-  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   if (!supabaseConfigured()) return NextResponse.json({ error: 'Supabase belum dikonfigurasi.' }, { status: 503 });
   try {
     const supabase = await createSupabaseServerClient();
@@ -23,7 +21,6 @@ export async function GET() {
 
 /** No role/user id is accepted from the browser. The RPC derives both from DB invitation + auth.uid(). */
 export async function POST(request: Request) {
-  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   if (!isSameOriginMutation(request)) return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   if (!supabaseConfigured()) return NextResponse.json({ error: 'Supabase belum dikonfigurasi.' }, { status: 503 });
   let input: Record<string, unknown>;

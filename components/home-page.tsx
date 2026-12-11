@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowRight, BarChart3, Camera, ChevronRight, MapPin, MessageSquareText, Store } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
@@ -21,7 +21,22 @@ function SectionHeading({ eyebrow, title, link, inverse = false }: { eyebrow?: s
 
 /** Muka hadapan hanya menggunakan artikel yang diterbitkan daripada backend editorial. */
 export function HomePage() {
-  const { publishedArticles, categories: allCategories, analytics, hydrated } = useNewsroom();
+  const { publishedArticles, categories: allCategories, hydrated } = useNewsroom();
+  const [popularSlugs, setPopularSlugs] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    fetch('/api/public/analytics/popular', { cache: 'no-store' })
+      .then(async (response) => response.ok ? response.json() : { topArticles: [] })
+      .then((data) => {
+        if (active && Array.isArray(data.topArticles)) {
+          setPopularSlugs(data.topArticles
+            .filter((item: { slug?: unknown }) => typeof item.slug === 'string')
+            .map((item: { slug: string }) => item.slug));
+        }
+      })
+      .catch(() => { if (active) setPopularSlugs([]); });
+    return () => { active = false; };
+  }, []);
   const categories = allCategories.filter((category) => category.active !== false);
   /* Susun atur yang DITERBITKAN oleh Homepage Visual Manager (draff tidak dibaca di sini). */
   const layout = useHomepageLayout();
@@ -159,13 +174,12 @@ export function HomePage() {
     .filter((article) => article.photoStory || article.additionalImages.length > 0)
     .slice(0, 5);
 
-  const viewCounts = analytics.filter((event) => event.type === 'view' && event.articleId).reduce<Record<string, number>>((counts, event) => {
-    counts[event.articleId!] = (counts[event.articleId!] ?? 0) + 1;
-    return counts;
-  }, {});
-  const popular = Object.entries(viewCounts).sort((a, b) => b[1] - a[1]).map(([id]) => publishedArticles.find((article) => article.id === id)).filter(Boolean).slice(0, 5);
+  const popular = popularSlugs
+    .map((slug) => publishedArticles.find((article) => article.slug === slug))
+    .filter((article) => Boolean(article))
+    .slice(0, 5);
 
-  if (!hydrated || !layout.ready) return <div className="page-loading"><span /><p>Menyediakan muka akhbar…</p></div>;
+  if (!hydrated) return <div className="page-loading"><span /><p>Menyediakan muka akhbar…</p></div>;
   if (!lead) return <main className="container empty-publication"><span className="eyebrow">MUKA AKHBAR</span><h1>Edisi pertama sedang disediakan.</h1><p>Belum ada artikel yang diterbitkan. Editor boleh mengurus laporan melalui newsroom.</p><Link className="button button-primary" href="/admin">Buka newsroom</Link></main>;
 
   /* ---- Susun atur yang diterbitkan (Homepage Visual Manager) ---- */

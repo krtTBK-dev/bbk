@@ -2,7 +2,6 @@
 
 import { redirect } from 'next/navigation';
 import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
-import { getEditorialDestination } from '@/lib/supabase/editor-access';
 
 export async function signInAction(formData: FormData) {
   const email = String(formData.get('email') ?? '').trim().toLowerCase();
@@ -17,8 +16,11 @@ export async function signInAction(formData: FormData) {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) failure = error.status === 400 || error.status === 401 ? 'invalid' : 'unavailable';
     else if (data.user) {
-      const resolved = await getEditorialDestination(supabase, data.user);
-      if (resolved) destination = resolved;
+      const { data: role, error: roleError } = await supabase.from('editorial_roles').select('role,status').eq('user_id', data.user.id).maybeSingle();
+      if (roleError) failure = 'unavailable';
+      else if (role?.role === 'journalist' && ['active', 'pending_approval'].includes(role.status)) destination = '/journalist';
+      else if (['chief_editor', 'assistant_chief_editor'].includes(role?.role ?? '') && role?.status === 'active') destination = '/admin';
+      else if (!role && typeof data.user.user_metadata?.bbk_invitation_id === 'string') destination = '/onboarding';
       else failure = 'unauthorized';
     } else failure = 'unavailable';
   } catch {
@@ -61,8 +63,11 @@ export async function updatePasswordAction(formData: FormData) {
     const { data: { user }, error: userError } = await supabase.auth.getUser();
     if (userError || !user || !user.email_confirmed_at) failure = 'unauthorized';
     else {
-      const resolved = await getEditorialDestination(supabase, user);
-      if (resolved) destination = resolved;
+      const { data: role, error: roleError } = await supabase.from('editorial_roles').select('role,status').eq('user_id', user.id).maybeSingle();
+      if (roleError) failure = 'unavailable';
+      else if (role?.role === 'journalist' && ['active', 'pending_approval'].includes(role.status)) destination = '/journalist';
+      else if (['chief_editor', 'assistant_chief_editor'].includes(role?.role ?? '') && role?.status === 'active') destination = '/admin';
+      else if (!role && typeof user.user_metadata?.bbk_invitation_id === 'string') destination = '/onboarding';
       else failure = 'unauthorized';
       if (!failure) {
         const { error } = await supabase.auth.updateUser({ password });
@@ -81,7 +86,7 @@ export async function signOutAction() {
   if (supabaseConfigured()) {
     try {
       const supabase = await createSupabaseServerClient();
-      await supabase.auth.signOut({ scope: 'local' });
+      await supabase.auth.signOut();
     } catch {
       // Always leave the protected page, even if the auth service is unavailable.
     }

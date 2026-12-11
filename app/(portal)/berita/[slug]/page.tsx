@@ -2,18 +2,13 @@ import type { Metadata } from 'next';
 import { ArticleView } from '@/components/article-view';
 import type { Article } from '@/lib/types';
 import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
-import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { publicFallbackArticles } from '@/lib/public-fallback';
 
 interface PageProps { params: Promise<{ slug: string }> }
 export const dynamic = 'force-dynamic';
 
-type PublicArticleLookup = { article: Article | null; definitive: boolean };
-
-async function getPublicArticle(slug: string): Promise<PublicArticleLookup> {
-  if (!supabaseConfigured()) {
-    return { article: publicFallbackArticles.find((item) => item.slug === slug) ?? null, definitive: true };
-  }
+async function getPublicArticle(slug: string): Promise<Article | null> {
+  if (!supabaseConfigured()) return null;
   try {
     const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase
@@ -21,33 +16,17 @@ async function getPublicArticle(slug: string): Promise<PublicArticleLookup> {
       .select('id,slug,published_at,payload')
       .eq('slug', slug)
       .maybeSingle();
-    if (error) return { article: null, definitive: false };
-    if (data) {
-      return {
-        article: {
-          ...(data.payload as Article),
-          id: data.id,
-          slug: data.slug,
-          status: 'published',
-          publishedAt: data.published_at,
-        },
-        definitive: true,
-      };
-    }
-
-    // No public row is definitive only after the editorial catalogue exists.
-    // Before first import, the reviewed snapshot remains the onboarding source.
-    const admin = createSupabaseAdminClient();
-    const { count, error: countError } = await admin
-      .from('editorial_articles')
-      .select('id', { count: 'exact', head: true });
-    if (countError) return { article: null, definitive: false };
-    if (count === 0) {
-      return { article: publicFallbackArticles.find((item) => item.slug === slug) ?? null, definitive: true };
-    }
-    return { article: null, definitive: true };
+    if (error) return null;
+    if (!data) return null;
+    return {
+      ...(data.payload as Article),
+      id: data.id,
+      slug: data.slug,
+      status: 'published',
+      publishedAt: data.published_at,
+    };
   } catch {
-    return { article: null, definitive: false };
+    return null;
   }
 }
 
@@ -55,11 +34,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params;
   // Snapshot metadata is only for the explicitly unconfigured compatibility
   // mode. Once Supabase is configured, missing/unavailable rows stay missing.
-  const lookup = await getPublicArticle(slug);
-  const article = lookup.article;
+  const article = supabaseConfigured()
+    ? await getPublicArticle(slug)
+    : publicFallbackArticles.find((item) => item.slug === slug) ?? null;
   if (!article) return {
     title: 'Laporan Komuniti',
-    description: 'Laporan komuniti Berita Bukit Kepayang.',
+    description: 'Laporan komuniti Buletin Bukit Kepayang.',
     robots: { index: false, follow: false },
   };
   return {
@@ -78,6 +58,5 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function ArticlePage({ params }: PageProps) {
   const { slug } = await params;
-  const lookup = await getPublicArticle(slug);
-  return <ArticleView slug={slug} initialArticle={lookup.article} initialResolved={lookup.definitive} />;
+  return <ArticleView slug={slug} />;
 }

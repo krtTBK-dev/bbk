@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
 const migration = await readFile(new URL('../supabase/production/0001_bbk_editorial_production_baseline.sql', import.meta.url), 'utf8');
+const followUpMigration = await readFile(new URL('../supabase/production/0002_bbk_current_portal_modules.sql', import.meta.url), 'utf8');
 assert.match(migration, /md5\(v_function\.prosrc\)<>'23eb07c247315e6487a266866af55de5'/);
 assert.match(migration, /v_trigger\.evtenabled<>'O'/);
 assert.match(migration, /has_function_privilege\('service_role',v_function\.oid,'EXECUTE'\)/);
@@ -15,6 +16,12 @@ assert.match(migration, /bbk_editorial_production_baseline/);
 assert.match(migration, /editorial_complaint_communications/);
 assert.match(migration, /editorial_homepage_layout/);
 assert.match(migration, /'reporterName'/);
+assert.match(followUpMigration, /editorial_assignments/);
+assert.match(followUpMigration, /editorial_analytics_events/);
+assert.match(followUpMigration, /editorial_brand_settings/);
+assert.match(followUpMigration, /editorial_calendar_events/);
+assert.match(followUpMigration, /bbk_update_assigned_assignment/);
+assert.doesNotMatch(followUpMigration, /cleanup_editorial_staging|acceptance_fixture_restored|bootstrap_bbk_staging|editorial_staging_recovery_probe/i);
 
 const db = new PGlite();
 try {
@@ -65,12 +72,14 @@ try {
   const fixtureRole = (await db.query('SELECT current_user')).rows[0].current_user;
   assert.equal(fixtureRole, 'postgres', 'production baseline is applied as the database owner');
   await db.exec(executableMigration);
+  await db.exec(followUpMigration);
 
   const requiredTables = [
     'editorial_roles','editorial_profiles','editorial_invitations','editorial_journalist_slots',
     'editorial_auth_outbox','editorial_role_audit','editorial_articles','editorial_reviews',
     'editorial_categories','editorial_site_content','editorial_media','editorial_complaints',
     'editorial_complaint_communications','editorial_complaint_notification_outbox','editorial_homepage_layout',
+    'editorial_assignments','editorial_analytics_events','editorial_brand_settings','editorial_calendar_events',
   ];
   const tableRows = (await db.query(`
     SELECT c.relname, c.relrowsecurity
@@ -84,6 +93,21 @@ try {
   }
   assert.equal((await db.query("SELECT pg_catalog.has_schema_privilege('bbk_backup_reader','bbk_internal','USAGE')")).rows[0].has_schema_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_schema_privilege('bbk_backup_reader','bbk_public_projection','USAGE')")).rows[0].has_schema_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.editorial_analytics_events','INSERT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.editorial_analytics_events','SELECT')")).rows[0].has_table_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('authenticated','public.editorial_analytics_events','SELECT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('authenticated','public.editorial_assignments','SELECT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.bbk_update_assigned_assignment(text,text)','EXECUTE')")).rows[0].has_function_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.bbk_update_assigned_assignment(text,text)','EXECUTE')")).rows[0].has_function_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('authenticated','public.editorial_complaints','SELECT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.editorial_brand_settings','published_payload','SELECT')")).rows[0].has_column_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.editorial_brand_settings','draft_payload','SELECT')")).rows[0].has_column_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.editorial_homepage_layout','published_payload','SELECT')")).rows[0].has_column_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.editorial_homepage_layout','payload','SELECT')")).rows[0].has_column_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.editorial_calendar_events','title','SELECT')")).rows[0].has_column_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.editorial_calendar_events','created_by','SELECT')")).rows[0].has_column_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.editorial_calendar_events','INSERT')")).rows[0].has_table_privilege, false);
+
   const manifest = (await db.query("SELECT id FROM public.editorial_install_manifest")).rows;
   assert.deepEqual(manifest, [{ id: 'bbk_editorial_production_baseline' }]);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_categories")).rows[0].n, 11);
@@ -124,6 +148,45 @@ try {
   assert.equal(queuedComplaint[0].state, 'pending');
   assert.equal(queuedComplaint[0].attempts, 0);
   assert.match(queuedComplaint[0].reference_number, /^BBK-[0-9]{4}-[0-9]{8}$/);
+  await db.exec(`
+    INSERT INTO auth.users(id,email,email_confirmed_at)
+    VALUES
+      ('11111111-1111-4111-8111-111111111111','wartawan@example.test',pg_catalog.now()),
+      ('22222222-2222-4222-8222-222222222222','oranglain@example.test',pg_catalog.now());
+    INSERT INTO public.editorial_roles(user_id,role,status)
+    VALUES ('11111111-1111-4111-8111-111111111111','journalist','active');
+    INSERT INTO public.editorial_assignments(id,assigned_to,payload)
+    VALUES
+      ('owned-assignment','11111111-1111-4111-8111-111111111111','{"status":"new"}'::jsonb),
+      ('other-assignment','22222222-2222-4222-8222-222222222222','{"status":"new"}'::jsonb);
+    INSERT INTO public.editorial_brand_settings(id,draft_payload,published_payload)
+    VALUES ('global','{"draft":"private"}'::jsonb,'{"brand":"published"}'::jsonb);
+    INSERT INTO public.editorial_homepage_layout(id,payload,published_payload)
+    VALUES ('global','{"sections":[{"id":"draft"}]}'::jsonb,'{"sections":[{"id":"published"}]}'::jsonb);
+    INSERT INTO public.editorial_calendar_events(title,starts_at,status)
+    VALUES ('Acara awam ujian',pg_catalog.now(),'published');
+    SELECT pg_catalog.set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","email":"wartawan@example.test","role":"authenticated"}',true);
+  `);
+  await db.exec('SET ROLE authenticated');
+  const ownAssignment = (await db.query("SELECT public.bbk_update_assigned_assignment('owned-assignment','in_coverage') AS updated")).rows[0].updated;
+  const otherAssignment = (await db.query("SELECT public.bbk_update_assigned_assignment('other-assignment','in_coverage') AS updated")).rows[0].updated;
+  await db.exec('RESET ROLE');
+  assert.equal(ownAssignment, true, 'active journalist can update only own assignment workflow status');
+  assert.equal(otherAssignment, false, 'journalist cannot update another reporter assignment');
+  assert.equal((await db.query("SELECT payload->>'status' AS status FROM public.editorial_assignments WHERE id='owned-assignment'")).rows[0].status, 'in_coverage');
+  assert.equal((await db.query("SELECT payload->>'status' AS status FROM public.editorial_assignments WHERE id='other-assignment'")).rows[0].status, 'new');
+
+  await db.exec('SET ROLE anon');
+  const publicBrand = (await db.query("SELECT published_payload FROM public.editorial_brand_settings WHERE id='global'")).rows[0].published_payload;
+  const publicLayout = (await db.query("SELECT published_payload FROM public.editorial_homepage_layout WHERE id='global'")).rows[0].published_payload;
+  const publicEvents = (await db.query("SELECT title FROM public.editorial_calendar_events")).rows;
+  await db.exec('RESET ROLE');
+  assert.equal(publicBrand.brand, 'published', 'anonymous readers receive only the published brand identity');
+  assert.equal(publicLayout.sections[0].id, 'published', 'anonymous readers receive only the published homepage layout');
+  assert.deepEqual(publicEvents.map((item) => item.title), ['Acara awam ujian'], 'anonymous readers receive published calendar events');
+
+
 
   await db.exec(`
     CREATE POLICY bbk_newsroom_media_editor_select ON storage.objects FOR SELECT TO authenticated
@@ -168,7 +231,10 @@ try {
   const projected = (await db.query("SELECT payload FROM public.public_editorial_articles WHERE slug='prod-smoke'")).rows[0].payload;
   assert.equal(projected.body, 'Public body');
   assert.equal(projected.reporterName, 'Meja Berita BBK');
-  console.log('PASS production baseline installs current RBAC, public projection/byline, complaints and homepage schema');
+  console.log('PASS production baseline plus follow-up installs current RBAC, public projection/byline, complaints and homepage schema');
+  console.log('PASS assignments, analytics, brand identity, homepage layout and calendar policies/grants match the public/editorial boundary');
+  console.log('PASS active journalist can update only an assignment assigned to their own Auth identity');
+  console.log('PASS anonymous reader can read published identity/layout/calendar, but cannot read draft/private columns');
   console.log('PASS production baseline enables RLS on all public tables and keeps Storage ACL/policies untouched');
   console.log('PASS production baseline preserves future no-login BYPASSRLS backup-reader access to both private application schemas');
   console.log('PASS production baseline statically pins the audited RLS event-trigger preflight and excludes staging-only cleanup code');

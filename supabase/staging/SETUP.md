@@ -1,64 +1,99 @@
-# BBK editorial staging bootstrap
+# BBK editorial staging setup
 
-This target is **only** Supabase project `xoilwpfffnhzemvftwxs` (`bbk-staging`, `ap-southeast-1`). Do not copy this bootstrap into a production deployment. It is derived from the reviewed candidate baseline but has a separate migration name and manifest ID; it does not activate Migration 0004 on production.
+Target staging khusus: projek Supabase `xoilwpfffnhzemvftwxs` (`bbk-staging`, `ap-southeast-1`). Semua operasi workflow mesti dijalankan pada branch `bbk-mvp-staging`. Jangan salin migration staging ke production atau branch Worker production.
 
-## 1. Bootstrap the empty staging database
+## 1. Bootstrap staging baharu
 
-The workflow checks the project ref and a pinned SHA-256 digest, and applies only `supabase/staging/0001_editorial_bootstrap.sql` to the fixed staging project. It has two explicit manual operations: `bootstrap-schema` and `deploy-and-e2e`. The workflow is available on `arena/645367b9-bbk` and was successfully dispatched without merging to `main`.
+Gunakan operasi manual `bootstrap-schema` hanya untuk database staging yang benar-benar kosong. Ia memasang migration pertama sahaja:
 
-Required environment values/secrets are listed in the workflow and must be stored in the GitHub environment, never in this file, a commit, or chat:
+- `20261206130000_bbk_editorial_staging_bootstrap`
 
-- Secrets: `BBK_STAGING_SUPABASE_ACCESS_TOKEN` (database-write scope limited to this staging project) and `BBK_STAGING_DB_PASSWORD`.
+Jangan jalankan operasi bootstrap ini semula pada staging yang sudah mempunyai migration atau data editorial.
 
-The first migration attempt through the Supabase management connector returned a SQL syntax error and was rolled back. Follow-up inspection confirmed the staging project still has zero public tables, no `newsroom-media` bucket, no Storage policies, and no migration history. Use the checked-in workflow, which submits the exact reviewed file rather than a reconstructed SQL fragment.
+## 2. Pasang RBAC dan onboarding
 
-## 2. Install Storage policies through Supabase Dashboard
+Selepas bootstrap berjaya, jalankan operasi manual `apply-rbac-schema`. Operasi ini untuk staging baharu yang migration ledger-nya setakat bootstrap; ia memasang migration 2 hingga 5 dan menguji RBAC/onboarding melalui PGlite.
 
-The SQL bootstrap intentionally leaves Storage RLS deny-by-default. The candidate explicitly requires the project Storage Policies dashboard because `storage.objects` is platform-owned; do not create or alter these policies as `postgres` from a SQL migration. In `bbk-staging` → Storage → Policies, add exactly:
+Migration 4 memasang predicate `public.is_bbk_editor()` dan role editor. Migration 5 membetulkan bootstrap initial Chief supaya ACL `service_role` menjadi sempadan kebenaran.
 
-1. `newsroom_media_public_read` — SELECT for `anon`, `authenticated`; USING `bucket_id = 'newsroom-media'`.
-2. `newsroom_media_chief_editor_insert` — INSERT for `authenticated`; WITH CHECK `bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor()`.
-3. `newsroom_media_chief_editor_update` — UPDATE for `authenticated`; USING and WITH CHECK both `bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor()`.
-4. `newsroom_media_chief_editor_delete` — DELETE for `authenticated`; USING `bucket_id = 'newsroom-media' AND public.is_bbk_chief_editor()`.
+**Jangan jalankan operasi prefix ini pada staging yang sudah merekodkan migration 6–14.** Staging semasa sudah mempunyai kesemua 14 versi tersebut. Untuk staging sedia ada, gunakan operasi `apply-followup-migrations` yang memuatkan keseluruhan 14 fail supaya local source dan remote ledger diperiksa bersama.
 
-Verify that these are the only policies on `storage.objects`. The bucket is public for image reads; uploads, replacements and deletes require the Chief Editor predicate.
+## 3. Pasang empat polisi Storage melalui Dashboard
 
-## 3. Provision dedicated staging editorial test identities
+Selepas migration 4 berjaya, buka Supabase Dashboard → projek `bbk-staging` → Storage → Policies. `storage.objects` ialah objek yang diurus oleh Supabase; polisi berikut mesti dicipta melalui UI Dashboard, bukan melalui migration SQL, SQL Editor sebagai `postgres`, atau `SET ROLE`.
 
-Do **not** copy the production Chief Editor identity or password into staging. The E2E runner explicitly rejects the production address `krtbukitkepayang@gmail.com`.
+Pasang **tepat empat** polisi berikut, sepadan dengan `supabase/staging/storage_policies_editorial.sql`:
 
-The `deploy-and-e2e` operation now runs `scripts/provision-editorial-staging-acceptance.mjs` after the staging Worker and its secrets are installed. It uses only the dedicated GitHub Environment test credentials:
+1. `bbk_newsroom_media_editor_select` — SELECT untuk `authenticated`; USING `bucket_id = 'newsroom-media' AND public.is_bbk_editor()`.
+2. `bbk_newsroom_media_editor_insert` — INSERT untuk `authenticated`; WITH CHECK mengesahkan bucket `newsroom-media`, `public.is_bbk_editor()` dan `owner_id = auth.uid()::text`.
+3. `bbk_newsroom_media_editor_update` — UPDATE untuk `authenticated`; USING dan WITH CHECK kedua-duanya terhad kepada bucket `newsroom-media` dan `public.is_bbk_editor()`.
+4. `bbk_newsroom_media_editor_delete` — DELETE untuk `authenticated`; USING terhad kepada bucket `newsroom-media` dan `public.is_bbk_editor()`.
+
+Pastikan tiada polisi tambahan atau polisi lama yang boleh meluaskan akses. Bucket digunakan untuk bacaan objek awam melalui URL; polisi SELECT ini memberi senarai/pengurusan objek hanya kepada editor yang disahkan. Wartawan tidak mendapat hak Storage write.
+
+Migration `20261208051151_bbk_newsroom_media_editor_policies` ialah **pengesahan sahaja**. Ia memeriksa empat nama, role, command dan predicate yang dijangka; ia tidak mencipta, mengubah atau memadam polisi Storage. Jika semakan gagal, hentikan dan betulkan melalui Dashboard sebelum sambung.
+
+## 4. Reconcile migration 6–14
+
+Selepas empat polisi Dashboard dipasang, jalankan operasi manual `apply-followup-migrations`.
+
+Operasi ini:
+- menyemak semua 14 fail sumber dan pemetaan timestamp melalui `npm run test:staging:migration-chain`;
+- membina direktori migration sementara dengan **kesemua 14 versi** dalam urutan asal;
+- menjalankan `supabase db push --dry-run` dahulu;
+- hanya jika dry-run berjaya, menjalankan `supabase db push` kepada projek staging tetap `xoilwpfffnhzemvftwxs`.
+
+Operasi `deploy-and-e2e` juga menjalankan rekonsiliasi penuh ini sebelum deployment, kemudian meneruskan build/deploy Worker staging dan browser-to-API-to-Supabase acceptance.
+
+### Provenance migration
+
+Migration bagi versi `20261208051151` hingga `20261208080000` ialah **rekonstruksi sumber** yang dibina pada 11 Disember 2026 daripada katalog PostgreSQL staging, function definition/ACL yang dibaca sahaja, dan baseline SQL yang disemak. Ia bukan dakwaan salinan byte-for-byte fail sejarah asal. Setiap fail mengandungi komen `RECONSTRUCTED SOURCE` supaya asal-usulnya jelas.
+
+Versi `20261209212120`, `20261209213418`, `20261210004416`, `20261210044143` dan `20261210115159` dipulihkan daripada fail sumber di branch sejarah integration/ops. Jangan ubah timestamp atau menamakan semula migration yang sudah direkodkan dalam remote ledger.
+
+Jika dry-run melaporkan version drift, hentikan. Jangan gunakan `supabase migration repair`, jangan padam rekod remote dan jangan reset database semata-mata untuk menjadikan senarai hijau.
+
+## 5. Akaun ujian editorial staging
+
+Jangan gunakan identiti production Chief Editor. Workflow memerlukan tiga identiti staging berasingan, confirmed dan disimpan hanya dalam GitHub Environment `editorial-staging`:
 
 - `BBK_STAGING_CHIEF_TEST_EMAIL` / `BBK_STAGING_CHIEF_TEST_PASSWORD`
 - `BBK_STAGING_ASSISTANT_TEST_EMAIL` / `BBK_STAGING_ASSISTANT_TEST_PASSWORD`
 - `BBK_STAGING_JOURNALIST_TEST_EMAIL` / `BBK_STAGING_JOURNALIST_TEST_PASSWORD`
 
-The staging RBAC migration is followed by `0005_fix_initial_chief_service_role_bootstrap.sql`. It removes a redundant `request.jwt.claim.role` check from the private initial-Chief invitation function; the public and private RPC EXECUTE grants remain restricted to `service_role`, which is the authorization boundary. This avoids depending on a legacy individual JWT claim setting while preserving the non-production bootstrap boundary. The local migration test verifies that a caller with the `service_role` function grant succeeds even when that legacy claim setting is absent, while `anon` remains denied.
+E-mel yang digunakan tidak boleh sama dengan `krtbukitkepayang@gmail.com`. Jangan masukkan kata laluan atau token dalam source code, commit atau chat. Provisioner staging menggunakan approval khusus `BBK_STAGING_MUTATION_APPROVAL` dengan nilai `I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET`.
 
-The provisioner is pinned to project `xoilwpfffnhzemvftwxs`, rejects the production Chief address, and requires the existing explicit non-production mutation approval. It uses the protected initial-Chief bootstrap endpoint, the editorial invitation/outbox flow, confirmed Auth identities, the signed-in onboarding RPC, and the Chief's journalist-approval RPC. It then verifies all three identities and active database roles before browser and Supabase acceptance proceed. It does not create or modify production users.
+Provisioner mengesahkan tiga akaun dan peranan melalui Auth/RPC. Jangan memasukkan role terus ke `editorial_roles`, menyalin Auth pengguna production, atau memadam invitation/account secara manual jika proses provisioning berhenti separuh jalan.
 
-Do not insert rows directly into `editorial_roles`, do not copy production Auth records, and do not put credentials in chat, source files, or commits. If provisioning stops part-way, inspect the staging Auth users, invitation/outbox state, and role audit before retrying; do not delete identities or invitations blindly.
+## 6. Deployment dan acceptance
 
-## 4. Staging Worker and browser acceptance
+Jalankan `deploy-and-e2e` hanya selepas:
+1. migration RBAC prefix telah dipasang jika staging baru;
+2. empat polisi Storage telah disahkan melalui Dashboard;
+3. rekonsiliasi 14 migration lulus dry-run;
+4. tiga identiti staging disahkan;
+5. URL/host staging dan semua rahsia deployment telah ditetapkan pada GitHub Environment.
 
-The workflow builds/deploys the distinct Worker `bbk-editorial-staging` (`wrangler.jsonc` `env.staging`) and then invokes the guarded Playwright runner. It sends the recovery service-role key only to the runner step. The runner strips that variable from the Playwright child environment; it is never set on the Worker.
+Workflow membina dan deploy Worker berasingan `bbk-editorial-staging`. Ia tidak deploy Worker production `bbk`. Kunci service-role pemulihan hanya dihantar kepada runner yang perlu membuat recovery; ia tidak dimasukkan ke Worker vars atau browser context.
 
-Configure GitHub environment `editorial-staging`:
+Konfigurasi GitHub Environment `editorial-staging`:
 
 **Variables**
-
-- `BBK_STAGING_SUPABASE_URL` — exactly `https://xoilwpfffnhzemvftwxs.supabase.co`.
-- `BBK_STAGING_APP_URL` — the HTTPS URL of the dedicated `bbk-editorial-staging` Worker.
-- `BBK_STAGING_APP_HOST` — its exact hostname, matching the URL.
-- `BBK_PRODUCTION_APP_HOSTS` — comma-separated list containing every production hostname, including custom domains.
+- `BBK_STAGING_APP_URL` — URL HTTPS Worker staging.
+- `BBK_STAGING_APP_HOST` — hostname tepat yang sepadan dengan URL.
+- `BBK_PRODUCTION_APP_HOSTS` — senarai semua production hostname termasuk custom domain.
 
 **Secrets**
+- `BBK_STAGING_SUPABASE_ACCESS_TOKEN` dan `BBK_STAGING_DB_PASSWORD` — akses staging khusus.
+- `BBK_STAGING_CLOUDFLARE_API_TOKEN` dan `BBK_STAGING_CLOUDFLARE_ACCOUNT_ID` — deployment staging sahaja.
+- `BBK_STAGING_SUPABASE_ANON_KEY` dan `BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY`.
+- `BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY` — recovery runner sahaja; bukan Worker secret.
+- `BBK_STAGING_EDITORIAL_OUTBOX_SECRET`, `BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET`, `BBK_STAGING_EDITORIAL_OPERATOR_SECRET`.
+- Tiga set credential Chief/Assistant/Journalist di atas.
+- `BBK_STAGING_MUTATION_APPROVAL`.
 
-- `BBK_STAGING_CLOUDFLARE_API_TOKEN` and `BBK_STAGING_CLOUDFLARE_ACCOUNT_ID` — deployment access scoped to the staging Worker/account.
-- `BBK_STAGING_SUPABASE_ANON_KEY` — staging project's publishable/anon key.
-- `BBK_STAGING_RECOVERY_SERVICE_ROLE_KEY` — staging service-role key; used by the runner's recovery code only. Never add it to Wrangler, app vars, build args or browser context.
-- `BBK_STAGING_EDITOR_EMAIL` — `krtbukitkepayang@gmail.com`.
-- `BBK_STAGING_EDITOR_PASSWORD` — the confirmed staging-only editor password.
-- `BBK_STAGING_MUTATION_APPROVAL` — exact value `I_APPROVE_TEST_DATA_ON_THIS_NONPRODUCTION_TARGET`.
+Build hijau atau bootstrap schema sahaja bukan bukti E2E. Acceptance dianggap lulus hanya apabila workflow melengkapkan browser → API → Supabase dan recovery checks dengan keputusan berjaya.
 
-Run `deploy-and-e2e` only after steps 1–3 are complete and the deployment URL/host variables are correct. A successful workflow run is the required evidence for the actual browser → API → Supabase flow and recovery. `--list`, build, or a green schema-bootstrap job alone is not E2E acceptance.
+## 7. Batas operasi
+
+Semua migration di sini khusus untuk `xoilwpfffnhzemvftwxs`. Jangan jalankan candidate SQL, migration staging, atau ujian data staging terhadap `mplzoqudbzrevhehghbc` (production). Pengaktifan production kekal NO-GO sehingga backup dan pemulihan database serta bytes Storage disahkan secara berasingan, SQL disemak bebas, dan CTO meluluskan release.

@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { decryptRecoverySnapshot, encryptRecoverySnapshot } from '../lib/editorial/staging-recovery-snapshot.mjs';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertEditorialAppRuntimeIdentity, assertSafeEditorialStagingTarget } from '../lib/editorial/staging-target-guard.mjs';
-import { createActiveChiefSession } from './staging-active-chief-session.mjs';
 
 const productionRef = 'mplzoqudbzrevhehghbc';
 const productionWorkerHost = 'bbk.krtbukitkepayang.workers.dev';
@@ -17,20 +17,16 @@ function required(name) {
   return value;
 }
 
-function recoveryServiceHeaders(serviceKey) {
-  const headers = { apikey: serviceKey };
-  // Supabase opaque secret keys are API keys, not JWTs: send them only in apikey.
-  // Keep Bearer for legacy service_role JWT keys used by older staging environments.
-  if (!serviceKey.startsWith('sb_secret_')) headers.Authorization = `Bearer ${serviceKey}`;
-  return headers;
-}
-
 function parseHttpsUrl(name, value) {
   let parsed;
   try { parsed = new URL(value); }
   catch { throw new Error(`${name} must be an HTTPS URL.`); }
   if (parsed.protocol !== 'https:') throw new Error(`${name} must be an HTTPS URL.`);
   return parsed;
+}
+
+function headersForService(serviceKey) {
+  return { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
 }
 
 async function requestJson(url, options = {}) {
@@ -65,11 +61,11 @@ function runPlaywright(env) {
   });
 }
 
-async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, runId, categorySnapshot, siteContent, userMetadata }) {
+async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId, runId, runStartedAt, categorySnapshot, siteContent, userMetadata, homepageLayout }) {
   let failed = false;
   const editorHeaders = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
   const editorJsonHeaders = { ...editorHeaders, 'content-type': 'application/json' };
-  const serviceHeaders = recoveryServiceHeaders(recoveryServiceKey);
+  const serviceHeaders = headersForService(recoveryServiceKey);
   const fail = (message, status) => {
     failed = true;
     console.error(`RECOVERY FAILURE: ${message}${status ? ` (HTTP ${status})` : ''}.`);
@@ -128,6 +124,208 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     }
   } catch { fail(`could not restore and verify category ${categorySnapshot.id}`); }
 
+  // Remove only assignments and calendar events created by this E2E run.
+  // The editor UI has no destructive action for these operational records; cleanup
+  // uses the staging-only service credential and exact unique test titles.
+  async function cleanupRunRows(table, filterColumn, exactTitle, description) {
+    const listUrl = new URL(`/rest/v1/${table}`, supabaseUrl.origin);
+    listUrl.searchParams.set('select', 'id');
+    listUrl.searchParams.set(filterColumn, `eq.${exactTitle}`);
+    let rows;
+    try {
+      const result = await requestJson(listUrl, { headers: serviceHeaders });
+      if (!result.response.ok || !Array.isArray(result.body)) {
+        fail(`could not enumerate this run's ${description}`, result.response.status);
+        return;
+      }
+      rows = result.body;
+    } catch {
+      fail(`could not enumerate this run's ${description}`);
+      return;
+    }
+    for (const row of rows) {
+      if (typeof row.id !== 'string') {
+        fail(`refusing cleanup of a ${description} row without a valid ID`);
+        continue;
+      }
+      const deleteUrl = new URL(`/rest/v1/${table}`, supabaseUrl.origin);
+      deleteUrl.searchParams.set('id', `eq.${row.id}`);
+      try {
+        const response = await fetch(deleteUrl, {
+          method: 'DELETE',
+          headers: { ...serviceHeaders, Prefer: 'return=representation' },
+          signal: AbortSignal.timeout(15_000),
+        });
+        const deleted = await response.json().catch(() => []);
+        if (!response.ok || !Array.isArray(deleted) || deleted.length !== 1) {
+          fail(`could not remove this run's ${description} row ${row.id}`, response.status);
+        }
+      } catch {
+        fail(`could not remove this run's ${description} row ${row.id}`);
+      }
+    }
+    try {
+      const verify = await requestJson(listUrl, { headers: serviceHeaders });
+      if (!verify.response.ok || !Array.isArray(verify.body) || verify.body.length !== 0) {
+        fail(`read-back found remaining ${description} rows for this run`, verify.response.status);
+      }
+    } catch {
+      fail(`could not verify removal of this run's ${description}`);
+    }
+  }
+  await cleanupRunRows('editorial_assignments', 'payload->>title', `BBK E2E Assignment ${runId}`, 'assignment');
+  await cleanupRunRows('editorial_calendar_events', 'title', `BBK E2E Event ${runId}`, 'calendar event');
+
+  // Restore both homepage draft and published payloads, then read them back.
+  if (homepageLayout && typeof homepageLayout === 'object') {
+    try {
+      const restoreUrl = new URL('/rest/v1/editorial_homepage_layout', supabaseUrl.origin);
+      restoreUrl.searchParams.set('on_conflict', 'id');
+      const restorePayload = {
+        id: 'global',
+        payload: homepageLayout.payload ?? { sections: [] },
+        published_payload: homepageLayout.publishedPayload ?? { sections: [] },
+        updated_by: homepageLayout.updatedBy ?? userId,
+        updated_at: new Date().toISOString(),
+      };
+      const restored = await requestJson(restoreUrl, {
+        method: 'POST',
+        headers: { ...serviceHeaders, 'content-type': 'application/json', Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify(restorePayload),
+      });
+      if (!restored.response.ok) {
+        fail('could not restore the original homepage draft and published layout', restored.response.status);
+      } else {
+        const verifyUrl = new URL('/rest/v1/editorial_homepage_layout', supabaseUrl.origin);
+        verifyUrl.searchParams.set('select', 'id,payload,published_payload');
+        verifyUrl.searchParams.set('id', 'eq.global');
+        const verification = await requestJson(verifyUrl, { headers: serviceHeaders });
+        const row = Array.isArray(verification.body) ? verification.body[0] : null;
+        if (!verification.response.ok || !row
+            || !isDeepStrictEqual(row.payload, restorePayload.payload)
+            || !isDeepStrictEqual(row.published_payload, restorePayload.published_payload)) {
+          fail('homepage draft and published layout failed recovery verification', verification.response.status);
+        }
+      }
+    } catch {
+      fail('could not restore and verify the original homepage layout');
+    }
+  }
+
+  // Remove only the public complaint created by this run, including its
+  // communications first because the foreign key intentionally restricts parent deletion.
+  const inboxSubject = `[Aduan kejiranan] BBK E2E Inbox ${runId}`;
+  const complaintUrl = new URL('/rest/v1/editorial_complaints', supabaseUrl.origin);
+  complaintUrl.searchParams.set('select', 'id,subject,created_at');
+  complaintUrl.searchParams.set('subject', `eq.${inboxSubject}`);
+  complaintUrl.searchParams.set('created_at', `gte.${runStartedAt}`);
+  let complaintRows;
+  try {
+    const result = await requestJson(complaintUrl, { headers: serviceHeaders });
+    if (!result.response.ok || !Array.isArray(result.body)) fail('could not enumerate this run\'s Inbox complaint', result.response.status);
+    else complaintRows = result.body;
+  } catch {
+    fail('could not enumerate this run\'s Inbox complaint');
+  }
+  for (const complaint of complaintRows ?? []) {
+    if (typeof complaint.id !== 'string') {
+      fail('refusing Inbox cleanup for a complaint without a valid ID');
+      continue;
+    }
+    if (typeof complaint.created_at !== 'string' || Date.parse(complaint.created_at) < Date.parse(runStartedAt)) {
+      fail(`refusing Inbox cleanup for complaint ${complaint.id} created before this run`);
+      continue;
+    }
+
+    // Outbox and communications have RESTRICT foreign keys to the complaint.
+    // Delete only their rows attached to this exact run-tagged complaint first.
+    const outboxUrl = new URL('/rest/v1/editorial_complaint_notification_outbox', supabaseUrl.origin);
+    outboxUrl.searchParams.set('select', 'id,created_at');
+    outboxUrl.searchParams.set('complaint_id', `eq.${complaint.id}`);
+    try {
+      const outboxResult = await requestJson(outboxUrl, { headers: serviceHeaders });
+      if (!outboxResult.response.ok || !Array.isArray(outboxResult.body)) {
+        fail(`could not enumerate Inbox outbox rows for complaint ${complaint.id}`, outboxResult.response.status);
+        continue;
+      }
+      for (const outbox of outboxResult.body) {
+        if (typeof outbox.id !== 'number' || typeof outbox.created_at !== 'string'
+            || Date.parse(outbox.created_at) < Date.parse(runStartedAt)) {
+          fail(`refusing to remove an Inbox outbox row outside this run for complaint ${complaint.id}`);
+          continue;
+        }
+        const deleteOutboxUrl = new URL('/rest/v1/editorial_complaint_notification_outbox', supabaseUrl.origin);
+        deleteOutboxUrl.searchParams.set('id', `eq.${outbox.id}`);
+        const deletedOutbox = await requestJson(deleteOutboxUrl, {
+          method: 'DELETE',
+          headers: { ...serviceHeaders, Prefer: 'return=representation' },
+        });
+        if (!deletedOutbox.response.ok || !Array.isArray(deletedOutbox.body) || deletedOutbox.body.length !== 1) {
+          fail(`could not remove Inbox notification outbox row ${outbox.id}`, deletedOutbox.response.status);
+        }
+      }
+      const verifyOutbox = await requestJson(outboxUrl, { headers: serviceHeaders });
+      if (!verifyOutbox.response.ok || !Array.isArray(verifyOutbox.body) || verifyOutbox.body.length !== 0) {
+        fail(`Inbox notification outbox rows remain for complaint ${complaint.id}`, verifyOutbox.response.status);
+        continue;
+      }
+    } catch {
+      fail(`could not clean Inbox notification outbox rows for complaint ${complaint.id}`);
+      continue;
+    }
+
+    const communicationUrl = new URL('/rest/v1/editorial_complaint_communications', supabaseUrl.origin);
+    communicationUrl.searchParams.set('select', 'id,created_at');
+    communicationUrl.searchParams.set('complaint_id', `eq.${complaint.id}`);
+    try {
+      const communicationResult = await requestJson(communicationUrl, { headers: serviceHeaders });
+      if (!communicationResult.response.ok || !Array.isArray(communicationResult.body)) {
+        fail(`could not enumerate Inbox communications for complaint ${complaint.id}`, communicationResult.response.status);
+        continue;
+      }
+      for (const communication of communicationResult.body) {
+        if (typeof communication.id !== 'string' || typeof communication.created_at !== 'string'
+            || Date.parse(communication.created_at) < Date.parse(runStartedAt)) {
+          fail(`refusing to remove an Inbox communication outside this run for complaint ${complaint.id}`);
+          continue;
+        }
+        const deleteCommunicationUrl = new URL('/rest/v1/editorial_complaint_communications', supabaseUrl.origin);
+        deleteCommunicationUrl.searchParams.set('id', `eq.${communication.id}`);
+        const deleted = await requestJson(deleteCommunicationUrl, {
+          method: 'DELETE',
+          headers: { ...serviceHeaders, Prefer: 'return=representation' },
+        });
+        if (!deleted.response.ok || !Array.isArray(deleted.body) || deleted.body.length !== 1) {
+          fail(`could not remove Inbox communication ${communication.id}`, deleted.response.status);
+        }
+      }
+      const verifyCommunications = await requestJson(communicationUrl, { headers: serviceHeaders });
+      if (!verifyCommunications.response.ok || !Array.isArray(verifyCommunications.body) || verifyCommunications.body.length !== 0) {
+        fail(`Inbox communications remain for complaint ${complaint.id}`, verifyCommunications.response.status);
+        continue;
+      }
+      const deleteComplaintUrl = new URL('/rest/v1/editorial_complaints', supabaseUrl.origin);
+      deleteComplaintUrl.searchParams.set('id', `eq.${complaint.id}`);
+      const deletedComplaint = await requestJson(deleteComplaintUrl, {
+        method: 'DELETE',
+        headers: { ...serviceHeaders, Prefer: 'return=representation' },
+      });
+      if (!deletedComplaint.response.ok || !Array.isArray(deletedComplaint.body) || deletedComplaint.body.length !== 1) {
+        fail(`could not remove this run's Inbox complaint ${complaint.id}`, deletedComplaint.response.status);
+      }
+    } catch {
+      fail(`could not remove this run's Inbox complaint ${complaint.id}`);
+    }
+  }
+  try {
+    const verify = await requestJson(complaintUrl, { headers: serviceHeaders });
+    if (!verify.response.ok || !Array.isArray(verify.body) || verify.body.length !== 0) {
+      fail('read-back found a remaining Inbox complaint for this run', verify.response.status);
+    }
+  } catch {
+    fail('could not verify Inbox complaint cleanup');
+  }
+
   // Remove only media whose unique name begins with this run's marker.
   const mediaUrl = new URL('/rest/v1/editorial_media', supabaseUrl.origin);
   mediaUrl.searchParams.set('select', 'id,payload,deleted_at');
@@ -146,36 +344,14 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
       safeToRemoveMediaMetadata = false;
       continue;
     }
-    const pathParts = storagePath.split('/');
-    const folder = pathParts.slice(0, -1).join('/');
-    const filename = pathParts.at(-1);
-    const encodedPath = pathParts.map(encodeURIComponent).join('/');
-    const listUrl = `${supabaseUrl.origin}/storage/v1/object/list/newsroom-media`;
-    const listOptions = {
-      method: 'POST',
-      headers: { ...serviceHeaders, 'content-type': 'application/json' },
-      body: JSON.stringify({ prefix: folder, search: filename, limit: 100, offset: 0 }),
-    };
+    const encodedPath = storagePath.split('/').map(encodeURIComponent).join('/');
     try {
-      const listed = await requestJson(listUrl, listOptions);
-      if (!listed.response.ok || !Array.isArray(listed.body)) {
-        fail(`could not verify test Storage object ${storagePath} before cleanup`, listed.response.status);
-        safeToRemoveMediaMetadata = false;
-        continue;
-      }
-      const exists = listed.body.some((item) => item && item.name === filename);
-      if (!exists) continue; // Idempotent recovery: the browser test already removed it.
       const removed = await fetch(`${supabaseUrl.origin}/storage/v1/object/newsroom-media/${encodedPath}`, {
-        method: 'DELETE', headers: serviceHeaders, signal: AbortSignal.timeout(15_000),
+        method: 'DELETE', headers: editorHeaders, signal: AbortSignal.timeout(15_000),
       });
       if (!removed.ok && removed.status !== 404) {
-        const verified = await requestJson(listUrl, listOptions);
-        const stillExists = verified.response.ok && Array.isArray(verified.body)
-          && verified.body.some((item) => item && item.name === filename);
-        if (!verified.response.ok || stillExists) {
-          fail(`could not remove test Storage object ${storagePath}`, removed.status);
-          safeToRemoveMediaMetadata = false;
-        }
+        fail(`could not remove test Storage object ${storagePath}`, removed.status);
+        safeToRemoveMediaMetadata = false;
       }
     } catch {
       fail(`could not remove test Storage object ${storagePath}`);
@@ -194,15 +370,27 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     } catch { fail(`could not remove and verify all test media metadata for run ${runId}`); }
   }
 
-  // Restore the Auth profile metadata independently of the browser test's finally block.
+  // Restore profile metadata with the staging-only Auth Admin credential.
+  // This runs in the parent Node process, never inside Playwright or a browser trace.
   try {
-    const restoredProfile = await requestJson(`${supabaseUrl.origin}/auth/v1/user`, {
-      method: 'PUT', headers: editorJsonHeaders, body: JSON.stringify({ data: userMetadata }),
+    const adminUserUrl = `${supabaseUrl.origin}/auth/v1/admin/users/${encodeURIComponent(userId)}`;
+    const adminHeaders = { ...headersForService(recoveryServiceKey), 'content-type': 'application/json' };
+    const restoredProfile = await requestJson(adminUserUrl, {
+      method: 'PUT', headers: adminHeaders, body: JSON.stringify({ user_metadata: userMetadata }),
     });
-    if (!restoredProfile.response.ok || !isDeepStrictEqual(restoredProfile.body?.user_metadata, userMetadata)) {
-      fail('could not restore and verify Chief Editor profile metadata', restoredProfile.response.status);
+    const restoredUser = restoredProfile.body?.user ?? restoredProfile.body;
+    if (!restoredProfile.response.ok || restoredUser?.id !== userId
+        || !isDeepStrictEqual(restoredUser?.user_metadata, userMetadata)) {
+      fail('could not restore Chief Editor profile metadata with the staging Auth Admin API', restoredProfile.response.status);
+    } else {
+      const verification = await requestJson(adminUserUrl, { headers: headersForService(recoveryServiceKey) });
+      const verifiedUser = verification.body?.user ?? verification.body;
+      if (!verification.response.ok || verifiedUser?.id !== userId
+          || !isDeepStrictEqual(verifiedUser?.user_metadata, userMetadata)) {
+        fail('staging Auth Admin read-back did not confirm restored Chief Editor profile metadata', verification.response.status);
+      }
     }
-  } catch { fail('could not restore and verify Chief Editor profile metadata'); }
+  } catch { fail('could not restore and verify Chief Editor profile metadata with the staging Auth Admin API'); }
 
   // Restore the complete site-content singleton and read it back; RPC success alone is insufficient.
   try {
@@ -219,7 +407,7 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     }
   } catch { fail('could not restore and verify original portal settings and announcements'); }
 
-  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, category, media, profile and portal state handled.`);
+  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, assignments, calendar events, Inbox outbox, communications and complaint, category, media, homepage layout, profile and portal state handled.`);
   return !failed;
 }
 
@@ -234,21 +422,28 @@ async function main() {
   const expectedRef = required('BBK_E2E_PROJECT_REF');
   const anonKey = required('BBK_E2E_SUPABASE_ANON_KEY');
   const recoveryServiceKey = required('BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY');
+  const email = required('BBK_E2E_EDITOR_EMAIL');
+  const password = required('BBK_E2E_EDITOR_PASSWORD');
   const projectRef = assertSafeEditorialStagingTarget({
     appUrl, supabaseUrl, expectedProjectRef: expectedRef, stagingAppHost,
     productionAppHosts, productionProjectRef: productionRef, productionWorkerHost,
   });
+  if (email.trim().toLowerCase() === 'krtbukitkepayang@gmail.com') {
+    throw new Error('Production Chief identity is forbidden in staging E2E; provide a confirmed staging-only Chief test account.');
+  }
 
   const recoveryOnly = process.env.BBK_E2E_STAGING_RECOVER_ONLY === '1';
   let pendingRecovery = null;
   if (existsSync(recoveryFile)) {
     if (!recoveryOnly) throw new Error('A prior run left a recovery snapshot. Run with BBK_E2E_STAGING_RECOVER_ONLY=1 before starting another test.');
-    try { pendingRecovery = JSON.parse(readFileSync(recoveryFile, 'utf8')); }
-    catch { throw new Error('The saved recovery snapshot is unreadable; no database request was sent.'); }
+    try { pendingRecovery = decryptRecoverySnapshot(readFileSync(recoveryFile, 'utf8'), recoveryServiceKey); }
+    catch { throw new Error('The encrypted recovery snapshot could not be authenticated; no database request was sent.'); }
     if (pendingRecovery?.projectRef !== expectedRef || !/^bbk-e2e-[a-f0-9]{12}$/.test(pendingRecovery?.runId ?? '')
         || !pendingRecovery?.siteContent || typeof pendingRecovery.siteContent !== 'object'
         || !pendingRecovery?.userMetadata || typeof pendingRecovery.userMetadata !== 'object'
-        || !pendingRecovery?.category || typeof pendingRecovery.category !== 'object') {
+        || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pendingRecovery?.userId ?? '')
+        || !pendingRecovery?.category || typeof pendingRecovery.category !== 'object'
+        || typeof pendingRecovery?.startedAt !== 'string' || !Number.isFinite(Date.parse(pendingRecovery.startedAt))) {
       throw new Error('The recovery snapshot does not match the selected non-production project or is incomplete; no request was sent.');
     }
   } else if (recoveryOnly) {
@@ -264,53 +459,64 @@ async function main() {
   }
 
   let accessToken;
+  let authenticatedUserId = '';
   let originalSiteContent;
   let originalUserMetadata;
+  let originalHomepageLayout;
   let categorySnapshot;
-  let chiefSession;
   const runId = recoveryOnly ? pendingRecovery.runId : `bbk-e2e-${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  const runStartedAt = recoveryOnly ? pendingRecovery.startedAt : new Date().toISOString();
   let testExitCode = 1;
   let cleanupFailed = false;
 
   try {
-    chiefSession = await createActiveChiefSession({
-      supabaseUrl: supabaseUrl.origin,
-      anonKey,
-      serviceRoleKey: recoveryServiceKey,
-      expectedProjectRef: expectedRef,
+    const authResult = await requestJson(`${supabaseUrl.origin}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: { apikey: anonKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password }),
     });
-    const activeChiefEmail = chiefSession.user.email?.toLowerCase();
-    const configuredEmail = process.env.BBK_E2E_EDITOR_EMAIL?.trim().toLowerCase();
-    if (!activeChiefEmail || (configuredEmail && configuredEmail !== activeChiefEmail)) {
-      throw new Error('The active staging Chief does not match the configured acceptance identity.');
+    if (!authResult.response.ok || !authResult.body?.access_token
+        || authResult.body.user?.email?.toLowerCase() !== email.toLowerCase()
+        || !authResult.body.user?.email_confirmed_at) {
+      throw new Error('The selected non-production project did not confirm the Chief Editor identity.');
     }
-    accessToken = chiefSession.session.access_token;
-    const authUser = chiefSession.user;
-    originalUserMetadata = recoveryOnly ? pendingRecovery.userMetadata : authUser.user_metadata ?? {};
+    accessToken = authResult.body.access_token;
+    authenticatedUserId = authResult.body.user.id;
+    if (recoveryOnly && authenticatedUserId !== pendingRecovery.userId) {
+      throw new Error('The recovery snapshot belongs to a different staging identity; no recovery request was sent.');
+    }
+    originalUserMetadata = recoveryOnly ? pendingRecovery.userMetadata : authResult.body.user.user_metadata ?? {};
     const headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
 
-    const roleResult = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=role,status&user_id=eq.${encodeURIComponent(authUser.id)}`, { headers });
-    if (!roleResult.response.ok || !Array.isArray(roleResult.body)
-        || !roleResult.body.some((row) => row.role === 'chief_editor' && row.status === 'active')) {
-      throw new Error('The authenticated staging identity is not the sole active Chief Editor.');
+    const roleResult = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=role&user_id=eq.${encodeURIComponent(authResult.body.user.id)}`, { headers });
+    if (!roleResult.response.ok || !Array.isArray(roleResult.body) || !roleResult.body.some((row) => row.role === 'chief_editor')) {
+      throw new Error('The authenticated E2E identity is not a Chief Editor in the selected non-production project.');
     }
-    // service_role intentionally has no direct table grants on editorial_media;
-    // validate the staging API key against editorial_roles, which explicitly grants SELECT.
-    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=user_id&limit=0`, {
-      headers: recoveryServiceHeaders(recoveryServiceKey),
+    // Verify the recovery credential against the exact service_role-only cleanup RPC.
+    // Its invalid-run-id guard raises SQLSTATE 22023 before any DELETE can execute.
+    // Do not probe editorial_media directly: service_role bypasses RLS, but still needs
+    // explicit table grants, and this workflow intentionally does not grant it table SELECT.
+    const recoveryProbe = await requestJson(`${supabaseUrl.origin}/rest/v1/rpc/cleanup_editorial_staging_test_media`, {
+      method: 'POST',
+      headers: { ...headersForService(recoveryServiceKey), 'content-type': 'application/json' },
+      body: JSON.stringify({ p_run_id: 'bbk-e2e-preflight-invalid' }),
     });
-    if (!recoveryProbe.response.ok) {
-      throw new Error(`The staging-only recovery key cannot read the service-role validation resource (HTTP ${recoveryProbe.response.status}).`);
+    if (recoveryProbe.response.status !== 400
+        || recoveryProbe.body?.code !== '22023'
+        || recoveryProbe.body?.message !== 'Staging E2E run id is invalid') {
+      throw new Error('The staging-only recovery credential could not reach the guarded cleanup RPC; no E2E writes were started.');
     }
 
     if (recoveryOnly) {
       originalSiteContent = pendingRecovery.siteContent;
+      originalHomepageLayout = pendingRecovery.homepageLayout ?? null;
       categorySnapshot = pendingRecovery.category;
       console.log('Running recovery-only mode from the saved pre-test snapshot.');
     } else {
-      const [contentResult, categoryResult] = await Promise.all([
+      const [contentResult, categoryResult, homepageResult] = await Promise.all([
         requestJson(`${supabaseUrl.origin}/rest/v1/editorial_site_content?select=payload&id=eq.global`, { headers }),
         requestJson(`${supabaseUrl.origin}/rest/v1/editorial_categories?select=id,name,slug,bureau_id,description,active,sort_order&order=sort_order.asc&limit=1`, { headers }),
+        requestJson(`${supabaseUrl.origin}/rest/v1/editorial_homepage_layout?select=payload,published_payload,updated_by&id=eq.global`, { headers }),
       ]);
       if (!contentResult.response.ok || !Array.isArray(contentResult.body) || contentResult.body.length !== 1 || !contentResult.body[0]?.payload) {
         throw new Error('Could not capture the original portal content; E2E writes were not started.');
@@ -318,16 +524,30 @@ async function main() {
       if (!categoryResult.response.ok || !Array.isArray(categoryResult.body) || !categoryResult.body[0]) {
         throw new Error('Could not capture a category to edit and restore; E2E writes were not started.');
       }
+      if (!homepageResult.response.ok || !Array.isArray(homepageResult.body) || homepageResult.body.length > 1) {
+        throw new Error('Could not capture the original homepage layout; E2E writes were not started.');
+      }
       originalSiteContent = contentResult.body[0].payload;
+      const homepageRow = homepageResult.body[0] ?? {};
+      originalHomepageLayout = {
+        payload: homepageRow.payload ?? { sections: [] },
+        publishedPayload: homepageRow.published_payload ?? { sections: [] },
+        updatedBy: homepageRow.updated_by ?? authResult.body.user.id,
+      };
       const categoryRow = categoryResult.body[0];
       categorySnapshot = {
         id: categoryRow.id, name: categoryRow.name, slug: categoryRow.slug, description: categoryRow.description ?? '',
         ...(categoryRow.bureau_id ? { bureauId: categoryRow.bureau_id } : {}),
         active: categoryRow.active === true, sortOrder: Number(categoryRow.sort_order ?? 0),
       };
-      writeFileSync(recoveryFile, JSON.stringify({
-        projectRef: expectedRef, runId, siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot,
-      }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      originalUserMetadata = authResult.body.user.user_metadata ?? {};
+      const recoverySnapshot = {
+        projectRef: expectedRef, runId, userId: authenticatedUserId,
+        siteContent: originalSiteContent, userMetadata: originalUserMetadata, category: categorySnapshot, homepageLayout: originalHomepageLayout, startedAt: runStartedAt,
+      };
+      writeFileSync(recoveryFile, encryptRecoverySnapshot(recoverySnapshot, recoveryServiceKey), {
+        encoding: 'utf8', mode: 0o600, flag: 'wx',
+      });
     }
 
     if (recoveryOnly) {
@@ -342,9 +562,8 @@ async function main() {
         BBK_E2E_PROJECT_REF: expectedRef,
         BBK_E2E_SUPABASE_URL: supabaseUrl.origin,
         BBK_E2E_SUPABASE_ANON_KEY: anonKey,
-        BBK_E2E_EDITOR_EMAIL: activeChiefEmail,
-        BBK_E2E_EDITOR_ACCESS_TOKEN: accessToken,
-        BBK_E2E_SESSION_BOOTSTRAP_SECRET: required('BBK_E2E_SESSION_BOOTSTRAP_SECRET'),
+        BBK_E2E_EDITOR_EMAIL: email,
+        BBK_E2E_EDITOR_PASSWORD: password,
         BBK_E2E_RUN_ID: runId,
         BBK_E2E_CATEGORY_SNAPSHOT: JSON.stringify(categorySnapshot),
       };
@@ -357,7 +576,7 @@ async function main() {
     testExitCode = 1;
   } finally {
     if (originalSiteContent && originalUserMetadata && accessToken) {
-      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, runId, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata });
+      cleanupFailed = !await recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToken, userId: authenticatedUserId, runId, runStartedAt, categorySnapshot, siteContent: originalSiteContent, userMetadata: originalUserMetadata, homepageLayout: originalHomepageLayout });
       if (!cleanupFailed) {
         try { unlinkSync(recoveryFile); }
         catch {
@@ -369,10 +588,6 @@ async function main() {
     }
   }
 
-  if (chiefSession?.client) {
-    const { error } = await chiefSession.client.auth.signOut({ scope: 'local' });
-    if (error) { console.error('SESSION CLEANUP FAILURE: temporary staging Chief E2E session could not be revoked locally.'); cleanupFailed = true; }
-  }
   process.exitCode = cleanupFailed ? 1 : testExitCode;
 }
 

@@ -66,7 +66,7 @@ const server = createServer(async (request, response) => {
     return json(response, 200, [{ user_id: officialId, role: 'chief_editor' }]);
   }
   if (url.pathname === '/rest/v1/editorial_install_manifest') {
-    return json(response, 200, [{ id: 'bbk_editorial_production_baseline' }]);
+    return json(response, 200, [{ id: '0004_editorial_baseline_hardened' }]);
   }
   if (url.pathname === '/rest/v1/editorial_categories') {
     const requested = decodeURIComponent(url.searchParams.get('slug') ?? '').replace(/^in\.\(|\)$/g, '').split(',');

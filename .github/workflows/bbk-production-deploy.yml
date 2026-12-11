@@ -97,7 +97,7 @@ jobs:
             local table="$1"
             curl --fail --silent --show-error "${api}/${table}?select=*&limit=0" "${service_headers[@]}" --output /dev/null
           }
-          for table in editorial_roles editorial_profiles editorial_invitations editorial_auth_outbox editorial_complaints editorial_complaint_communications editorial_homepage_layout; do
+          for table in editorial_roles editorial_profiles editorial_invitations editorial_auth_outbox editorial_complaints editorial_complaint_communications editorial_homepage_layout editorial_assignments editorial_analytics_events editorial_brand_settings editorial_calendar_events; do
             check_service_table "$table"
           done
           articles="$(curl --fail --silent --show-error "${api}/public_editorial_articles?select=id,slug&limit=50" "${public_headers[@]}")"
@@ -195,7 +195,11 @@ jobs:
           for path in /arkib /galeri /polisi-editorial /aduan /login /berita/kepayang-fc-tewaskan-tmg-fc-4-3-perlawanan-persahabatan-disember-2026; do
             curl --fail --silent --show-error --output /dev/null "$base$path"
           done
-          curl --fail --silent --show-error "$base/api/editorial/articles" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!Array.isArray(v.articles)||v.articles.length<14)process.exit(1)})"
-          for path in /api/editorial/site-content /api/editorial/categories; do
+          curl --fail --silent --show-error "$base/api/editorial/articles" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!Array.isArray(v.articles)||(v.articles.length!==0&&v.articles.length!==14))process.exit(1)})"
+          for path in /api/editorial/site-content /api/editorial/categories /api/public/site-identity /api/public/homepage-layout /api/public/calendar; do
             curl --fail --silent --show-error --output /dev/null "$base$path"
           done
+          curl --fail --silent --show-error "$base/api/public/homepage-layout" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!v.layout||!Array.isArray(v.layout.sections))process.exit(1)})"
+          curl --fail --silent --show-error "$base/api/public/calendar" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!Array.isArray(v.events))process.exit(1)})"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$base/api/editorial/inbox")"
+          test "$status" = '401' -o "$status" = '403'

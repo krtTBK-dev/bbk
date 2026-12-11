@@ -3,9 +3,6 @@ export interface EditorialRuntimeIdentity {
   canonicalHost: string | null;
   requestHost: string | null;
   deploymentEnvironment: 'staging' | 'production' | 'unknown';
-  workerTargetName: string | null;
-  emailProvider: string | null;
-  emailFrom: string | null;
 }
 
 export function createEditorialRuntimeIdentity(input: {
@@ -13,9 +10,6 @@ export function createEditorialRuntimeIdentity(input: {
   siteUrl: string | undefined;
   requestUrl: string;
   deploymentEnvironment: string | undefined;
-  workerTargetName?: string | undefined;
-  emailProvider?: string | undefined;
-  emailFrom?: string | undefined;
 }): EditorialRuntimeIdentity {
   let projectRef: string | null = null;
   try {
@@ -39,10 +33,5 @@ export function createEditorialRuntimeIdentity(input: {
     ? input.deploymentEnvironment
     : 'unknown';
 
-  return {
-    projectRef, canonicalHost, requestHost, deploymentEnvironment,
-    workerTargetName: input.workerTargetName?.trim() || null,
-    emailProvider: input.emailProvider?.trim().toLowerCase() || null,
-    emailFrom: input.emailFrom?.trim() || null,
-  };
+  return { projectRef, canonicalHost, requestHost, deploymentEnvironment };
 }

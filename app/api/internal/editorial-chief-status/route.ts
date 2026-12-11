@@ -1,5 +1,4 @@
 import { timingSafeEqual } from 'node:crypto';
-import { editorialRbacV2Enabled } from '@/lib/editorial/features';
 import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 
@@ -19,7 +18,6 @@ function isAuthorized(request: Request) {
 
 /** Operator-only Chief suspension. The RPC rechecks service_role and audits the DB transition. */
 export async function POST(request: Request) {
-  if (!editorialRbacV2Enabled()) return NextResponse.json({ error: 'Ciri pasukan editorial tidak diaktifkan untuk schema ini.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   if (!process.env.BBK_EDITORIAL_OPERATOR_SECRET || process.env.BBK_EDITORIAL_OPERATOR_SECRET.length < 32
       || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json({ error: 'Kawalan operator editorial belum dikonfigurasi.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });

@@ -3,20 +3,28 @@ name: Editorial staging
 on:
   push:
     branches:
-      - 'integration/bbk-editorial-staging-20261210'
+      - bbk-mvp-staging
   workflow_dispatch:
     inputs:
       operation:
-        description: Select staging logical backup/restore, RBAC migration, or staging deployment
+        description: Select staging bootstrap, RBAC, follow-up migrations, backup/restore, or deployment
         required: true
         type: choice
         options:
           - bootstrap-schema
           - backup-restore-rbac
           - apply-rbac-schema
+          - dry-run-followup-migrations
+          - apply-followup-migrations
           - deploy-and-e2e
+      recovery_run_id:
+        description: Optional failed run ID with a retained snapshot; downloads it and runs cleanup-only recovery
+        required: false
+        default: ''
+        type: string
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -121,22 +129,8 @@ jobs:
           set -uo pipefail
           rm -rf "${{ runner.temp }}/bbk-staging-backup-${{ github.run_id }}" "${{ runner.temp }}/bbk-staging-cli-${{ github.run_id }}"
 
-  production-migration-rehearsal:
-    if: github.ref == 'refs/heads/integration/bbk-editorial-staging-20261210'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Rehearse the consolidated production schema in isolated PGlite
-        run: npm run test:production:migration
-
   apply-rbac-schema:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && (inputs.operation == 'apply-rbac-schema' || inputs.operation == 'deploy-and-e2e')
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && inputs.operation == 'apply-rbac-schema'
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 25
@@ -174,20 +168,77 @@ jobs:
           cp supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql "$workdir/supabase/migrations/20261208010000_fix_initial_chief_service_role_bootstrap.sql"
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
+  apply-followup-migrations:
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (github.event_name == 'push' || inputs.operation == 'dry-run-followup-migrations' || inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
+    runs-on: ubuntu-latest
+    environment: editorial-staging
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify the complete staging migration source chain and workflow mapping
+        run: npm run test:staging:migration-chain
+      - name: Rehearse the current RBAC and public projection baseline
+        run: |
+          node scripts/test-editorial-migration.mjs
+          node scripts/test-editorial-rbac-migration.mjs
+      - name: Build the complete timestamped staging migration chain
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.BBK_STAGING_SUPABASE_ACCESS_TOKEN }}
+          STAGING_DB_PASSWORD: ${{ secrets.BBK_STAGING_DB_PASSWORD }}
+          STAGING_PROJECT_REF: xoilwpfffnhzemvftwxs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo 'Missing GitHub environment secret: BBK_STAGING_SUPABASE_ACCESS_TOKEN' >&2; exit 2; fi
+          if [ -z "$STAGING_DB_PASSWORD" ]; then echo 'Missing GitHub environment secret: BBK_STAGING_DB_PASSWORD' >&2; exit 2; fi
+          test "$STAGING_PROJECT_REF" = 'xoilwpfffnhzemvftwxs'
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          npx supabase init --workdir "$workdir" --yes >/dev/null
+          sed -i 's/"project_id": ".*"/"project_id": "bbk-staging"/' "$workdir/supabase/config.jsonc"
+          mkdir -p "$workdir/supabase/migrations"
+          cp supabase/staging/0001_editorial_bootstrap.sql "$workdir/supabase/migrations/20261206130000_bbk_editorial_staging_bootstrap.sql"
+          cp supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql "$workdir/supabase/migrations/20261207083702_editorial_staging_bootstrap_and_recovery.sql"
+          cp supabase/staging/0003_mvp_public_projection.sql "$workdir/supabase/migrations/20261207095402_bbk_mvp_public_projection.sql"
+          cp supabase/staging/0004_editorial_rbac_onboarding_succession.sql "$workdir/supabase/migrations/20261208000000_bbk_editorial_rbac_onboarding_succession.sql"
+          cp supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql "$workdir/supabase/migrations/20261208010000_fix_initial_chief_service_role_bootstrap.sql"
+          cp supabase/staging/20261208051151_bbk_newsroom_media_editor_policies.sql "$workdir/supabase/migrations/20261208051151_bbk_newsroom_media_editor_policies.sql"
+          cp supabase/staging/20261208060000_bbk_public_complaint_portal.sql "$workdir/supabase/migrations/20261208060000_bbk_public_complaint_portal.sql"
+          cp supabase/staging/20261208070000_bbk_manage_editorial_complaint_acl.sql "$workdir/supabase/migrations/20261208070000_bbk_manage_editorial_complaint_acl.sql"
+          cp supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql "$workdir/supabase/migrations/20261208080000_bbk_staging_recovery_cleanup_acl.sql"
+          cp supabase/staging/20261209212120_editorial_homepage_visual_layout.sql "$workdir/supabase/migrations/20261209212120_editorial_homepage_visual_layout.sql"
+          cp supabase/staging/20261209213418_restore_orphaned_chief_acceptance_fixture.sql "$workdir/supabase/migrations/20261209213418_restore_orphaned_chief_acceptance_fixture.sql"
+          cp supabase/staging/20261210004416_public_article_byline_projection.sql "$workdir/supabase/migrations/20261210004416_public_article_byline_projection.sql"
+          cp supabase/staging/20261210044143_service_role_article_source_count.sql "$workdir/supabase/migrations/20261210044143_service_role_article_source_count.sql"
+          cp supabase/staging/20261210115159_editorial_complaint_notification_outbox.sql "$workdir/supabase/migrations/20261210115159_editorial_complaint_notification_outbox.sql"
+          cp supabase/staging/20261211003054_bbk_newsroom_control_modules.sql "$workdir/supabase/migrations/20261211003054_bbk_newsroom_control_modules.sql"
+          cp supabase/staging/20261211003109_bbk_published_homepage_layout.sql "$workdir/supabase/migrations/20261211003109_bbk_published_homepage_layout.sql"
+          cp supabase/staging/20261211003218_bbk_calendar_events_module.sql "$workdir/supabase/migrations/20261211003218_bbk_calendar_events_module.sql"
+          cp supabase/staging/20261211003654_bbk_homepage_layout_policy_precision.sql "$workdir/supabase/migrations/20261211003654_bbk_homepage_layout_policy_precision.sql"
+          cp supabase/staging/20261211003821_bbk_newsroom_module_privilege_hardening.sql "$workdir/supabase/migrations/20261211003821_bbk_newsroom_module_privilege_hardening.sql"
+          cp supabase/staging/20261211004216_bbk_editorial_inbox_read_access.sql "$workdir/supabase/migrations/20261211004216_bbk_editorial_inbox_read_access.sql"
+          cp supabase/staging/20261211004602_bbk_journalist_assignment_status.sql "$workdir/supabase/migrations/20261211004602_bbk_journalist_assignment_status.sql"
+          cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
+          cp supabase/staging/20261211035000_bbk_identity_upsert_select.sql "$workdir/supabase/migrations/20261211035000_bbk_identity_upsert_select.sql"
+          cp supabase/staging/20261211035500_bbk_identity_upsert_update.sql "$workdir/supabase/migrations/20261211035500_bbk_identity_upsert_update.sql"
+          cp supabase/staging/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql "$workdir/supabase/migrations/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql"
+          # The Dashboard-owned four Storage policies must already exist.
+          # Migration 20261208051151 is verification-only and fails closed otherwise.
+          npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
+          if [ "${{ inputs.operation }}" = 'dry-run-followup-migrations' ]; then
+            echo 'Dry-run only: no database write command will be executed.'
+          else
+            npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
+          fi
+
   deploy-and-e2e:
-    needs: apply-rbac-schema
-    if: >-
-      always() &&
-      (
-        (github.event_name == 'workflow_dispatch' &&
-         github.ref == 'refs/heads/bbk-mvp-staging' &&
-         inputs.operation == 'deploy-and-e2e' &&
-         needs.apply-rbac-schema.result == 'success')
-        ||
-        (github.event_name == 'push' &&
-         github.ref == 'refs/heads/integration/bbk-editorial-staging-20261210' &&
-         needs.apply-rbac-schema.result == 'skipped')
-      )
+    if: github.ref == 'refs/heads/bbk-mvp-staging' && (github.event_name == 'push' || inputs.operation == 'deploy-and-e2e')
+    needs: apply-followup-migrations
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 45
@@ -198,6 +249,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Type-check Playwright E2E separately from the Next.js application
+        run: npm run typecheck:e2e
       - name: Validate staging settings before build or deployment
         env:
           STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
@@ -267,6 +320,7 @@ jobs:
             --var "NEXT_PUBLIC_SUPABASE_URL:$STAGING_SUPABASE_URL" \
             --var "NEXT_PUBLIC_SITE_URL:$STAGING_APP_URL" \
             --var "BBK_STAGING_APP_HOST:$STAGING_APP_HOST" \
+            --var "BBK_BUILD_SHA:$GITHUB_SHA" \
             --var 'BBK_DEPLOYMENT_ENVIRONMENT:staging' \
             --var 'SUPABASE_MEDIA_BUCKET:newsroom-media'
       - name: Install staging-only Cloudflare Worker secrets
@@ -292,11 +346,28 @@ jobs:
             fi
           done
       - name: Install Playwright Chromium
+        if: ${{ github.event_name == 'push' || inputs.recovery_run_id == '' }}
         run: npx playwright install --with-deps chromium
-      - name: Provision confirmed staging-only editorial acceptance identities
+      - name: Validate retained recovery run ID
+        if: ${{ github.event_name != 'push' && inputs.recovery_run_id != '' }}
         env:
-          BBK_STAGING_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
-          BBK_STAGING_APP_HOST: ${{ vars.BBK_STAGING_APP_HOST }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+        run: |
+          if [[ ! "$RECOVERY_RUN_ID" =~ ^[0-9]{6,20}$ ]]; then
+            echo 'Invalid recovery run ID; provide the numeric ID from the failed Editorial staging run.' >&2
+            exit 2
+          fi
+      - name: Download retained staging recovery snapshot
+        if: ${{ github.event_name != 'push' && inputs.recovery_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: bbk-editorial-staging-recovery-${{ inputs.recovery_run_id }}
+          run-id: ${{ inputs.recovery_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+      - name: Provision confirmed staging-only editorial acceptance identities
+        if: ${{ github.event_name == 'push' || inputs.recovery_run_id == '' }}
+        env:
           BBK_STAGING_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
           BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
           BBK_STAGING_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
@@ -321,8 +392,20 @@ jobs:
           BBK_E2E_SUPABASE_URL: https://xoilwpfffnhzemvftwxs.supabase.co
           BBK_E2E_SUPABASE_ANON_KEY: ${{ secrets.BBK_STAGING_SUPABASE_ANON_KEY }}
           BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
-          BBK_E2E_SESSION_BOOTSTRAP_SECRET: ${{ secrets.BBK_STAGING_INITIAL_CHIEF_BOOTSTRAP_SECRET }}
+          BBK_E2E_STAGING_RECOVER_ONLY: ${{ inputs.recovery_run_id != '' && '1' || '0' }}
+          BBK_E2E_EDITOR_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
+          BBK_E2E_EDITOR_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
         run: npm run test:e2e:staging-editor
+
+      - name: Preserve recovery snapshot if staging cleanup fails
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: bbk-editorial-staging-recovery-${{ github.run_id }}
+          path: .bbk-editorial-staging-recovery.json
+          if-no-files-found: ignore
+          retention-days: 3
+          include-hidden-files: true
 
       - name: Run live Supabase Auth, RBAC, RLS, frontend API and Storage acceptance
         env:
@@ -332,7 +415,8 @@ jobs:
           BBK_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
           BBK_ACCEPTANCE_STAGING_CONFIRMATION: I_HAVE_VERIFIED_THIS_IS_NONPRODUCTION
           BBK_ACCEPTANCE_REQUIRE_ALL_ROLES: 'true'
-          BBK_ACCEPTANCE_SERVICE_ROLE_KEY: ${{ secrets.BBK_STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          BBK_ACCEPTANCE_EDITOR_EMAIL: ${{ secrets.BBK_STAGING_CHIEF_TEST_EMAIL }}
+          BBK_ACCEPTANCE_EDITOR_PASSWORD: ${{ secrets.BBK_STAGING_CHIEF_TEST_PASSWORD }}
           BBK_ACCEPTANCE_ASSISTANT_EMAIL: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_EMAIL }}
           BBK_ACCEPTANCE_ASSISTANT_PASSWORD: ${{ secrets.BBK_STAGING_ASSISTANT_TEST_PASSWORD }}
           BBK_ACCEPTANCE_JOURNALIST_EMAIL: ${{ secrets.BBK_STAGING_JOURNALIST_TEST_EMAIL }}

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { NewsroomProvider } from '@/context/newsroom';
 import { VersionGuard } from '@/components/version-guard';
+import { AnalyticsTracker } from '@/components/analytics-tracker';
 import './globals.css';
 import './font-masthead.css';
 
@@ -8,16 +9,16 @@ const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: { default: 'Berita Bukit Kepayang | Media Rasmi KRT Taman Bukit Kepayang', template: '%s | Berita Bukit Kepayang' },
-  description: 'Akhbar digital komuniti Taman Bukit Kepayang. Berita Kita. Cerita Kita. Komuniti Kita.',
-  applicationName: 'Berita Bukit Kepayang',
+  title: { default: 'Buletin Bukit Kepayang', template: '%s | Buletin Bukit Kepayang' },
+  description: 'Buletin digital komuniti Taman Bukit Kepayang, diterbitkan oleh BBK — Media Rasmi KRT Taman Bukit Kepayang. Berita Kita. Cerita Kita. Komuniti Kita.',
+  applicationName: 'Buletin Bukit Kepayang',
   keywords: ['Bukit Kepayang', 'Seremban', 'KRT', 'berita komuniti', 'Negeri Sembilan'],
   openGraph: {
-    type: 'website', locale: 'ms_MY', siteName: 'Berita Bukit Kepayang',
-    title: 'Berita Bukit Kepayang', description: 'Berita Kita. Cerita Kita. Komuniti Kita.',
-    images: [{ url: '/images/gotong-royong-utama.jpg', width: 1300, height: 910, alt: 'Berita Bukit Kepayang' }],
+    type: 'website', locale: 'ms_MY', siteName: 'Buletin Bukit Kepayang',
+    title: 'Buletin Bukit Kepayang', description: 'Buletin digital komuniti Taman Bukit Kepayang.',
+    images: [{ url: '/images/gotong-royong-utama.jpg', width: 1300, height: 910, alt: 'Buletin Bukit Kepayang' }],
   },
-  twitter: { card: 'summary_large_image', title: 'Berita Bukit Kepayang', description: 'Berita Kita. Cerita Kita. Komuniti Kita.' },
+  twitter: { card: 'summary_large_image', title: 'Buletin Bukit Kepayang', description: 'Buletin digital komuniti Taman Bukit Kepayang.' },
   robots: { index: false, follow: false },
   // Favicon & ikon peranti daripada ikon ringkas BBK (tiga kotak huruf).
   // Fail berada dalam app/ (favicon.ico, icon.png, apple-icon.png) supaya
@@ -108,7 +109,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         */}
         <meta name="bbk-build" content={process.env.NEXT_PUBLIC_BUILD_ID ?? ''} />
       </head>
-      <body suppressHydrationWarning><VersionGuard /><NewsroomProvider>{children}</NewsroomProvider></body>
+      <body suppressHydrationWarning><VersionGuard /><AnalyticsTracker /><NewsroomProvider>{children}</NewsroomProvider></body>
     </html>
   );
 }

@@ -174,3 +174,28 @@ test('unknown and retracted article URLs show a non-public empty state', async (
   expect(response?.status()).toBe(200);
   await expect(page.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible();
 });
+test('Buletin Bukit Kepayang publication name stays separate from BBK media identity', async ({ page }) => {
+  const response = await page.goto('/');
+  expect(response?.status()).toBe(200);
+
+  await expect(page).toHaveTitle('Buletin Bukit Kepayang');
+  await expect(page.locator('.masthead .wordmark-title')).toHaveText('BULETIN BUKIT KEPAYANG');
+  await expect(page.locator('.footer-wordmark')).toContainText('BULETIN');
+  await expect(page.locator('.footer-bottom')).toContainText('Buletin Bukit Kepayang');
+
+  // BBK remains the organisation/media identity, not the publication masthead.
+  await expect(page.locator('.footer-brandmark-text strong')).toHaveText('BBK');
+  await expect(page.locator('.footer-brandmark-text small')).toHaveText('Media Rasmi KRT Taman Bukit Kepayang');
+  await expect(page.locator('.footer-bottom')).toContainText('BBK — Media Rasmi KRT Taman Bukit Kepayang');
+  await expect(page.locator('meta[property="og:site_name"]')).toHaveAttribute('content', 'Buletin Bukit Kepayang');
+
+  const manifestResponse = await page.request.get('/brand/site.webmanifest');
+  expect(manifestResponse.ok()).toBeTruthy();
+  const manifest = await manifestResponse.json();
+  expect(manifest.name).toBe('Buletin Bukit Kepayang');
+
+  await page.goto('/tentang-kami');
+  await expect(page.getByText('Buletin Bukit Kepayang', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('BBK — Media Rasmi KRT Taman Bukit Kepayang', { exact: false }).first()).toBeVisible();
+  await expect(page.locator('.brand-masthead-plate')).toContainText('BULETIN');
+});
