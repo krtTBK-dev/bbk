@@ -540,9 +540,37 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const trackEvent: NewsroomContextValue['trackEvent'] = useCallback(() => {
-    // Analytics persistence is not enabled; do not create device-local metrics.
-  }, []);
+  const trackEvent: NewsroomContextValue['trackEvent'] = useCallback((event) => {
+    if (typeof window === 'undefined' || window.location.pathname.startsWith('/admin')) return;
+    try {
+      const key = 'bbk-reader-session-v1';
+      let sessionId = window.localStorage.getItem(key);
+      if (!sessionId) {
+        sessionId = window.crypto.randomUUID();
+        window.localStorage.setItem(key, sessionId);
+      }
+      const article = event.articleId
+        ? state.articles.find((item) => item.id === event.articleId)
+        : undefined;
+      const eventType = event.type === 'share' ? 'share'
+        : event.type === 'outbound_click' ? 'outbound_click'
+        : article ? 'article_view' : 'page_view';
+      void fetch('/api/analytics', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          eventType,
+          pagePath: window.location.pathname.slice(0, 500),
+          articleSlug: article?.slug ?? null,
+          sessionId,
+          platform: event.platform ?? (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'mobile' : 'desktop'),
+        }),
+        keepalive: true,
+      }).catch(() => undefined);
+    } catch {
+      // Analytics is non-blocking; a privacy/storage failure never interrupts reading or sharing.
+    }
+  }, [state.articles]);
 
   const addMessage: NewsroomContextValue['addMessage'] = useCallback((message) => {
     setState((current) => ({ ...current, messages: [{ ...message, id: uid('message'), createdAt: now(), read: false }, ...current.messages] }));
