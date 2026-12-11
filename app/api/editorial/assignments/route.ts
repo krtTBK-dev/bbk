@@ -19,7 +19,7 @@ export async function GET() {
   if (auth.response) return auth.response;
   const { data, error } = await auth.editor.supabase.from('editorial_assignments')
     .select('id,payload,assigned_to,created_at,updated_at')
-    .order('coverage_date', { ascending: true })
+    .order('created_at', { ascending: false })
     .limit(500);
   if (error) return NextResponse.json({ error: 'Senarai tugasan tidak dapat dimuat daripada Supabase.' }, { status: 503 });
   return NextResponse.json({ assignments: (data ?? []).map((row) => row.payload), source: 'supabase' },
