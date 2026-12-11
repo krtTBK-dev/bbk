@@ -71,6 +71,8 @@ jobs:
         run: npm run test:editorial:auth-outbox
       - name: Test pinned staging and production outbox dispatch
         run: npm run test:editorial:outbox-cron
+      - name: Verify Cloudflare branch previews are isolated to staging
+        run: npm run test:cloudflare:preview-config
       - name: Type-check production routes, worker and browser acceptance suite
         run: |
           npm run typecheck

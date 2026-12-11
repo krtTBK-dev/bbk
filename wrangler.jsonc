@@ -3,7 +3,10 @@
   "name": "bbk",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-12-05",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
@@ -25,12 +28,30 @@
         }
       ],
       "triggers": {
-        "crons": ["*/5 * * * *"]
+        "crons": [
+          "*/5 * * * *"
+        ]
       },
       "vars": {
         "BBK_DEPLOYMENT_ENVIRONMENT": "staging",
         "SUPABASE_MEDIA_BUCKET": "newsroom-media"
       }
     }
+  },
+  "previews": {
+    "vars": {
+      "BBK_DEPLOYMENT_ENVIRONMENT": "staging",
+      "BBK_STAGING_APP_HOST": "bbk-editorial-staging.krtbukitkepayang.workers.dev",
+      "NEXT_PUBLIC_SITE_URL": "https://bbk-editorial-staging.krtbukitkepayang.workers.dev",
+      "NEXT_PUBLIC_SUPABASE_URL": "https://xoilwpfffnhzemvftwxs.supabase.co",
+      "BBK_EDITORIAL_RBAC_V2": "true",
+      "SUPABASE_MEDIA_BUCKET": "newsroom-media"
+    },
+    "services": [
+      {
+        "binding": "WORKER_SELF_REFERENCE",
+        "service": "bbk-editorial-staging"
+      }
+    ]
   }
 }

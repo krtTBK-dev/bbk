@@ -36,7 +36,8 @@
     "test:acceptance:local": "npm run test:migration && npm run test:e2e:public",
     "test:staging:migration-chain": "node scripts/test-staging-migration-chain.mjs",
     "test:staging:fk-index-migration": "node scripts/test-staging-fk-index-migration.mjs",
-    "typecheck:e2e": "tsc -p tsconfig.e2e.json --noEmit"
+    "typecheck:e2e": "tsc -p tsconfig.e2e.json --noEmit",
+    "test:cloudflare:preview-config": "node scripts/test-cloudflare-preview-config.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
