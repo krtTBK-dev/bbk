@@ -15,7 +15,7 @@ on:
       - 'scripts/ci/supabase-postgres-test-fixture.sql'
       - 'supabase/staging/0001_editorial_bootstrap.sql'
       - 'supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql'
-      - 'supabase/staging/0003_editorial_rbac_onboarding_succession_DRAFT.sql'
+      - 'supabase/staging/**'
   pull_request:
     paths:
       - '.github/workflows/editorial-rbac-concurrency.yml'
@@ -27,7 +27,7 @@ on:
       - 'scripts/ci/supabase-postgres-test-fixture.sql'
       - 'supabase/staging/0001_editorial_bootstrap.sql'
       - 'supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql'
-      - 'supabase/staging/0003_editorial_rbac_onboarding_succession_DRAFT.sql'
+      - 'supabase/staging/**'
   workflow_dispatch:
 
 permissions:
