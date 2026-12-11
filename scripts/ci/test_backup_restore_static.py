@@ -140,7 +140,7 @@ def main() -> int:
         ),
         "backup runner checks the installed age version": 'age --version | grep -F "v${AGE_VERSION}"' in workflow,
         "backup runner does not install an unpinned apt age binary": not re.search(
-            r"apt-get install[^\\n]*\\bage\\b", workflow
+            r"apt-get install[^\n]*\bage\b", workflow
         ),
     }
     for label, passed in age_checks.items():
