@@ -130,7 +130,7 @@ export function SiteHeader() {
 
         Fail ini hanya menukar susunan DALAM masthead:
           1. Logo rasmi BBK dipaparkan sebagai imej (bukan teks).
-          2. "BERITA BUKIT KEPAYANG" ialah SATU elemen dengan satu saiz,
+          2. "BULETIN BUKIT KEPAYANG" ialah SATU elemen dengan satu saiz,
              satu ketebalan dan satu warna — bukan dua span berbeza saiz.
           3. Slogan italic dengan garisan emas nipis di kiri dan kanan.
           4. Ilustrasi bukit berhutan sebagai latar kanan, dengan sapuan
@@ -152,7 +152,7 @@ export function SiteHeader() {
           <div className="masthead-side masthead-side-left">
             <button className="icon-button mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label="Buka menu"><Menu size={22} /></button>
           </div>
-          <Link href="/" className="masthead-brand" aria-label="Berita Bukit Kepayang - Laman utama">
+          <Link href="/" className="masthead-brand" aria-label="Buletin Bukit Kepayang - Laman utama">
             {idCfg.logo.visible && (
               <img
                 className="masthead-logo"
@@ -165,7 +165,7 @@ export function SiteHeader() {
             )}
             {idCfg.logo.visible && <span className="masthead-divider" aria-hidden="true" />}
             <span className="wordmark" style={{ alignItems: idCfg.masthead.align === 'center' ? 'center' : 'flex-start' }}>
-              <span className="wordmark-title">BERITA BUKIT KEPAYANG</span>
+              <span className="wordmark-title">BULETIN BUKIT KEPAYANG</span>
               {idCfg.slogan.visible && (
                 <span className="wordmark-slogan">
                   <i aria-hidden="true" />
@@ -231,7 +231,7 @@ export function SiteHeader() {
         <div className="drawer-layer" role="dialog" aria-modal="true" aria-label="Menu navigasi">
           <button className="drawer-backdrop" onClick={() => setMenuOpen(false)} aria-label="Tutup menu" />
           <div className="mobile-drawer">
-            <div className="drawer-head"><strong>BERITA BUKIT KEPAYANG</strong><button className="icon-button" onClick={() => setMenuOpen(false)} aria-label="Tutup"><X /></button></div>
+            <div className="drawer-head"><strong>BULETIN BUKIT KEPAYANG</strong><button className="icon-button" onClick={() => setMenuOpen(false)} aria-label="Tutup"><X /></button></div>
             <button className="drawer-search" onClick={() => { setMenuOpen(false); setSearchOpen(true); }}><Search size={18} /> Cari berita</button>
             <nav className="drawer-nav">
               <Link href="/" onClick={() => setMenuOpen(false)}>Utama</Link>
@@ -261,7 +261,7 @@ export function SiteHeader() {
             {results.length > 0 && <div className="search-suggestions">{results.map((article) => <Link key={article.id} href={`/berita/${article.slug}`}><span>{article.title}</span><small>{formatDate(article.publishedAt)}</small></Link>)}</div>}
             {query.trim().length > 1 && results.length === 0 && <div className="empty-search"><p>Tiada padanan pantas. Cuba carian arkib penuh.</p><button onClick={submitSearch} className="text-link">Buka hasil carian</button></div>}
             {!query && <div className="popular-searches"><span>Terokai:</span>{['Komuniti', 'Pendidikan', 'Keselamatan', 'Ekonomi'].map((term) => <button key={term} onClick={() => setQuery(term)}>{term}</button>)}</div>}
-            <p className="search-note">Carian merangkumi artikel yang dimuatkan daripada arkib berita BBK.</p>
+            <p className="search-note">Carian merangkumi artikel yang dimuatkan daripada arkib Buletin Bukit Kepayang.</p>
           </div>
         </div>
       )}
