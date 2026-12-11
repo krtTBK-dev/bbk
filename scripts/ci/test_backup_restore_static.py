@@ -130,6 +130,23 @@ def main() -> int:
     if "function_body_md5'] ==" in script:
         failures.append("source trigger body digest still gates the local rehearsal")
 
+    # Keep the Windows key-generation runtime and Linux encryption runtime on
+    # the same pinned post-quantum-capable age release. Never accept apt drift.
+    age_checks = {
+        "backup runner pins age v1.4.0": "AGE_VERSION='1.4.0'" in workflow,
+        "backup runner verifies the official Linux age SHA-256": (
+            "AGE_SHA256='63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd'" in workflow
+            and "sha256sum --check --status" in workflow
+        ),
+        "backup runner checks the installed age version": 'age --version | grep -F "v${AGE_VERSION}"' in workflow,
+        "backup runner does not install an unpinned apt age binary": not re.search(
+            r"apt-get install[^\\n]*\\bage\\b", workflow
+        ),
+    }
+    for label, passed in age_checks.items():
+        if not passed:
+            failures.append(label)
+
     # Artifact must reference the same output layout as the script, and must not
     # upload raw SQL, the tar archive, or log files.
     checks = {
