@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import {
   DEFAULT_IDENTITY,
   FONT_STACK,
@@ -12,8 +12,20 @@ import {
  * sampai kepada pembaca sebelum "Terbitkan Perubahan" ditekan.
  */
 export function useSiteIdentity() {
-  const config: IdentityConfig = useMemo(() => DEFAULT_IDENTITY, []);
-  return { ready: true, config, publishedAt: null };
+  const [config, setConfig] = useState<IdentityConfig>(DEFAULT_IDENTITY);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    fetch('/api/public/site-identity', { cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (active && data?.config && typeof data.config === 'object') setConfig(data.config as IdentityConfig);
+      })
+      .catch(() => undefined)
+      .finally(() => { if (active) setReady(true); });
+    return () => { active = false; };
+  }, []);
+  return { ready, config, publishedAt: null };
 }
 
 /**
