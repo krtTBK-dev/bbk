@@ -174,8 +174,8 @@ try {
     VALUES ('global','{"sections":[{"id":"draft"}]}'::jsonb,'{"sections":[{"id":"published"}]}'::jsonb);
     INSERT INTO public.editorial_calendar_events(title,starts_at,status)
     VALUES ('Acara awam ujian',pg_catalog.now(),'published');
-    SELECT pg_catalog.set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
-    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","email":"wartawan@example.test","role":"authenticated"}',true);
+    SELECT pg_catalog.set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","email":"wartawan@example.test","role":"authenticated"}',false);
   `);
   await db.exec('SET ROLE authenticated');
   const ownAssignment = (await db.query("SELECT public.bbk_update_assigned_assignment('owned-assignment','in_coverage') AS updated")).rows[0].updated;
@@ -187,8 +187,8 @@ try {
   assert.equal((await db.query("SELECT payload->>'status' AS status FROM public.editorial_assignments WHERE id='other-assignment'")).rows[0].status, 'new');
 
   await db.exec(`
-    SELECT pg_catalog.set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',true);
-    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"33333333-3333-4333-8333-333333333333","email":"editor@example.test","role":"authenticated"}',true);
+    SELECT pg_catalog.set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"33333333-3333-4333-8333-333333333333","email":"editor@example.test","role":"authenticated"}',false);
     SET ROLE authenticated;
   `);
   const editorDraftLayout = (await db.query("SELECT payload FROM public.editorial_homepage_layout WHERE id='global'")).rows;
@@ -196,8 +196,8 @@ try {
   assert.equal(editorDraftLayout.length, 1, 'active editor can read the private homepage draft');
 
   await db.exec(`
-    SELECT pg_catalog.set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
-    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","email":"wartawan@example.test","role":"authenticated"}',true);
+    SELECT pg_catalog.set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+    SELECT pg_catalog.set_config('request.jwt.claims','{"sub":"11111111-1111-4111-8111-111111111111","email":"wartawan@example.test","role":"authenticated"}',false);
     SET ROLE authenticated;
   `);
   const journalistDraftLayout = (await db.query("SELECT payload FROM public.editorial_homepage_layout WHERE id='global'")).rows;
