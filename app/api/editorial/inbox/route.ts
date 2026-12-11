@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireEditorialApiEditor } from '@/lib/supabase/editorial-api-auth';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { isSameOriginMutation } from '@/lib/security/request-origin';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -38,7 +39,8 @@ export async function POST(request: Request) {
   if (!UUID.test(id) || !STATUSES.has(status) || !EVENTS.has(eventType) || !note || note.length > 4000) {
     return NextResponse.json({ error: 'Status, jenis tindakan atau catatan tidak sah.' }, { status: 400 });
   }
-  const { data, error } = await auth.editor.supabase.rpc('manage_editorial_complaint', {
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin.rpc('manage_editorial_complaint', {
     p_complaint_id: id,
     p_status: status,
     p_event_type: eventType,
