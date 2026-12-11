@@ -554,7 +554,7 @@ test('Editorial settings, categories, profile, announcements and inbox persist e
     await page.getByLabel('E-mel rasmi').fill(email);
     await page.getByLabel('Kata laluan').fill(password);
     await page.getByRole('button', { name: 'Log Masuk' }).click();
-    await expect(page).toHaveURL(/\\/admin(?:\\?.*)?$/);
+    await expect(page).toHaveURL(/\/admin(?:\?.*)?$/);
     await expect(page.getByText('Log masuk sebagai')).toBeVisible();
   }
 
