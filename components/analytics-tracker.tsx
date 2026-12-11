@@ -20,7 +20,7 @@ function getSessionId() {
 export function AnalyticsTracker() {
   const pathname = usePathname();
   useEffect(() => {
-    if (!pathname || pathname.startsWith('/admin') || pathname.startsWith('/api/')) return;
+    if (!pathname || pathname.startsWith('/admin') || pathname.startsWith('/api/') || pathname.startsWith('/journalist') || pathname.startsWith('/login') || pathname.startsWith('/auth/')) return;
     const sessionId = getSessionId();
     if (!sessionId) return;
     const articleSlug = pathname.startsWith('/berita/') ? pathname.split('/')[2] : null;
