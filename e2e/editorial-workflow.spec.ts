@@ -131,6 +131,25 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     editedIdentity.banner.visible = true;
     editedIdentity.banner.opacity = editedIdentity.banner.opacity === 97 ? 96 : 97;
 
+    let identityTestFailure: unknown;
+    let identityRestoreFailure: string | undefined;
+    const restoreIdentity = async (config: IdentityConfig, publish: boolean) => {
+      try {
+        return await page.evaluate(async ({ config, publish }) => {
+          const response = await fetch('/api/editorial/site-identity', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ config, publish }),
+          });
+          const body = await response.json().catch(() => null);
+          return { ok: response.ok, status: response.status, body };
+        }, { config, publish });
+      } catch (error) {
+        return { ok: false, status: 0, body: String(error) };
+      }
+    };
+
     try {
       await page.getByRole('button', { name: 'Header & Identiti Laman', exact: true }).click();
       await expect(page.getByLabel('Kelegapan banner (%)')).toHaveValue(String(formIdentity.banner.opacity));
@@ -144,12 +163,14 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
       const identityPublishBody = await identityPublishResponse.json().catch(() => ({})) as {
         published?: IdentityConfig;
         error?: string;
+        code?: string;
       };
       expect(identityPublishResponse.ok(),
-        `Identity publish returned HTTP ${identityPublishResponse.status()}: ${identityPublishBody.error ?? ''}`,
+        `Identity publish returned HTTP ${identityPublishResponse.status()}: ${identityPublishBody.code ?? ''} ${identityPublishBody.error ?? ''}`,
       ).toBeTruthy();
       expect(identityPublishBody.published?.banner.opacity).toBe(editedIdentity.banner.opacity);
       await expect(page.getByText('Identiti baharu diterbitkan kepada pembaca.')).toBeVisible();
+      console.info('[bbk-e2e] Editor saved and published the edited site identity.');
 
       const identityReader = await browser.newContext({ baseURL: targetAppUrl.origin });
       try {
@@ -162,23 +183,31 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
         await identityReaderPage.goto(targetAppUrl.origin);
         await expect(identityReaderPage.locator('.masthead-art'))
           .toHaveCSS('opacity', String(editedIdentity.banner.opacity / 100));
+        console.info('[bbk-e2e] Anonymous reader received and rendered the newly published identity.');
       } finally {
         await identityReader.close();
       }
-      console.info('[bbk-e2e] Header & identity edit, publish and anonymous reader rendering passed.');
+    } catch (error) {
+      identityTestFailure = error;
     } finally {
-      // Restore the original draft and published identity after this staging-only test.
-      const restorePublishedResponse = await page.request.put(
-        `${targetAppUrl.origin}/api/editorial/site-identity`,
-        { data: { config: restorePublished, publish: true } },
-      );
-      expect(restorePublishedResponse.ok(), 'Original published site identity could not be restored.').toBeTruthy();
-      const restoreDraftResponse = await page.request.put(
-        `${targetAppUrl.origin}/api/editorial/site-identity`,
-        { data: { config: restoreDraft, publish: false } },
-      );
-      expect(restoreDraftResponse.ok(), 'Original site identity draft could not be restored.').toBeTruthy();
+      // Use a same-origin browser fetch so the mutation carries the same browser session and Origin headers as the editor UI.
+      const restorePublishedResponse = await restoreIdentity(restorePublished, true);
+      const restoreDraftResponse = await restoreIdentity(restoreDraft, false);
+      if (!restorePublishedResponse.ok || !restoreDraftResponse.ok) {
+        identityRestoreFailure = [
+          `published restore HTTP ${restorePublishedResponse.status}: ${JSON.stringify(restorePublishedResponse.body)}`,
+          `draft restore HTTP ${restoreDraftResponse.status}: ${JSON.stringify(restoreDraftResponse.body)}`,
+        ].join('; ');
+        console.error(`[bbk-e2e] Site identity restore failed: ${identityRestoreFailure}`);
+      } else {
+        console.info('[bbk-e2e] Original site identity draft and published state restored.');
+      }
     }
+
+    if (identityTestFailure) throw identityTestFailure;
+    if (identityRestoreFailure) throw new Error(identityRestoreFailure);
+    console.info('[bbk-e2e] Header & identity edit, publish and anonymous reader rendering passed.');
+
 
     // Upload one image to the newsroom media library.
     await page.getByRole('button', { name: 'Media Library', exact: true }).click();
