@@ -212,6 +212,67 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     }
   }
 
+  // Remove only the public complaint created by this run, including its
+  // communications first because the foreign key intentionally restricts parent deletion.
+  const inboxSubject = `[Aduan kejiranan] BBK E2E Inbox ${runId}`;
+  const complaintUrl = new URL('/rest/v1/editorial_complaints', supabaseUrl.origin);
+  complaintUrl.searchParams.set('select', 'id,subject');
+  complaintUrl.searchParams.set('subject', `eq.${inboxSubject}`);
+  let complaintRows;
+  try {
+    const result = await requestJson(complaintUrl, { headers: serviceHeaders });
+    if (!result.response.ok || !Array.isArray(result.body)) fail('could not enumerate this run\'s Inbox complaint', result.response.status);
+    else complaintRows = result.body;
+  } catch {
+    fail('could not enumerate this run\'s Inbox complaint');
+  }
+  for (const complaint of complaintRows ?? []) {
+    if (typeof complaint.id !== 'string') {
+      fail('refusing Inbox cleanup for a complaint without a valid ID');
+      continue;
+    }
+    const communicationUrl = new URL('/rest/v1/editorial_complaint_communications', supabaseUrl.origin);
+    communicationUrl.searchParams.set('select', 'id');
+    communicationUrl.searchParams.set('complaint_id', `eq.${complaint.id}`);
+    try {
+      const communicationResult = await requestJson(communicationUrl, { headers: serviceHeaders });
+      if (!communicationResult.response.ok || !Array.isArray(communicationResult.body)) {
+        fail(`could not enumerate Inbox communications for complaint ${complaint.id}`, communicationResult.response.status);
+        continue;
+      }
+      for (const communication of communicationResult.body) {
+        const deleteCommunicationUrl = new URL('/rest/v1/editorial_complaint_communications', supabaseUrl.origin);
+        deleteCommunicationUrl.searchParams.set('id', `eq.${communication.id}`);
+        const deleted = await requestJson(deleteCommunicationUrl, {
+          method: 'DELETE',
+          headers: { ...serviceHeaders, Prefer: 'return=representation' },
+        });
+        if (!deleted.response.ok || !Array.isArray(deleted.body) || deleted.body.length !== 1) {
+          fail(`could not remove Inbox communication ${communication.id}`, deleted.response.status);
+        }
+      }
+      const deleteComplaintUrl = new URL('/rest/v1/editorial_complaints', supabaseUrl.origin);
+      deleteComplaintUrl.searchParams.set('id', `eq.${complaint.id}`);
+      const deletedComplaint = await requestJson(deleteComplaintUrl, {
+        method: 'DELETE',
+        headers: { ...serviceHeaders, Prefer: 'return=representation' },
+      });
+      if (!deletedComplaint.response.ok || !Array.isArray(deletedComplaint.body) || deletedComplaint.body.length !== 1) {
+        fail(`could not remove this run's Inbox complaint ${complaint.id}`, deletedComplaint.response.status);
+      }
+    } catch {
+      fail(`could not remove this run's Inbox complaint ${complaint.id}`);
+    }
+  }
+  try {
+    const verify = await requestJson(complaintUrl, { headers: serviceHeaders });
+    if (!verify.response.ok || !Array.isArray(verify.body) || verify.body.length !== 0) {
+      fail('read-back found a remaining Inbox complaint for this run', verify.response.status);
+    }
+  } catch {
+    fail('could not verify Inbox complaint cleanup');
+  }
+
   // Remove only media whose unique name begins with this run's marker.
   const mediaUrl = new URL('/rest/v1/editorial_media', supabaseUrl.origin);
   mediaUrl.searchParams.set('select', 'id,payload,deleted_at');
@@ -293,7 +354,7 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
     }
   } catch { fail('could not restore and verify original portal settings and announcements'); }
 
-  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, assignments, calendar events, category, media, homepage layout, profile and portal state handled.`);
+  if (!failed) console.log(`Recovery check passed for test run ${runId}: articles, assignments, calendar events, Inbox complaint, category, media, homepage layout, profile and portal state handled.`);
   return !failed;
 }
 

@@ -58,7 +58,7 @@ export function EditorialForm({ type }: { type: FormKind }) {
     <div className="form-success">
       <CheckCircle2 size={38} />
       <h2>Mesej berjaya diterima</h2>
-      <p>Kiriman anda telah direkodkan dalam peti mesej newsroom Berita Bukit Kepayang.</p>
+      <p>Kiriman anda telah direkodkan dalam peti mesej newsroom Buletin Bukit Kepayang.</p>
       <div className="admin-panel" style={{ width: '100%', textAlign: 'left' }}>
         <p><strong>Nombor rujukan</strong><br />{receipt.referenceNumber}</p>
         <p><strong>Kod akses</strong><br />{receipt.accessCode}</p>
