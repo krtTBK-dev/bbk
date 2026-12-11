@@ -33,14 +33,14 @@ jobs:
       - name: Checkout immutable, CI-passed backup implementation
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 08d8314f94e72bb22efc34f8f22f7a0538ba60da
+          ref: a596abcf101f03e48fc91b2d52f93d671ff13d73
           persist-credentials: false
 
       - name: Assert the tested source revision
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "08d8314f94e72bb22efc34f8f22f7a0538ba60da"
+          test "$(git rev-parse HEAD)" = "a596abcf101f03e48fc91b2d52f93d671ff13d73"
           printf 'Backup implementation is pinned to the full CI-passed rehearsal commit.\\n'
 
       - name: Validate manual inputs and required environment configuration
