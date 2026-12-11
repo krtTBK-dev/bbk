@@ -221,7 +221,7 @@ jobs:
           cp supabase/staging/20261211003218_bbk_calendar_events_module.sql "$workdir/supabase/migrations/20261211003218_bbk_calendar_events_module.sql"
           cp supabase/staging/20261211003654_bbk_homepage_layout_policy_precision.sql "$workdir/supabase/migrations/20261211003654_bbk_homepage_layout_policy_precision.sql"
           cp supabase/staging/20261211003821_bbk_newsroom_module_privilege_hardening.sql "$workdir/supabase/migrations/20261211003821_bbk_newsroom_module_privilege_hardening.sql"
-          cp supabase/staging/20261211005000_bbk_editorial_inbox_read_access.sql "$workdir/supabase/migrations/20261211005000_bbk_editorial_inbox_read_access.sql"
+          cp supabase/staging/20261211004216_bbk_editorial_inbox_read_access.sql "$workdir/supabase/migrations/20261211004216_bbk_editorial_inbox_read_access.sql"
           cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
           # The Dashboard-owned four Storage policies must already exist.
           # Migration 20261208051151 is verification-only and fails closed otherwise.
