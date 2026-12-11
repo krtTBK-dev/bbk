@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Native PostgreSQL / Supabase Local multi-session RBAC race test.
 # NEVER use this against staging or production. It requires a loopback URL and
-# an otherwise-empty disposable database that already has staging 0001 -> 0003.
+# an otherwise-empty disposable database that has the current staging 0001 -> 0005 RBAC sequence.
 set -Eeuo pipefail
 
 : "${BBK_RBAC_TEST_DATABASE_URL:?Set BBK_RBAC_TEST_DATABASE_URL to a disposable loopback PostgreSQL/Supabase Local database}"
@@ -19,12 +19,12 @@ psqlx() { psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v VERBOSITY=
 
 # Both preflight assertions protect existing data. Do not relax these for a live DB.
 preflight="$(psqlx -c "SELECT (to_regprocedure('public.bbk_invite_journalist(text)') IS NOT NULL AND to_regprocedure('public.bbk_complete_editorial_onboarding(uuid,text,smallint,text,text,text)') IS NOT NULL AND to_regprocedure('public.bbk_resign_chief_editor(text)') IS NOT NULL AND to_regclass('public.editorial_roles') IS NOT NULL)::text")"
-[[ "$preflight" == true ]] || { echo 'BLOCKED: draft 0003 RPCs/tables are not installed.' >&2; exit 2; }
+[[ "$preflight" == true ]] || { echo 'BLOCKED: current staging RBAC RPCs/tables are not installed.' >&2; exit 2; }
 lineage="$(psqlx -c "SELECT (to_regprocedure('public.bbk_invite_initial_chief(text)') IS NOT NULL AND to_regprocedure('public.bootstrap_bbk_staging_chief_editor(uuid)') IS NULL AND to_regprocedure('public.editorial_staging_recovery_probe()') IS NULL AND to_regprocedure('public.cleanup_editorial_staging_test_media(text)') IS NOT NULL)::text")"
 [[ "$lineage" == true ]] || { echo 'FAIL: 0003 replacement/removal/retention function lineage is incorrect.' >&2; exit 1; }
 cleanup_acl="$(psqlx -c "SELECT (NOT has_function_privilege('anon','public.cleanup_editorial_staging_test_media(text)','EXECUTE') AND NOT has_function_privilege('authenticated','public.cleanup_editorial_staging_test_media(text)','EXECUTE') AND has_function_privilege('service_role','public.cleanup_editorial_staging_test_media(text)','EXECUTE'))::text")"
 [[ "$cleanup_acl" == true ]] || { echo 'FAIL: retained test cleanup RPC ACL is not service_role-only.' >&2; exit 1; }
-echo 'EVIDENCE SQL: 0003 replacement/removal/retention and service-only cleanup ACL -> true'
+echo 'EVIDENCE SQL: current staging RPC lineage and service-only cleanup ACL -> true'
 empty="$(psqlx -c "SELECT ((SELECT count(*) FROM public.editorial_roles)=0 AND (SELECT count(*) FROM public.editorial_invitations)=0)::text")"
 [[ "$empty" == true ]] || { echo 'REFUSED: role/invitation tables are not empty; use a fresh disposable DB.' >&2; exit 2; }
 

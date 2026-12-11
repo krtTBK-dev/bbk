@@ -94,14 +94,17 @@ jobs:
         shell: bash
         run: psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/ci/supabase-postgres-test-fixture.sql
 
-      - name: Apply exact staging SQL sequence to disposable PostgreSQL only
+      - name: Apply the current deployed staging SQL sequence to disposable PostgreSQL only
         shell: bash
         run: |
           set -euo pipefail
           for migration in \
             supabase/staging/0001_editorial_bootstrap.sql \
             supabase/staging/0002_editorial_staging_bootstrap_and_recovery.sql \
-            supabase/staging/0003_editorial_rbac_onboarding_succession_DRAFT.sql; do
+            supabase/staging/0003_mvp_public_projection.sql \
+            supabase/staging/0004_editorial_rbac_onboarding_succession.sql \
+            supabase/staging/0005_fix_initial_chief_service_role_bootstrap.sql \
+            supabase/staging/20261208080000_bbk_staging_recovery_cleanup_acl.sql; do
             printf '\nApplying disposable test SQL: %s\n' "$migration"
             sha256sum "$migration"
             psql "$BBK_RBAC_TEST_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "$migration"
