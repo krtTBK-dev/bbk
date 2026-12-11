@@ -21,7 +21,7 @@ const migrations = [
   ['20261211003218_bbk_calendar_events_module.sql', '20261211003218_bbk_calendar_events_module.sql'],
   ['20261211003654_bbk_homepage_layout_policy_precision.sql', '20261211003654_bbk_homepage_layout_policy_precision.sql'],
   ['20261211003821_bbk_newsroom_module_privilege_hardening.sql', '20261211003821_bbk_newsroom_module_privilege_hardening.sql'],
-  ['20261211005000_bbk_editorial_inbox_read_access.sql', '20261211005000_bbk_editorial_inbox_read_access.sql'],
+  ['20261211004216_bbk_editorial_inbox_read_access.sql', '20261211004216_bbk_editorial_inbox_read_access.sql'],
   ['20261211034500_bbk_fk_supporting_indexes.sql', '20261211034500_bbk_fk_supporting_indexes.sql'],
 ];
 
