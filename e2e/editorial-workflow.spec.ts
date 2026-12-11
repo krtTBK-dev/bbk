@@ -811,11 +811,14 @@ test('User Management suspends and restores staging accounts; Analytics reads li
   }
 
   async function clickPromptAction(row: ReturnType<typeof page.locator>, buttonName: string, note: string) {
-    const dialogEvent = page.waitForEvent('dialog');
+    // Handle the modal while the click is being dispatched; a synchronous
+    // window.prompt can block the browser input event until the dialog is accepted.
+    const dialogHandled = page.waitForEvent('dialog').then(async dialog => {
+      expect(dialog.type()).toBe('prompt');
+      await dialog.accept(note);
+    });
     await row.getByRole('button', { name: buttonName, exact: true }).click();
-    const dialog = await dialogEvent;
-    expect(dialog.type()).toBe('prompt');
-    await dialog.accept(note);
+    await dialogHandled;
   }
 
   async function restoreActive(userId: string | undefined, role: 'journalist' | 'assistant_chief_editor') {
