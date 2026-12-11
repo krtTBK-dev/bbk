@@ -138,6 +138,9 @@ try {
   assert.equal((await db.query("SELECT pg_catalog.has_sequence_privilege('service_role','public.editorial_complaint_notification_outbox_id_seq','USAGE')")).rows[0].has_sequence_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.claim_editorial_complaint_notification_outbox(bigint)','EXECUTE')")).rows[0].has_function_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.claim_editorial_complaint_notification_outbox(bigint)','EXECUTE')")).rows[0].has_function_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.claim_editorial_complaint_notification_outbox(bigint)','EXECUTE')")).rows[0].has_function_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.claim_editorial_complaint_notification_outbox(bigint)','EXECUTE')")).rows[0].has_function_privilege, false);
+
   assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_catalog.pg_trigger WHERE tgname='editorial_complaint_notification_after_insert' AND NOT tgisinternal")).rows[0].n, 1);
   assert.equal((await db.query("SELECT public.bbk_storage_policy_ready() AS ready")).rows[0].ready, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.bbk_storage_policy_ready()','EXECUTE')")).rows[0].has_function_privilege, false);
@@ -151,7 +154,7 @@ try {
        'Ujian BBK','uji@example.test','Ujian antrean','Aduan ujian sahaja');
   `);
   const queuedComplaint = (await db.query(`
-    SELECT q.state,q.attempts,c.reference_number
+    SELECT q.id,q.complaint_id,q.state,q.attempts,c.reference_number
     FROM public.editorial_complaint_notification_outbox q
     JOIN public.editorial_complaints c ON c.id=q.complaint_id
   `)).rows;
@@ -159,6 +162,23 @@ try {
   assert.equal(queuedComplaint[0].state, 'pending');
   assert.equal(queuedComplaint[0].attempts, 0);
   assert.match(queuedComplaint[0].reference_number, /^BBK-[0-9]{4}-[0-9]{8}$/);
+  await db.exec(`
+    SELECT pg_catalog.set_config('request.jwt.claim.role','service_role',false);
+    SET ROLE service_role;
+  `);
+  const claimedComplaint = (await db.query(
+    'SELECT public.claim_editorial_complaint_notification_outbox($1) AS claim',
+    [queuedComplaint[0].id],
+  )).rows[0].claim;
+  await db.exec(`
+    RESET ROLE;
+    SELECT pg_catalog.set_config('request.jwt.claim.role','authenticated',false);
+  `);
+  assert.equal(claimedComplaint.outcome, 'claimed', 'service role can claim a pending complaint notification');
+  assert.equal(claimedComplaint.row.state, 'processing');
+  assert.equal(claimedComplaint.row.complaint_id, queuedComplaint[0].complaint_id);
+  assert.equal((await db.query("SELECT state FROM public.editorial_complaint_notification_outbox")).rows[0].state, 'processing');
+
   await db.exec(`
     INSERT INTO auth.users(id,email,email_confirmed_at)
     VALUES
@@ -269,6 +289,7 @@ try {
   console.log('PASS active editor can read homepage drafts while a journalist cannot');
   console.log('PASS anonymous reader can read published identity/layout/calendar, but cannot read draft/private columns');
   console.log('PASS production baseline enables RLS on all public tables and keeps Storage ACL/policies untouched');
+  console.log('PASS complaint notification trigger enqueues atomically and service_role-only RPC claims a pending notification');
   console.log('PASS production baseline preserves future no-login BYPASSRLS backup-reader access to both private application schemas');
   console.log('PASS production baseline statically pins the audited RLS event-trigger preflight and excludes staging-only cleanup code');
 } finally {

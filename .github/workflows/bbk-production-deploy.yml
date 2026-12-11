@@ -82,6 +82,7 @@ jobs:
           npm run test:editorial:validation
           npm run test:editorial:rpc
           npm run test:editorial:auth-outbox
+          npm run test:editorial:complaint-notification
           npm run test:editorial:outbox-cron
           npm run test:editorial:media-replacement
           npm run test:editorial:runtime-identity

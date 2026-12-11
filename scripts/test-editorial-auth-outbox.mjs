@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { performEditorialOutboxOperation } from '../lib/editorial/auth-outbox-operation.ts';
 
 const now = Date.parse('2026-12-05T12:00:00.000Z');
@@ -56,3 +57,14 @@ await assert.rejects(
 );
 console.log('PASS mock Auth sink: incomplete outbox targets fail closed');
 console.log('LIMITATION: this is a provider mock; it does not send email, validate a real Supabase JWT, or prove Auth ban invalidates existing access tokens.');
+
+const callbackSource = await readFile(new URL('../app/auth/callback/route.ts', import.meta.url), 'utf8');
+assert.match(callbackSource, /params\.get\('token_hash'\)/);
+assert.match(callbackSource, /params\.get\('type'\)/);
+assert.match(callbackSource, /auth\.verifyOtp\(\{/);
+assert.match(callbackSource, /token_hash: tokenHash/);
+assert.match(callbackSource, /type: otpType/);
+assert.match(callbackSource, /otpType !== 'invite' && otpType !== 'magiclink' && otpType !== 'recovery'/);
+assert.match(callbackSource, /otpType === 'recovery' \? '\/reset-password' : '\/onboarding'/);
+assert.match(callbackSource, /exchangeCodeForSession\(code\)/);
+console.log('PASS callback: invite, magic-link and recovery token_hash verification use fixed destinations; PKCE code flow remains supported');

@@ -68,7 +68,9 @@ jobs:
       - name: Test public snapshot importer guards and 14/2/11 manifest
         run: npm run test:public-snapshot-import
       - name: Test invitation and complaint notification sender/outbox contracts
-        run: npm run test:editorial:auth-outbox
+        run: |
+          npm run test:editorial:auth-outbox
+          npm run test:editorial:complaint-notification
       - name: Test pinned staging and production outbox dispatch
         run: npm run test:editorial:outbox-cron
       - name: Verify Cloudflare branch previews are isolated to staging
