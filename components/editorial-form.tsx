@@ -76,7 +76,7 @@ export function EditorialForm({ type }: { type: FormKind }) {
       <div className="form-two-columns"><label>{text.name}<input value={form.name} onChange={(event) => update('name', event.target.value)} required maxLength={100} /></label><label>E-mel / nombor hubungan<input value={form.contact} onChange={(event) => update('contact', event.target.value)} required maxLength={120} /></label></div>
       {type !== 'correction' && <label>{text.subject}<input value={form.subject} onChange={(event) => update('subject', event.target.value)} required maxLength={130} /></label>}
       <label>Butiran<textarea value={form.message} onChange={(event) => update('message', event.target.value)} placeholder={text.placeholder} required rows={7} maxLength={3000} /></label>
-      <label className="sr-only" aria-hidden="true">Website<input tabIndex={-1} autoComplete="off" value={website} onChange={(event) => setWebsite(event.target.value)} /></label>
+      <label aria-hidden="true" style={{ position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 }}>Website<input tabIndex={-1} autoComplete="off" value={website} onChange={(event) => setWebsite(event.target.value)} /></label>
       <div className="form-consent"><LockKeyhole size={16} /><p>Elakkan kata laluan, nombor pengenalan dan maklumat kewangan. Mesej anda disimpan untuk semakan editorial dan balasan yang berkaitan sahaja.</p></div>
       {error && <p role="alert" className="form-inline-error">{error}</p>}
       <button type="submit" className="button button-primary" disabled={busy}><Send size={16} />{busy ? 'Menghantar…' : 'Hantar kepada editor'}</button>
