@@ -58,11 +58,13 @@ export async function POST(request: Request) {
   const accessCode = randomBytes(16).toString('hex').toUpperCase();
   const accessCodeHash = createHash('sha256').update(accessCode).digest('hex');
   const submissionKey = randomUUID();
+  const referenceNumber = `BBK-${new Date().toISOString().slice(0,10).replaceAll('-', '')}-${randomBytes(3).toString('hex').toUpperCase()}`;
 
   try {
     const admin = createSupabaseAdminClient();
     const { data, error } = await admin.from('editorial_complaints').insert({
       submission_key: submissionKey,
+      reference_number: referenceNumber,
       access_code_hash: accessCodeHash,
       name,
       contact,
