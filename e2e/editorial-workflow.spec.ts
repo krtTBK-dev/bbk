@@ -628,6 +628,7 @@ test('Editorial profile updates the authenticated Supabase Auth profile', async 
     await expect(page).toHaveURL(/\/admin(?:\?.*)?$/, { timeout: 15_000 });
     await page.getByRole('button', { name: 'Tetapan & Organisasi', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Profil editorial', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Simpan profil', exact: true })).toBeEnabled({ timeout: 15_000 });
     const name = `BBK E2E Profile ${runId}`;
     await page.getByLabel('Nama paparan', { exact: true }).fill(name);
     const save = page.waitForResponse(response =>
@@ -696,10 +697,14 @@ test('Important announcements publish to anonymous readers and can be hidden', a
     expect((await hide).ok()).toBeTruthy();
     await reader.reload();
     await expect(reader.locator('.breaking-bar')).not.toContainText(announcement);
-    const hidden = await reader.request.get('/api/editorial/site-content');
-    expect(hidden.ok()).toBeTruthy();
-    const hiddenBody = await hidden.json() as { announcements: Array<{ text: string; active: boolean }> };
-    expect(hiddenBody.announcements.find(item => item.text === announcement)?.active).toBe(false);
+    const editorHidden = await editor.request.get('/api/editorial/site-content');
+    expect(editorHidden.ok()).toBeTruthy();
+    const editorHiddenBody = await editorHidden.json() as { announcements: Array<{ text: string; active: boolean }> };
+    expect(editorHiddenBody.announcements.find(item => item.text === announcement)?.active).toBe(false);
+    const publicHidden = await reader.request.get('/api/editorial/site-content');
+    expect(publicHidden.ok()).toBeTruthy();
+    const publicHiddenBody = await publicHidden.json() as { announcements: Array<{ text: string; active: boolean }> };
+    expect(publicHiddenBody.announcements.some(item => item.text === announcement)).toBe(false);
     console.info('[bbk-modules] Announcements: save, anonymous display, hide and public read-back passed');
   } finally {
     await readerContext.close().catch(() => undefined);
