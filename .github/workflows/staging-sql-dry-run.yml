@@ -76,7 +76,15 @@ jobs:
           cp supabase/staging/20261210004416_public_article_byline_projection.sql "$workdir/supabase/migrations/20261210004416_public_article_byline_projection.sql"
           cp supabase/staging/20261210044143_service_role_article_source_count.sql "$workdir/supabase/migrations/20261210044143_service_role_article_source_count.sql"
           cp supabase/staging/20261210115159_editorial_complaint_notification_outbox.sql "$workdir/supabase/migrations/20261210115159_editorial_complaint_notification_outbox.sql"
+          cp supabase/staging/20261211003054_bbk_newsroom_control_modules.sql "$workdir/supabase/migrations/20261211003054_bbk_newsroom_control_modules.sql"
+          cp supabase/staging/20261211003109_bbk_published_homepage_layout.sql "$workdir/supabase/migrations/20261211003109_bbk_published_homepage_layout.sql"
+          cp supabase/staging/20261211003218_bbk_calendar_events_module.sql "$workdir/supabase/migrations/20261211003218_bbk_calendar_events_module.sql"
+          cp supabase/staging/20261211003654_bbk_homepage_layout_policy_precision.sql "$workdir/supabase/migrations/20261211003654_bbk_homepage_layout_policy_precision.sql"
+          cp supabase/staging/20261211003821_bbk_newsroom_module_privilege_hardening.sql "$workdir/supabase/migrations/20261211003821_bbk_newsroom_module_privilege_hardening.sql"
+          cp supabase/staging/20261211004216_bbk_editorial_inbox_read_access.sql "$workdir/supabase/migrations/20261211004216_bbk_editorial_inbox_read_access.sql"
+          cp supabase/staging/20261211004602_bbk_journalist_assignment_status.sql "$workdir/supabase/migrations/20261211004602_bbk_journalist_assignment_status.sql"
           cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
+          cp supabase/staging/20261211035000_bbk_identity_upsert_select.sql "$workdir/supabase/migrations/20261211035000_bbk_identity_upsert_select.sql"
           # Deliberately no db push --yes: this workflow must remain read-only.
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
           echo 'PASS: remote migration dry-run completed; no database writes were requested.'

@@ -180,7 +180,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Verify all 21 applied staging migration sources and workflow mapping
+      - name: Verify the complete staging migration source chain and workflow mapping
         run: npm run test:staging:migration-chain
       - name: Rehearse the current RBAC and public projection baseline
         run: |
@@ -224,6 +224,7 @@ jobs:
           cp supabase/staging/20261211004216_bbk_editorial_inbox_read_access.sql "$workdir/supabase/migrations/20261211004216_bbk_editorial_inbox_read_access.sql"
           cp supabase/staging/20261211004602_bbk_journalist_assignment_status.sql "$workdir/supabase/migrations/20261211004602_bbk_journalist_assignment_status.sql"
           cp supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql "$workdir/supabase/migrations/20261211034500_bbk_fk_supporting_indexes.sql"
+          cp supabase/staging/20261211035000_bbk_identity_upsert_select.sql "$workdir/supabase/migrations/20261211035000_bbk_identity_upsert_select.sql"
           # The Dashboard-owned four Storage policies must already exist.
           # Migration 20261208051151 is verification-only and fails closed otherwise.
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run

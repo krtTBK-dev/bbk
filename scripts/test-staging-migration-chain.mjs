@@ -24,11 +24,12 @@ const migrations = [
   ['20261211004216_bbk_editorial_inbox_read_access.sql', '20261211004216_bbk_editorial_inbox_read_access.sql'],
   ['20261211004602_bbk_journalist_assignment_status.sql', '20261211004602_bbk_journalist_assignment_status.sql'],
   ['20261211034500_bbk_fk_supporting_indexes.sql', '20261211034500_bbk_fk_supporting_indexes.sql'],
+  ['20261211035000_bbk_identity_upsert_select.sql', '20261211035000_bbk_identity_upsert_select.sql'],
 ];
 
-assert.equal(migrations.length, 22, 'the staging source chain must contain 21 applied versions plus the pending FK-index migration');
-assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 22,
-  'all 22 migration timestamps, including the pending FK-index migration, must be unique and ordered');
+assert.equal(migrations.length, 23, 'the staging source chain must contain the 22 existing migrations plus the identity upsert privilege migration');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 23,
+  'all 23 migration timestamps must be unique and ordered');
 
 const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
 const rbacStart = workflow.indexOf('  apply-rbac-schema:');
@@ -117,7 +118,7 @@ assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_insert/
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_update/i);
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_delete/i);
 
-console.log('PASS: all 21 applied staging migration versions plus the pending FK-index migration have source files and ordered workflow mappings');
+console.log('PASS: all 23 staging migration sources have unique timestamps and ordered workflow mappings');
 console.log('PASS: new staging prefix and full follow-up chain are separate, manually gated operations');
 console.log('PASS: Storage policies remain Dashboard-owned and the migration only verifies the four exact policies');
 const fkIndexMigration = await readFile('supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql', 'utf8');
@@ -142,3 +143,12 @@ assert.doesNotMatch(fkIndexMigration, /\b(DROP|TRUNCATE|GRANT|REVOKE)\b/i,
   'the FK-index migration must remain additive and must not change data or privileges');
 
 console.log('PASS: reconstructed migrations retain explicit provenance warnings');
+
+const identityUpsertGrant = await readFile(
+  'supabase/staging/20261211035000_bbk_identity_upsert_select.sql', 'utf8',
+);
+assert.match(identityUpsertGrant, /^\\s*GRANT\\s+SELECT\\s+ON\\s+TABLE\\s+public\\.editorial_brand_settings\\s+TO\\s+authenticated\\s*;/im,
+  'authenticated editor needs table-level SELECT for the identity API UPSERT conflict/returning path');
+assert.doesNotMatch(identityUpsertGrant, /\\b(DISABLE\\s+ROW\\s+LEVEL\\s+SECURITY|DROP\\s+POLICY|GRANT\\s+ALL)\\b/i,
+  'identity upsert repair must retain RLS and must not broaden write privileges');
+
