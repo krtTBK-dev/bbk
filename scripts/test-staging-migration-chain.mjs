@@ -147,8 +147,11 @@ console.log('PASS: reconstructed migrations retain explicit provenance warnings'
 const identityUpsertGrant = await readFile(
   'supabase/staging/20261211035000_bbk_identity_upsert_select.sql', 'utf8',
 );
-assert.match(identityUpsertGrant, /^\\s*GRANT\\s+SELECT\\s+ON\\s+TABLE\\s+public\\.editorial_brand_settings\\s+TO\\s+authenticated\\s*;/im,
+assert.ok(identityUpsertGrant.includes('GRANT SELECT ON TABLE public.editorial_brand_settings TO authenticated;'),
   'authenticated editor needs table-level SELECT for the identity API UPSERT conflict/returning path');
-assert.doesNotMatch(identityUpsertGrant, /\\b(DISABLE\\s+ROW\\s+LEVEL\\s+SECURITY|DROP\\s+POLICY|GRANT\\s+ALL)\\b/i,
+const normalizedIdentityGrant = identityUpsertGrant.toUpperCase();
+assert.ok(!normalizedIdentityGrant.includes('DISABLE ROW LEVEL SECURITY')
+  && !normalizedIdentityGrant.includes('DROP POLICY')
+  && !normalizedIdentityGrant.includes('GRANT ALL'),
   'identity upsert repair must retain RLS and must not broaden write privileges');
 
