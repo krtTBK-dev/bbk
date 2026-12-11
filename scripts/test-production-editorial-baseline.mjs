@@ -116,6 +116,11 @@ try {
 
   const manifest = (await db.query("SELECT id FROM public.editorial_install_manifest")).rows;
   assert.deepEqual(manifest, [{ id: 'bbk_editorial_production_baseline' }]);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('authenticated','public.editorial_install_manifest','SELECT')")).rows[0].has_table_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.bbk_editorial_install_ready()','EXECUTE')")).rows[0].has_function_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.bbk_editorial_install_ready()','EXECUTE')")).rows[0].has_function_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.bbk_editorial_install_ready()','EXECUTE')")).rows[0].has_function_privilege, false);
+
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_categories")).rows[0].n, 11);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.editorial_site_content WHERE id='global'")).rows[0].n, 1);
   assert.equal((await db.query("SELECT count(*)::int AS n FROM storage.buckets WHERE id='newsroom-media'")).rows[0].n, 1);

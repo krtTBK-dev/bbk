@@ -226,6 +226,31 @@ GRANT SELECT ON TABLE
   TO service_role;
 GRANT INSERT ON TABLE public.editorial_analytics_events TO service_role;
 
+-- The install manifest is intentionally invisible to API roles. This
+-- editor-only readiness RPC reveals only a boolean and never exposes the
+-- internal manifest row or Storage ownership metadata.
+CREATE OR REPLACE FUNCTION public.bbk_editorial_install_ready()
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $function$
+BEGIN
+  IF NOT public.is_bbk_chief_editor() THEN
+    RAISE EXCEPTION 'Ketua Editor diperlukan' USING ERRCODE = '42501';
+  END IF;
+  RETURN EXISTS (
+    SELECT 1 FROM public.editorial_install_manifest
+    WHERE id = 'bbk_editorial_production_baseline'
+  );
+END;
+$function$;
+ALTER FUNCTION public.bbk_editorial_install_ready() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.bbk_editorial_install_ready()
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.bbk_editorial_install_ready() TO authenticated;
+
 -- Supporting indexes for the foreign keys in the consolidated RBAC/outbox
 -- baseline. All are additive and safe when an equivalent index is present.
 CREATE INDEX IF NOT EXISTS editorial_auth_outbox_invitation_id_idx ON public.editorial_auth_outbox (invitation_id);

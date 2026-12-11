@@ -235,12 +235,11 @@ async function main() {
     throw new Error('The official Auth user lacks the chief_editor role; no content was written.');
   }
 
-  const manifest = await request(supabaseUrl, '/rest/v1/editorial_install_manifest', {
-    anonKey, accessToken,
-    query: { select: 'id', id: 'eq.0004_editorial_baseline_hardened' },
+  const manifestReady = await request(supabaseUrl, '/rest/v1/rpc/bbk_editorial_install_ready', {
+    anonKey, accessToken, method: 'POST', body: {},
   });
-  if (!Array.isArray(manifest) || manifest.length !== 1) {
-    throw new Error('Reviewed editorial baseline manifest is absent; apply no content.');
+  if (manifestReady !== true) {
+    throw new Error('Reviewed production baseline manifest is absent or Chief Editor verification failed; apply no content.');
   }
 
   const categorySlugs = [...new Set(publicFallbackArticles.map((article) => article.category))];
