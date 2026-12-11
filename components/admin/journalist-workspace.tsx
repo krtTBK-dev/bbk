@@ -20,7 +20,8 @@ function slugify(value: string) {
 
 export function JournalistWorkspace() {
   const [articles, setArticles] = useState<ArticleRow[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);\n  const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
   const [editingId, setEditingId] = useState('');
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
