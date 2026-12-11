@@ -120,7 +120,7 @@ assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_insert/
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_update/i);
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_delete/i);
 
-console.log('PASS: all 24 staging migration sources have unique timestamps and ordered workflow mappings');
+console.log('PASS: all 25 staging migration sources have unique timestamps and ordered workflow mappings');
 console.log('PASS: new staging prefix and full follow-up chain are separate, manually gated operations');
 console.log('PASS: Storage policies remain Dashboard-owned and the migration only verifies the four exact policies');
 const fkIndexMigration = await readFile('supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql', 'utf8');
@@ -159,8 +159,8 @@ assert.ok(!normalizedIdentityGrant.includes('DISABLE ROW LEVEL SECURITY')
 const inboxCleanupGrant = await readFile(
   'supabase/staging/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql', 'utf8',
 );
-assert.match(inboxCleanupGrant, /GRANT DELETE ON TABLE public\\.editorial_complaint_notification_outbox TO service_role;/);
-assert.match(inboxCleanupGrant, /REVOKE DELETE ON TABLE public\\.editorial_complaint_notification_outbox\\s+FROM PUBLIC, anon, authenticated;/);
+assert.match(inboxCleanupGrant, /GRANT DELETE ON TABLE public\.editorial_complaint_notification_outbox TO service_role;/);
+assert.match(inboxCleanupGrant, /REVOKE DELETE ON TABLE public\.editorial_complaint_notification_outbox\s+FROM PUBLIC, anon, authenticated;/);
 assert.doesNotMatch(inboxCleanupGrant, /GRANT DELETE[^;]+TO (PUBLIC|anon|authenticated)/i,
   'only the staging service_role may delete E2E notification outbox rows');
 
