@@ -638,10 +638,13 @@ test('Editorial profile updates the authenticated Supabase Auth profile', async 
     const body = await response.json().catch(() => ({})) as { code?: string; profile?: { displayName: string }; error?: string };
     expect(response.ok(), `Profile save HTTP ${response.status()}: ${body.error ?? ''}`).toBeTruthy();
     expect(body.code).toBe('SAVED');
-    const readback = await page.request.get('/api/editorial/profile');
-    expect(readback.ok()).toBeTruthy();
-    const data = await readback.json() as { profile: { displayName: string } };
-    await expect.poll(async () => data.profile.displayName, { timeout: 15_000 }).toBe(name);
+    expect(body.profile?.displayName).toBe(name);
+    await expect.poll(async () => {
+      const readback = await page.request.get('/api/editorial/profile');
+      if (!readback.ok()) return `HTTP ${readback.status()}`;
+      const data = await readback.json() as { profile?: { displayName?: string } };
+      return data.profile?.displayName ?? null;
+    }, { timeout: 15_000, intervals: [250, 500, 1000] }).toBe(name);
     console.info('[bbk-modules] Profile: Auth save and read-back passed');
   } finally {
     await context.close().catch(() => undefined);
