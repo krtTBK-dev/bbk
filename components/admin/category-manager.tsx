@@ -57,7 +57,7 @@ export function CategoryManager() {
     <form className="settings-page" onSubmit={submit}>
       <label>Nama kategori<input required maxLength={100} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} /></label>
       <label>Slug URL<input required maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={form.slug} onChange={(event) => setForm((current) => ({ ...current, slug: event.target.value }))} placeholder="contoh: berita-komuniti" /></label>
-      <label>Penerangan<textarea maxLength={300} rows={2} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} /></label>
+      <label htmlFor="bbk-category-description">Penerangan<textarea id="bbk-category-description" maxLength={300} rows={2} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} /></label>
       <div className="form-two-columns">
         <label>ID biro (pilihan)<input maxLength={80} value={form.bureauId ?? ''} onChange={(event) => setForm((current) => ({ ...current, bureauId: event.target.value }))} /></label>
         <label>Susunan paparan<input type="number" min={0} max={10000} value={form.sortOrder ?? 0} onChange={(event) => setForm((current) => ({ ...current, sortOrder: Number(event.target.value) }))} /></label>
