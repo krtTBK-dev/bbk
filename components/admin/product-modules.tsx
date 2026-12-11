@@ -120,6 +120,14 @@ export function HomepageVisualManager() {
     setSections(current=>current.map(section=>section.id===id?{...section,...values}:section));
     setError('');setNotice('');
   }
+  function togglePick(id:HomepageSectionId, slug:string, checked:boolean){
+    const current=sections.find(section=>section.id===id)?.picks??[];
+    if(checked && current.length>=8 && !current.includes(slug)){
+      setError('Maksimum 8 artikel boleh dipilih untuk satu seksyen.');
+      return;
+    }
+    patch(id,{picks:checked?[...current.filter(value=>value!==slug),slug]:current.filter(value=>value!==slug)});
+  }
   function move(id:HomepageSectionId,delta:number){
     setSections(current=>{
       const section=current.find(item=>item.id===id);
@@ -195,7 +203,7 @@ export function HomepageVisualManager() {
               {meta.canSubtitle&&<label>Subtajuk / keterangan<input maxLength={160} value={section.subtitle??''} disabled={busy} onChange={event=>patch(section.id,{subtitle:event.target.value})}/></label>}
               {meta.limitRange&&<label>Bilangan kandungan ({meta.limitRange[0]}–{meta.limitRange[1]})<input type="number" min={meta.limitRange[0]} max={meta.limitRange[1]} value={section.limit??meta.limitRange[1]} disabled={busy} onChange={event=>patch(section.id,{limit:Math.max(meta.limitRange![0],Math.min(meta.limitRange![1],Number(event.target.value)))})}/></label>}
               {meta.canToggleMedia&&<><label className="toggle-field"><input type="checkbox" checked={section.showImage!==false} disabled={busy} onChange={event=>patch(section.id,{showImage:event.target.checked})}/><span>Paparkan gambar</span></label><label className="toggle-field"><input type="checkbox" checked={section.showSummary!==false} disabled={busy} onChange={event=>patch(section.id,{showSummary:event.target.checked})}/><span>Paparkan ringkasan</span></label></>}
-              {meta.canPickArticles&&<div className="settings-page"><strong>Pilih artikel untuk seksyen ini</strong>{visibleArticles.length===0?<p className="admin-empty-small">Belum ada artikel diterbitkan.</p>:visibleArticles.map(article=><label className="toggle-field" key={article.id}><input type="checkbox" checked={chosen.includes(article.slug)} disabled={busy} onChange={event=>patch(section.id,{picks:event.target.checked?[...chosen.filter(slug=>slug!==article.slug),article.slug]:chosen.filter(slug=>slug!==article.slug)})}/><span>{article.title}</span></label>)}</div>}
+              {meta.canPickArticles&&<div className="settings-page"><strong>Pilih artikel untuk seksyen ini</strong>{visibleArticles.length===0?<p className="admin-empty-small">Belum ada artikel diterbitkan.</p>:visibleArticles.map(article=><label className="toggle-field" key={article.id}><input type="checkbox" checked={chosen.includes(article.slug)} disabled={busy} onChange={event=>togglePick(section.id,article.slug,event.target.checked)}/><span>{article.title}</span></label>)}</div>}
             </div>
           </article>;
         })}
@@ -260,27 +268,75 @@ export function HeaderIdentityManager() {
   useEffect(()=>{let live=true;jsonRequest('/api/editorial/site-identity').then(d=>{if(live&&d.draft)setConfig(d.draft as IdentityConfig);else if(live&&d.published)setConfig(d.published as IdentityConfig);}).catch(e=>{if(live)setError(feedbackError(e));}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[]);
   function patch<K extends keyof IdentityConfig>(section:K, value:Partial<IdentityConfig[K]>) {
     setConfig(current=>({...current,[section]:{...current[section],...value}} as IdentityConfig));
+    setError('');setNotice('');
   }
-  async function save(publish:boolean){setBusy(true);setError('');setNotice('');try{await jsonRequest('/api/editorial/site-identity',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({config,publish})});setNotice(publish?'Identiti baharu diterbitkan kepada pembaca.':'Draf identiti disimpan; paparan pembaca belum berubah.');}catch(e){setError(feedbackError(e));}finally{setBusy(false);}}
+  async function save(publish:boolean){
+    setBusy(true);setError('');setNotice('');
+    try{
+      const result=await jsonRequest('/api/editorial/site-identity',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({config,publish})});
+      if(publish&&result.published)setConfig(result.published as IdentityConfig);
+      setNotice(publish?'Identiti baharu diterbitkan kepada pembaca.':'Draf identiti disimpan; paparan pembaca belum berubah.');
+    }catch(e){setError(feedbackError(e));}
+    finally{setBusy(false);}
+  }
+  const numberInput=(label:string,value:number,min:number,max:number,step:number,onValue:(n:number)=>void)=>(
+    <label>{label}<input type="number" min={min} max={max} step={step} value={value} disabled={busy} onChange={event=>onValue(Math.max(min,Math.min(max,Number(event.target.value))))}/></label>
+  );
   return <div className="admin-module-stack">
-    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Kawalan masthead BBK</h2><p>Ubah logo, artwork banner, tipografi dan paparan slogan. Simpan draf dahulu atau terbitkan.</p></div></div>
+    <section className="admin-panel">
+      <div className="admin-panel-head"><div><h2>Kawalan Header & Identiti BBK</h2><p>Semua tetapan mempunyai salinan draf dan salinan terbit. Perubahan hanya dilihat pembaca selepas diterbitkan.</p></div></div>
       {loading?<p>Memuatkan identiti…</p>:<>
-        <div className="settings-page">
-          <label>Fail logo / URL HTTPS<input value={config.logo.src} onChange={e=>patch('logo',{src:e.target.value,fileName:e.target.value.split('/').pop()||'logo'})}/></label>
-          <label>Tinggi logo desktop (px)<input type="number" min="24" max="180" value={config.logo.heightDesktop} onChange={e=>patch('logo',{heightDesktop:Number(e.target.value)})}/></label>
-          <label>Tinggi logo mudah alih (px)<input type="number" min="20" max="120" value={config.logo.heightMobile} onChange={e=>patch('logo',{heightMobile:Number(e.target.value)})}/></label>
-          <label>Artwork banner / URL HTTPS<input value={config.banner.src} onChange={e=>patch('banner',{src:e.target.value,fileName:e.target.value.split('/').pop()||'banner'})}/></label>
-          <label>Fokus imej mendatar (%)<input type="number" min="0" max="100" value={config.banner.focusX} onChange={e=>patch('banner',{focusX:Number(e.target.value)})}/></label>
-          <label>Fokus imej menegak (%)<input type="number" min="0" max="100" value={config.banner.focusY} onChange={e=>patch('banner',{focusY:Number(e.target.value)})}/></label>
-          <label>Saiz masthead desktop (rem)<input type="number" min="1" max="5" step="0.05" value={config.masthead.sizeDesktop} onChange={e=>patch('masthead',{sizeDesktop:Number(e.target.value)})}/></label>
-          <label>Warna masthead<input type="color" value={config.masthead.color} onChange={e=>patch('masthead',{color:e.target.value})}/></label>
-          <label>Jenis fon<select value={config.masthead.fontFamily} onChange={e=>patch('masthead',{fontFamily:e.target.value as IdentityConfig['masthead']['fontFamily']})}>{FONT_PILIHAN.map(f=><option key={f.value} value={f.value}>{f.label}</option>)}</select></label>
-          <label>Penjajaran<select value={config.masthead.align} onChange={e=>patch('masthead',{align:e.target.value as 'left'|'center'})}><option value="left">Kiri</option><option value="center">Tengah</option></select></label>
-          <label className="toggle-field"><input type="checkbox" checked={config.logo.visible} onChange={e=>patch('logo',{visible:e.target.checked})}/><span>Paparkan logo</span></label>
-          <label className="toggle-field"><input type="checkbox" checked={config.banner.visible} onChange={e=>patch('banner',{visible:e.target.checked})}/><span>Paparkan banner</span></label>
-          <label className="toggle-field"><input type="checkbox" checked={config.slogan.visible} onChange={e=>patch('slogan',{visible:e.target.checked})}/><span>Paparkan slogan</span></label>
-        </div>
-        <div className="admin-panel" style={identityStyle(config)}><div className="admin-panel-head"><div><h3>Pratonton gaya masthead</h3><p>Pratonton tipografi dan warna semasa.</p></div></div><div style={{padding:20,background:'#f4f5f1',color:config.masthead.color,textAlign:config.masthead.align,fontSize:config.masthead.sizeDesktop+'rem',fontWeight:config.masthead.weight}}>{config.masthead.align==='center'?'BERITA BUKIT KEPAYANG':'BERITA BUKIT KEPAYANG'}</div></div>
+        <section className="admin-panel">
+          <div className="admin-panel-head"><div><h3>Logo rasmi</h3><p>Gunakan fail jenama sedia ada dalam portal atau URL HTTPS yang disahkan.</p></div></div>
+          <div className="settings-page">
+            <label>Laluan / URL logo<input value={config.logo.src} disabled={busy} onChange={e=>patch('logo',{src:e.target.value,fileName:e.target.value.split('/').pop()||'logo'})}/></label>
+            {numberInput('Tinggi logo desktop (px)',config.logo.heightDesktop,24,180,1,n=>patch('logo',{heightDesktop:n}))}
+            {numberInput('Tinggi logo mudah alih (px)',config.logo.heightMobile,20,120,1,n=>patch('logo',{heightMobile:n}))}
+            {numberInput('Jarak tepi logo (px)',config.logo.gap,0,48,1,n=>patch('logo',{gap:n}))}
+            {numberInput('Kelegapan plat putih logo (%)',config.logo.plate,0,100,1,n=>patch('logo',{plate:n}))}
+            <label className="toggle-field"><input type="checkbox" checked={config.logo.visible} disabled={busy} onChange={e=>patch('logo',{visible:e.target.checked})}/><span>Paparkan logo</span></label>
+          </div>
+          {config.logo.src&&<div style={{padding:16,background:'#e8eae6',display:'flex',justifyContent:'center',alignItems:'center'}}><img src={config.logo.src} alt="Pratonton logo BBK" style={{height:Math.min(config.logo.heightDesktop,92),maxWidth:'80%',objectFit:'contain',padding:6,background:`rgba(255,255,255,${config.logo.plate/100})`}}/></div>}
+        </section>
+        <section className="admin-panel">
+          <div className="admin-panel-head"><div><h3>Banner / artwork masthead</h3><p>Kawal imej latar, fokus, lebar, ketinggian dan kelegapan.</p></div></div>
+          <div className="settings-page">
+            <label>Laluan / URL banner<input value={config.banner.src} disabled={busy} onChange={e=>patch('banner',{src:e.target.value,fileName:e.target.value.split('/').pop()||'banner'})}/></label>
+            {numberInput('Fokus mendatar (%)',config.banner.focusX,0,100,1,n=>patch('banner',{focusX:n}))}
+            {numberInput('Fokus menegak (%)',config.banner.focusY,0,100,1,n=>patch('banner',{focusY:n}))}
+            {numberInput('Lebar desktop (%)',config.banner.widthDesktop,20,100,1,n=>patch('banner',{widthDesktop:n}))}
+            {numberInput('Lebar mudah alih (%)',config.banner.widthMobile,20,100,1,n=>patch('banner',{widthMobile:n}))}
+            {numberInput('Tinggi desktop (px, 0 = automatik)',config.banner.heightDesktop,0,500,1,n=>patch('banner',{heightDesktop:n}))}
+            {numberInput('Tinggi mudah alih (px, 0 = automatik)',config.banner.heightMobile,0,400,1,n=>patch('banner',{heightMobile:n}))}
+            {numberInput('Kelegapan banner (%)',config.banner.opacity,0,100,1,n=>patch('banner',{opacity:n}))}
+            <label className="toggle-field"><input type="checkbox" checked={config.banner.visible} disabled={busy} onChange={e=>patch('banner',{visible:e.target.checked})}/><span>Paparkan banner</span></label>
+          </div>
+          {config.banner.src&&<div style={{height:130,position:'relative',overflow:'hidden',background:'#e8eae6'}}><img src={config.banner.src} alt="Pratonton banner BBK" style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'cover',objectPosition:`${config.banner.focusX}% ${config.banner.focusY}%`,opacity:config.banner.opacity/100}}/></div>}
+        </section>
+        <section className="admin-panel">
+          <div className="admin-panel-head"><div><h3>Masthead dan tipografi</h3><p>Kawal gaya tulisan BERITA BUKIT KEPAYANG di bahagian atas portal.</p></div></div>
+          <div className="settings-page">
+            {numberInput('Saiz desktop (rem)',config.masthead.sizeDesktop,1,5,0.05,n=>patch('masthead',{sizeDesktop:n}))}
+            {numberInput('Saiz mudah alih (rem)',config.masthead.sizeMobile,0.7,3,0.05,n=>patch('masthead',{sizeMobile:n}))}
+            <label>Ketebalan fon<select value={config.masthead.weight} disabled={busy} onChange={e=>patch('masthead',{weight:Number(e.target.value) as IdentityConfig['masthead']['weight']})}>{[400,600,700,800,900].map(weight=><option key={weight} value={weight}>{weight}</option>)}</select></label>
+            {numberInput('Jarak huruf (em)',config.masthead.letterSpacing,-0.1,0.2,0.001,n=>patch('masthead',{letterSpacing:n}))}
+            <label>Warna tulisan<input type="color" value={config.masthead.color} disabled={busy} onChange={e=>patch('masthead',{color:e.target.value})}/></label>
+            {numberInput('Kelegapan plat tulisan (%)',config.masthead.plate,0,100,1,n=>patch('masthead',{plate:n}))}
+            <label>Jenis fon<select value={config.masthead.fontFamily} disabled={busy} onChange={e=>patch('masthead',{fontFamily:e.target.value as IdentityConfig['masthead']['fontFamily']})}>{FONT_PILIHAN.map(f=><option key={f.value} value={f.value}>{f.label}</option>)}</select></label>
+            <label>Penjajaran<select value={config.masthead.align} disabled={busy} onChange={e=>patch('masthead',{align:e.target.value as 'left'|'center'})}><option value="left">Kiri</option><option value="center">Tengah</option></select></label>
+          </div>
+          <div style={{padding:20,background:'#f4f5f1',color:config.masthead.color,textAlign:config.masthead.align,fontSize:config.masthead.sizeDesktop+'rem',fontWeight:config.masthead.weight,letterSpacing:config.masthead.letterSpacing,fontFamily:config.masthead.fontFamily}}><strong>BERITA BUKIT KEPAYANG</strong></div>
+        </section>
+        <section className="admin-panel">
+          <div className="admin-panel-head"><div><h3>Slogan portal</h3><p>Kawal saiz, warna dan gaya slogan sedia ada.</p></div></div>
+          <div className="settings-page">
+            {numberInput('Saiz slogan desktop (rem)',config.slogan.sizeDesktop,0.4,2,0.025,n=>patch('slogan',{sizeDesktop:n}))}
+            {numberInput('Saiz slogan mudah alih (rem)',config.slogan.sizeMobile,0.4,2,0.025,n=>patch('slogan',{sizeMobile:n}))}
+            <label>Warna slogan<input type="color" value={config.slogan.color} disabled={busy} onChange={e=>patch('slogan',{color:e.target.value})}/></label>
+            <label className="toggle-field"><input type="checkbox" checked={config.slogan.visible} disabled={busy} onChange={e=>patch('slogan',{visible:e.target.checked})}/><span>Paparkan slogan</span></label>
+            <label className="toggle-field"><input type="checkbox" checked={config.slogan.italic} disabled={busy} onChange={e=>patch('slogan',{italic:e.target.checked})}/><span>Gaya condong (italic)</span></label>
+          </div>
+        </section>
         <div className="team-member-actions"><button type="button" className="button admin-secondary-button" disabled={busy} onClick={()=>void save(false)}>Simpan draf</button><button type="button" className="button admin-primary-button" disabled={busy} onClick={()=>void save(true)}>Terbitkan identiti</button></div>
       </>}
       {error&&<p className="form-inline-error" role="alert">{error}</p>}{notice&&<p className="form-inline-success" role="status">{notice}</p>}
