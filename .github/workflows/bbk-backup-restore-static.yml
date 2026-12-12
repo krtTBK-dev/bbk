@@ -1,0 +1,41 @@
+name: BBK backup restore static safety checks
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/bbk-backup-restore-static.yml'
+      - '.github/workflows/bbk-supabase-backup-restore.yml'
+      - 'scripts/ci/assert-bbk-backup-reader.sql'
+      - 'scripts/ci/supabase-backup-restore-rehearsal.sh'
+      - 'scripts/ci/test_backup_restore_static.py'
+      - 'scripts/ci/run-bbk-storage-backup-restore.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-backup-restore-static-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  static-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout proposed source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Validate shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/ci/supabase-backup-restore-rehearsal.sh
+          bash -n scripts/ci/run-bbk-storage-backup-restore.sh
+
+      - name: Run backup and restore static safety tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/test_backup_restore_static.py
