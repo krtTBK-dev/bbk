@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/bbk-production-deploy.yml
+      - app/api/internal/editorial-bootstrap/route.ts
   workflow_dispatch:
     inputs:
       confirmation:
