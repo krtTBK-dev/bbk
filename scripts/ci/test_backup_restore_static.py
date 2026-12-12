@@ -116,6 +116,24 @@ def main() -> int:
     if "database.raw.sql" not in script or '"$RAW_DIR/database.sql"' not in script:
         failures.append("raw and portable database dump outputs are not kept separate")
 
+    # The reader-role guard must enforce read-only mode inside its own transaction.
+    # Supabase Session Pooler may not forward PGOPTIONS startup parameters consistently.
+    guard_path = ROOT / "scripts/ci/assert-bbk-backup-reader.sql"
+    guard = guard_path.read_text(encoding="utf-8") if guard_path.is_file() else ""
+    guard_checks = {
+        "reader guard starts an explicit read-only transaction": "BEGIN TRANSACTION READ ONLY;" in guard,
+        "reader guard checks transaction_read_only": "current_setting('transaction_read_only') <> 'on'" in guard,
+        "reader guard closes its read-only transaction": guard.rstrip().endswith("ROLLBACK;"),
+        "reader guard permits only the approved Storage readiness SECURITY DEFINER helper": (
+            "bbk_backup_storage_policy_ready()" in guard
+            and "p.oid NOT IN (" in guard
+        ),
+        "reader guard retains the platform inventory helper allowlist": "bbk_backup_platform_inventory()" in guard,
+    }
+    for label, passed in guard_checks.items():
+        if not passed:
+            failures.append(label)
+
     # Candidate SQL is executed and postflight-tested only in the disposable local
     # stack; content digests are audit metadata, not a migration eligibility gate.
     for relative in (

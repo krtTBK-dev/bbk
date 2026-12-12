@@ -150,8 +150,11 @@ set +a
 export PGPASSFILE="$LOCAL_DIR/remote.pgpass"
 
 # Defense in depth: BYPASSRLS is required for complete logical reads, but this
-# principal has no write/create/ownership/role-membership capability. Every
-# remote libpq transaction is forced read-only. pg_dump runs without --role.
+# principal has no write/create/ownership/role-membership capability. The
+# assert-bbk-backup-reader.sql file opens and checks its own explicit READ ONLY
+# transaction, so this guard does not depend on the pooler forwarding PGOPTIONS.
+# PGOPTIONS remains an additional startup default where the pooler supports it.
+# pg_dump runs without --role.
 export PGOPTIONS='-c default_transaction_read_only=on'
 if ! psql --no-password -X -q -v ON_ERROR_STOP=1 \
     -f "$GITHUB_WORKSPACE/scripts/ci/assert-bbk-backup-reader.sql" > /dev/null 2> "$LOG_DIR/readonly-role-guard.log"; then

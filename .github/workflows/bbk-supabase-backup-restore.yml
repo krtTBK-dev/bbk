@@ -30,18 +30,18 @@ jobs:
       BBK_PROJECT_REF: ${{ vars.BBK_PROJECT_REF }}
       BBK_BACKUP_AGE_RECIPIENT: ${{ vars.BBK_BACKUP_AGE_RECIPIENT }}
     steps:
-      - name: Checkout immutable, CI-passed backup implementation
+      - name: Checkout immutable backup implementation with current reader guard
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 08d8314f94e72bb22efc34f8f22f7a0538ba60da
+          ref: 6ca60aae4d3132ea6424e78bbffac026eeaf14d3
           persist-credentials: false
 
-      - name: Assert the tested source revision
+      - name: Assert the pinned backup source revision
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "08d8314f94e72bb22efc34f8f22f7a0538ba60da"
-          printf 'Backup implementation is pinned to the full CI-passed rehearsal commit.\\n'
+          test "$(git rev-parse HEAD)" = "6ca60aae4d3132ea6424e78bbffac026eeaf14d3"
+          printf 'Backup implementation is pinned to the reviewed immutable source revision.\\n'
 
       - name: Validate manual inputs and required environment configuration
         shell: bash
