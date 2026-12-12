@@ -66,12 +66,29 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends age postgresql-client python3
+          sudo apt-get install -y --no-install-recommends postgresql-client python3 curl ca-certificates
           npm install --global --no-audit --no-fund supabase@3.5.0
           supabase --version
-          age --version
           psql --version
           docker version --format '{{.Server.Version}}'
+
+          # Pin age to the same post-quantum-capable release used to generate
+          # the offline recovery identity on Windows. Ubuntu's apt age version
+          # is not allowed to drift independently from the recipient format.
+          AGE_VERSION='1.4.0'
+          AGE_SHA256='63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd'
+          AGE_ARCHIVE="$RUNNER_TEMP/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+          AGE_EXTRACT="$RUNNER_TEMP/age-v${AGE_VERSION}"
+          curl --fail --silent --show-error --location \
+            "https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz" \
+            --output "$AGE_ARCHIVE"
+          printf '%s  %s\n' "$AGE_SHA256" "$AGE_ARCHIVE" | sha256sum --check --status
+          mkdir -p "$AGE_EXTRACT"
+          tar -xzf "$AGE_ARCHIVE" -C "$AGE_EXTRACT"
+          AGE_BINARY="$(find "$AGE_EXTRACT" -type f -name age -perm -u+x -print -quit)"
+          test -n "$AGE_BINARY"
+          sudo install -m 0755 "$AGE_BINARY" /usr/local/bin/age
+          age --version | grep -F "v${AGE_VERSION}"
 
       - name: Initialize isolated Supabase Local Stack
         shell: bash
