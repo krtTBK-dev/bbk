@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "6ca60aae4d3132ea6424e78bbffac026eeaf14d3"
-          printf 'Backup implementation is pinned to the full CI-passed rehearsal commit.\\n'
+          printf 'Backup implementation is pinned to the reviewed immutable source revision.\\n'
 
       - name: Validate manual inputs and required environment configuration
         shell: bash
