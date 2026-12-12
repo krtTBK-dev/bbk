@@ -1,6 +1,7 @@
 -- Read-only dump principal assertions. Run as bbk_backup_reader with
--- PGOPTIONS='-c default_transaction_read_only=on' in a fresh connection.
+-- This file opens its own read-only transaction; it does not rely on pooler startup GUC forwarding.
 \set ON_ERROR_STOP on
+BEGIN TRANSACTION READ ONLY;
 DO $bbk_backup_reader_guard$
 DECLARE
   r pg_catalog.pg_roles%ROWTYPE;
@@ -12,7 +13,7 @@ BEGIN
 
   IF current_user <> 'bbk_backup_reader'
      OR NOT r.rolcanlogin
-     OR pg_catalog.current_setting('default_transaction_read_only') <> 'on'
+     OR pg_catalog.current_setting('transaction_read_only') <> 'on'
      OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication
      OR NOT r.rolbypassrls OR r.rolinherit
      OR pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE')
@@ -126,3 +127,4 @@ BEGIN
   END IF;
 END;
 $bbk_backup_reader_guard$;
+ROLLBACK;
