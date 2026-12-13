@@ -134,6 +134,50 @@ def main() -> int:
         if not passed:
             failures.append(label)
 
+    # Auth recovery is a deliberately limited manifest, not a raw Auth dump.
+    auth_manifest_path = ROOT / "supabase/production/0004_bbk_auth_identity_backup_manifest.sql"
+    if not auth_manifest_path.is_file():
+        failures.append("Auth identity recovery manifest migration is missing")
+    else:
+        source = auth_manifest_path.read_text(encoding="utf-8")
+        for required in (
+            "bbk_backup_auth_identity_manifest()",
+            "RETURNS jsonb",
+            "SECURITY DEFINER",
+            "SET search_path TO 'pg_catalog'",
+            "auth.users",
+            "auth.identities",
+            "storage.buckets",
+            "auth.mfa_factors",
+            "bbk_backup_reader",
+            "REVOKE ALL",
+            "password hashes and plaintext passwords",
+            "MFA TOTP secrets",
+            "Never insert directly into Supabase-managed Auth tables",
+        ):
+            if required not in source:
+                failures.append(f"Auth recovery manifest is missing safety marker: {required}")
+        for forbidden in (
+            "encrypted_password",
+            "confirmation_token",
+            "recovery_token",
+            "web_authn_credential",
+            "identity_data",
+        ):
+            if forbidden in source:
+                failures.append(f"Auth recovery manifest must not export sensitive Auth column: {forbidden}")
+
+    if "bbk_backup_auth_identity_manifest()" not in guard:
+        failures.append("read-only backup role guard does not pin the Auth identity manifest helper")
+    if "bbk_backup_auth_identity_manifest()" not in script:
+        failures.append("database backup script does not capture the Auth identity manifest")
+    if "auth-identity-manifest.json" not in script:
+        failures.append("Auth identity manifest is not included in the encrypted recovery bundle")
+    if "storage_count == '0'" not in script or "large_object_count == '0'" not in script:
+        failures.append("database backup must fail closed when unsupported Storage objects or large objects exist")
+    if "bbk-auth-identity-manifest-v1" not in script:
+        failures.append("database backup does not validate the expected Auth manifest format")
+
     # Candidate SQL is executed and postflight-tested only in the disposable local
     # stack; content digests are audit metadata, not a migration eligibility gate.
     for relative in (
