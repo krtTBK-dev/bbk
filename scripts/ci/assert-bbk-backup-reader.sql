@@ -75,6 +75,21 @@ BEGIN
     RAISE EXCEPTION 'Backup role lacks the approved non-exposed platform inventory function or its owner/search_path/ACL is unsafe';
   END IF;
 
+  IF NOT pg_catalog.to_regprocedure('bbk_internal.bbk_backup_auth_identity_manifest()') IS NOT NULL
+     OR NOT pg_catalog.has_function_privilege(current_user, 'bbk_internal.bbk_backup_auth_identity_manifest()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'bbk_internal.bbk_backup_auth_identity_manifest()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'bbk_internal.bbk_backup_auth_identity_manifest()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'bbk_internal.bbk_backup_auth_identity_manifest()', 'EXECUTE')
+     OR NOT (
+       SELECT p.prosecdef
+              AND p.proowner = 'postgres'::regrole
+              AND p.proconfig @> ARRAY['search_path=pg_catalog']::text[]
+       FROM pg_catalog.pg_proc p
+       WHERE p.oid = 'bbk_internal.bbk_backup_auth_identity_manifest()'::regprocedure
+     ) THEN
+    RAISE EXCEPTION 'Backup role lacks the approved Auth identity manifest or its owner/search_path/ACL is unsafe';
+  END IF;
+
   IF EXISTS (
     SELECT 1
     FROM pg_catalog.pg_class c
@@ -119,7 +134,8 @@ BEGIN
       AND p.prosecdef
       AND p.oid NOT IN (
         pg_catalog.to_regprocedure('bbk_internal.bbk_backup_platform_inventory()'),
-        pg_catalog.to_regprocedure('bbk_internal.bbk_backup_storage_policy_ready()')
+        pg_catalog.to_regprocedure('bbk_internal.bbk_backup_storage_policy_ready()'),
+        pg_catalog.to_regprocedure('bbk_internal.bbk_backup_auth_identity_manifest()')
       )
       AND pg_catalog.has_function_privilege(current_user, p.oid, 'EXECUTE')
   ) THEN
