@@ -155,7 +155,7 @@ export function PublicationManager() {
     if (editingArticle) {
       const ok = await updateArticle(editingArticle.id, {
         title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(),
-        category: draftForm.category, heroImage: draftForm.heroImage.trim(), imageCredit: imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim(),
+        category: draftForm.category, heroImage: draftForm.heroImage.trim(), imageCredit: draftForm.heroImage.trim() ? (imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim()) : draftForm.imageCredit.trim(),
         sources: draftForm.sources.trim(),
       }, 'Artikel disunting dan disimpan semula oleh Ketua Editor.');
       if (!ok) { setDraftBusy(false); setError('Suntingan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); return; }
@@ -241,7 +241,7 @@ export function PublicationManager() {
             <span className="article-upload-status">{imageBusy ? 'Sedang memuat naik…' : draftForm.heroImage ? 'Gambar utama dipilih' : 'Belum ada gambar dipilih'}</span>
           </div>
           {imageUploadError && <p className="form-inline-error" role="alert">{imageUploadError}</p>}
-          {draftForm.heroImage && <div className="article-image-preview"><img src={draftForm.heroImage} alt="Pratonton gambar utama artikel" /><div><strong>Pratonton gambar utama</strong><span>{draftForm.imageCredit || 'Kredit gambar belum diisi'}</span><button type="button" className="admin-secondary-button" onClick={() => setDraftForm((form) => ({ ...form, heroImage: '' }))}>Buang pilihan gambar</button></div></div>}
+          {draftForm.heroImage && <div className="article-image-preview"><img src={draftForm.heroImage} alt="Pratonton gambar utama artikel" /><div><strong>Pratonton gambar utama</strong><span>{imageCreditMode === 'skip' ? 'Kredit tidak dinyatakan' : draftForm.imageCredit || 'Kredit gambar belum diisi'}</span><button type="button" className="admin-secondary-button" onClick={() => setDraftForm((form) => ({ ...form, heroImage: '' }))}>Buang pilihan gambar</button></div></div>}
           <details className="article-image-library"><summary>Atau pilih imej sedia ada dari pustaka media</summary><select value={draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))}><option value="">Pilih imej daripada pustaka…</option>{media.filter((asset) => asset.type !== 'video').map((asset) => <option key={asset.id} value={asset.url}>{asset.name} · {asset.credit}</option>)}</select></details>
         </section>
         <div className="article-editor-grid article-editor-lower"><label className="article-editor-wide">URL imej alternatif (pilihan)<input type="url" maxLength={2048} value={draftForm.heroImage && media.some((asset) => asset.url === draftForm.heroImage) ? '' : draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))} placeholder="https://…" /></label><label className="article-editor-wide">Nota sumber dalaman<textarea rows={3} value={draftForm.sources} onChange={(event) => setDraftForm((form) => ({ ...form, sources: event.target.value }))} placeholder="Catatan dan rujukan untuk kegunaan editor sahaja." /></label></div>
