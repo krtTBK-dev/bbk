@@ -11,11 +11,14 @@ on:
       - 'lib/security/pwned-password.ts'
       - 'app/auth/actions.ts'
       - 'scripts/test-auth-security.mjs'
+      - 'scripts/test-internal-security-policies.mjs'
       - 'scripts/test-production-load.mjs'
       - 'package.json'
       - 'package-lock.json'
       - 'scripts/ci/**'
       - 'supabase/production/0004_bbk_auth_identity_backup_manifest.sql'
+      - 'supabase/production/0005_bbk_internal_tables_deny_api_policy.sql'
+      - 'supabase/production/0006_bbk_security_definer_private_wrappers.sql'
       - '.github/workflows/bbk-supabase-backup-restore.yml'
       - '.github/workflows/bbk-storage-backup-restore.yml'
   workflow_dispatch:
@@ -78,6 +81,8 @@ jobs:
         run: npm run test:auth-security
       - name: Backup recovery manifest safety checks
         run: npm run test:backup:static
+      - name: Internal RLS and privileged RPC regression tests
+        run: npm run test:internal-security
       - name: Bounded anonymous production concurrency smoke
         env:
           BBK_PRODUCTION_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
