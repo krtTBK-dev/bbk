@@ -4234,7 +4234,7 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 @media (max-width: 900px) {
   .masthead .wordmark-title {
-    font-size: clamp(.68rem, 2.5vw, 1.05rem);
+    font-size: 2.1rem;
     line-height: 1.12;
     letter-spacing: -.025em;
   }
@@ -4246,8 +4246,9 @@ input, select, textarea { font: inherit; color: inherit; }
 }
 @media (max-width: 620px) {
   .masthead .wordmark-title {
-    font-size: clamp(.66rem, 3.15vw, .92rem);
+    font-size: clamp(1.32rem, 6.3vw, 1.84rem);
     line-height: 1.16;
+    letter-spacing: -.035em;
   }
   .masthead .wordmark {
     min-width: 0;
