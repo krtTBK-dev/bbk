@@ -12,6 +12,8 @@ on:
       - scripts/test-auth-security.mjs
       - scripts/test-internal-security-policies.mjs
       - scripts/ci/**
+      - components/admin/publications.tsx
+      - app/globals.css
       - supabase/production/**
   workflow_dispatch:
     inputs:
