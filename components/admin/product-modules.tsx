@@ -346,16 +346,51 @@ export function HeaderIdentityManager() {
 }
 
 export function AnalyticsDashboard() {
-  const [data,setData]=useState<{pageViews:number;articleViews:number;shares:number;topPages:Array<{path:string;views:number}>;topArticles:Array<{slug:string;views:number}>;dailyViews:Array<{date:string;views:number}>}>();
+  type Breakdown = { source?: string; country?: string; device?: string; views: number };
+  type AnalyticsData = {
+    periodDays: number; pageViews: number; uniqueVisitors: number; articleViews: number; shares: number;
+    truncated: boolean;
+    topPages: Array<{path:string;views:number}>;
+    topArticles: Array<{slug:string;views:number}>;
+    sources: Breakdown[]; countries: Breakdown[]; devices: Breakdown[];
+    dailyViews: Array<{date:string;views:number}>;
+  };
+  const [days,setDays]=useState(30);
+  const [data,setData]=useState<AnalyticsData>();
   const [error,setError]=useState(''),[loading,setLoading]=useState(true);
-  const refresh=useCallback(()=>jsonRequest('/api/analytics').then(setData).catch(e=>setError(feedbackError(e))).finally(()=>setLoading(false)),[]);
+  const refresh=useCallback(()=>{setLoading(true);setError('');return jsonRequest(`/api/analytics?days=${days}`).then(setData).catch(e=>setError(feedbackError(e))).finally(()=>setLoading(false));},[days]);
   useEffect(()=>{void refresh();},[refresh]);
+  const sourceNames:Record<string,string>={direct:'Terus / tiada rujukan',facebook:'Facebook',instagram:'Instagram',whatsapp:'WhatsApp',google:'Google',bing:'Bing',youtube:'YouTube',x:'X / Twitter',other:'Laman lain',unknown:'Belum direkodkan'};
+  const countryNames:Record<string,string>={MY:'Malaysia',SG:'Singapura',ID:'Indonesia',BN:'Brunei',TH:'Thailand',US:'Amerika Syarikat',GB:'United Kingdom'};
+  const deviceNames:Record<string,string>={mobile:'Telefon',tablet:'Tablet',desktop:'Komputer',unknown:'Tidak diketahui'};
+  const maxDaily=Math.max(1,...(data?.dailyViews??[]).map(d=>d.views));
+  const breakdown=(items:Breakdown[],key:'source'|'country'|'device',names:Record<string,string>)=><div className="admin-panel-list">{items.length?items.map((item)=>{const label=String(item[key]??'unknown');const pct=data?.pageViews?Math.round(item.views/data.pageViews*100):0;return <div className="mini-message" key={label}><strong>{names[label]??label}</strong><span>{item.views.toLocaleString('ms-MY')} paparan · {pct}%</span></div>}):<p className="admin-empty-small">Belum ada data untuk tempoh ini.</p>}</div>;
   return <div className="admin-module-stack">
-    <section className="admin-panel"><div className="admin-panel-head"><div><h2>Prestasi pembaca</h2><p>30 hari terkini · berdasarkan paparan halaman yang direkodkan tanpa nama atau alamat IP.</p></div><button className="button admin-secondary-button" onClick={()=>void refresh()}>Muat semula</button></div>
-      {loading?<p>Memuatkan statistik…</p>:data?<><div className="admin-stat-grid"><div className="admin-stat-card green"><div><span>Paparan halaman</span><strong>{data.pageViews.toLocaleString('ms-MY')}</strong><small>Rekod 30 hari</small></div></div><div className="admin-stat-card slate"><div><span>Paparan artikel</span><strong>{data.articleViews.toLocaleString('ms-MY')}</strong><small>Halaman artikel</small></div></div><div className="admin-stat-card gold"><div><span>Perkongsian</span><strong>{data.shares.toLocaleString('ms-MY')}</strong><small>Event yang direkodkan</small></div></div></div>
-      <div className="overview-secondary-grid"><section className="admin-panel"><h3>Halaman paling banyak dibaca</h3>{data.topPages.map(p=><div className="mini-message" key={p.path}><strong>{p.path}</strong><span>{p.views} paparan</span></div>)}{!data.topPages.length&&<p className="admin-empty-small">Belum ada data bacaan.</p>}</section><section className="admin-panel"><h3>Artikel paling popular</h3>{data.topArticles.map(a=><div className="mini-message" key={a.slug}><strong>{a.slug}</strong><span>{a.views} paparan artikel</span></div>)}{!data.topArticles.length&&<p className="admin-empty-small">Belum ada data artikel.</p>}</section></div>
-      <section className="admin-panel"><h3>Trend paparan harian</h3>{data.dailyViews.map(d=><div className="mini-message" key={d.date}><strong>{d.date}</strong><span>{d.views} paparan</span></div>)}</section></>:null}
+    <section className="admin-panel">
+      <div className="admin-panel-head"><div><h2>Prestasi pembaca BBK</h2><p>Statistik bacaan portal, sumber trafik dan profil umum pembaca. Tiada nama atau alamat IP disimpan.</p></div>
+        <div className="admin-panel-actions"><select aria-label="Tempoh analitik" value={days} onChange={e=>setDays(Number(e.target.value))}><option value={7}>7 hari</option><option value={30}>30 hari</option><option value={90}>90 hari</option></select><button className="button admin-secondary-button" onClick={()=>void refresh()}>Muat semula</button></div>
+      </div>
+      {loading?<p>Memuatkan statistik…</p>:data?<>
+        <div className="admin-stat-grid">
+          <div className="admin-stat-card green"><div><span>Jumlah paparan</span><strong>{data.pageViews.toLocaleString('ms-MY')}</strong><small>Halaman + artikel</small></div></div>
+          <div className="admin-stat-card slate"><div><span>Pelawat unik (anggaran)</span><strong>{data.uniqueVisitors.toLocaleString('ms-MY')}</strong><small>Pelayar/peranti berbeza</small></div></div>
+          <div className="admin-stat-card gold"><div><span>Paparan artikel</span><strong>{data.articleViews.toLocaleString('ms-MY')}</strong><small>Artikel berita</small></div></div>
+          <div className="admin-stat-card slate"><div><span>Perkongsian direkodkan</span><strong>{data.shares.toLocaleString('ms-MY')}</strong><small>Event perkongsian</small></div></div>
+        </div>
+        {data.truncated&&<p className="form-inline-error" role="status">Data mencapai had bacaan 20,000 rekod. Angka mungkin lebih rendah daripada jumlah sebenar.</p>}
+        <div className="overview-secondary-grid">
+          <section className="admin-panel"><h3>Sumber trafik</h3>{breakdown(data.sources,'source',sourceNames)}</section>
+          <section className="admin-panel"><h3>Lokasi pembaca mengikut negara</h3>{breakdown(data.countries,'country',countryNames)}</section>
+          <section className="admin-panel"><h3>Jenis peranti</h3>{breakdown(data.devices,'device',deviceNames)}</section>
+          <section className="admin-panel"><h3>Artikel paling popular</h3>{data.topArticles.length?data.topArticles.map(a=><div className="mini-message" key={a.slug}><strong>{a.slug}</strong><span>{a.views.toLocaleString('ms-MY')} paparan artikel</span></div>):<p className="admin-empty-small">Belum ada data artikel.</p>}</section>
+        </div>
+        <section className="admin-panel"><h3>Halaman paling banyak dibaca</h3>{data.topPages.length?data.topPages.map(p=><div className="mini-message" key={p.path}><strong>{p.path}</strong><span>{p.views.toLocaleString('ms-MY')} paparan</span></div>):<p className="admin-empty-small">Belum ada data halaman.</p>}</section>
+        <section className="admin-panel"><h3>Trend paparan harian</h3><p className="admin-muted">Mengikut tarikh UTC; jumlah termasuk paparan halaman dan artikel.</p>
+          <div className="analytics-daily-bars">{data.dailyViews.map(d=><div className="analytics-daily-row" key={d.date}><span>{d.date}</span><div className="analytics-daily-track"><i style={{width:`${Math.max(2,d.views/maxDaily*100)}%`}} /></div><strong>{d.views.toLocaleString('ms-MY')}</strong></div>)}</div>
+        </section>
+      </>:null}
       {error&&<p className="form-inline-error" role="alert">{error}</p>}
+      <p className="admin-muted">Nota: pelawat unik ialah anggaran berdasarkan ID rawak dalam pelayar. Ia bukan bilangan manusia yang disahkan. Data lama sebelum naik taraf mungkin tidak mempunyai sumber, negara atau jenis peranti.</p>
     </section>
   </div>;
 }

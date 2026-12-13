@@ -29,7 +29,8 @@ export function AnalyticsTracker() {
       pagePath: pathname.slice(0, 500),
       articleSlug,
       sessionId,
-      platform: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'mobile' : 'desktop',
+      referrer: document.referrer.slice(0, 1000),
+      utmSource: new URLSearchParams(window.location.search).get('utm_source')?.slice(0, 100) ?? null,
     };
     void fetch('/api/analytics', {
       method: 'POST',
