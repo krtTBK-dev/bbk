@@ -50,7 +50,7 @@ jobs:
           npm audit --json > "$RUNNER_TEMP/bbk-npm-audit.json"
           audit_status=$?
           set -e
-          node - "$RUNNER_TEMP/bbk-npm-audit.json" <<'NODE'
+          AUDIT_EXIT_CODE="$audit_status" node - "$RUNNER_TEMP/bbk-npm-audit.json" <<'NODE'
           const fs = require('node:fs');
           const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
           const vulns = report.vulnerabilities ?? {};
@@ -64,7 +64,7 @@ jobs:
               fixAvailable: item.fixAvailable
             }) + '\\n');
           }
-          process.stdout.write(JSON.stringify({ metadata: report.metadata?.vulnerabilities ?? null, auditExitCode: ${audit_status} }) + '\\n');
+          process.stdout.write(JSON.stringify({ metadata: report.metadata?.vulnerabilities ?? null, auditExitCode: Number(process.env.AUDIT_EXIT_CODE) }) + '\\n');
           NODE
       - name: TypeScript validation
         run: npm run typecheck
