@@ -34,7 +34,22 @@ test('production masthead displays the approved publication name and slogan', as
   expect(response?.status()).toBe(200);
 
   await expect(page).toHaveTitle('Buletin Bukit Kepayang');
-  await expect(page.locator('.masthead .wordmark-title')).toHaveText('BULETIN BUKIT KEPAYANG');
+  const wordmark = page.locator('.masthead .wordmark-title');
+  await expect(wordmark).toHaveText('BULETIN BUKIT KEPAYANG');
+  await expect(wordmark).toHaveAttribute('aria-label', 'BULETIN BUKIT KEPAYANG');
+  await expect(wordmark.locator('.wordmark-initial')).toHaveCount(3);
+  await expect(wordmark.locator('.wordmark-rest')).toHaveText(['ULETIN', 'UKIT', 'EPAYANG']);
+  await expect(wordmark.locator('.wordmark-initial').nth(0)).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await expect(wordmark.locator('.wordmark-initial').nth(0)).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(wordmark.locator('.wordmark-initial').nth(1)).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await expect(wordmark.locator('.wordmark-initial').nth(2)).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await expect(wordmark.locator('.wordmark-rest').first()).toHaveCSS('color', 'rgb(1, 48, 30)');
+  await expect(wordmark).toHaveCSS('white-space', 'nowrap');
+  const titleMetrics = await wordmark.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { height: element.getBoundingClientRect().height, fontSize: Number.parseFloat(style.fontSize) };
+  });
+  expect(titleMetrics.height).toBeLessThanOrEqual(titleMetrics.fontSize * 1.3);
   await expect(page.locator('.masthead .wordmark-slogan')).toContainText(
     'Aspirasi Kita, Cerita Kita, Komuniti Kita.',
   );

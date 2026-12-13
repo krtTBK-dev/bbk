@@ -4157,3 +4157,55 @@ input, select, textarea { font: inherit; color: inherit; }
   .article-editor-actions { flex-direction:column; align-items:stretch; }
   .article-editor-actions button { width:100%; }
 }
+
+
+/* ==========================================================================
+   WORDMARK MASTHEAD — tiga huruf pangkal dalam kotak hitam BBK.
+   Skop sengaja dihadkan kepada teks tajuk dalam masthead sahaja.
+   ========================================================================== */
+.masthead .wordmark-title {
+  display: block;
+  max-width: none;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.08;
+}
+.masthead .wordmark-word {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.masthead .wordmark-initial {
+  display: inline-flex;
+  flex: 0 0 1.08em;
+  width: 1.08em;
+  height: 1.08em;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  box-shadow: none;
+  background: #000000;
+  color: #FFFFFF;
+  font-family: inherit;
+  font-size: 1em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+.masthead .wordmark-rest {
+  display: inline-block;
+  margin: 0;
+  padding: 0;
+  color: #01301E;
+  font: inherit;
+  line-height: 1;
+  letter-spacing: inherit;
+  text-transform: uppercase;
+}
