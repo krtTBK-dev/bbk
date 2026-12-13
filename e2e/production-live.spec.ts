@@ -1,0 +1,109 @@
+import { test, expect } from '@playwright/test';
+import { publicFallbackArticles } from '../lib/public-fallback';
+
+const publicRoutes = [
+  '/',
+  '/carian',
+  '/arkib',
+  '/galeri',
+  '/kalendar',
+  '/kategori/berita-komuniti',
+  '/tentang-kami',
+  '/aduan',
+  '/hubungi-editor',
+  '/laporan-khas',
+  '/polisi-editorial',
+  '/polisi-privasi',
+];
+
+test('production public routes return successfully without browser runtime errors', async ({ page }) => {
+  const runtimeErrors: string[] = [];
+  page.on('pageerror', (error) => runtimeErrors.push(error.message));
+
+  for (const route of publicRoutes) {
+    const response = await page.goto(route);
+    expect(response?.status(), `${route} should return HTTP 200`).toBe(200);
+    await expect(page.locator('body')).not.toContainText('Application error');
+  }
+
+  expect(runtimeErrors).toEqual([]);
+});
+
+test('production masthead displays the approved publication name and slogan', async ({ page }) => {
+  const response = await page.goto('/');
+  expect(response?.status()).toBe(200);
+
+  await expect(page).toHaveTitle('Buletin Bukit Kepayang');
+  await expect(page.locator('.masthead .wordmark-title')).toHaveText('BULETIN BUKIT KEPAYANG');
+  await expect(page.locator('.masthead .wordmark-slogan')).toContainText(
+    'Aspirasi Kita, Cerita Kita, Komuniti Kita.',
+  );
+  await expect(page.locator('meta[property="og:site_name"]')).toHaveAttribute(
+    'content',
+    'Buletin Bukit Kepayang',
+  );
+});
+
+test('all 14 published articles render their title and load a real hero image', async ({ page }) => {
+  expect(publicFallbackArticles).toHaveLength(14);
+
+  for (const article of publicFallbackArticles) {
+    const response = await page.goto(`/berita/${article.slug}`);
+    expect(response?.status(), `Article ${article.slug} should return HTTP 200`).toBe(200);
+    await expect(page.getByRole('heading', { level: 1, name: article.title })).toBeVisible();
+
+    const hero = page.locator('.article-hero img');
+    await expect(hero).toBeVisible();
+    await expect.poll(
+      () => hero.evaluate((element) => (element as HTMLImageElement).naturalWidth),
+      { message: `Hero image for ${article.slug} should load` },
+    ).toBeGreaterThan(0);
+  }
+});
+
+test('public APIs return valid published content and do not expose the editorial inbox', async ({ request }) => {
+  const articlesResponse = await request.get('/api/editorial/articles');
+  expect(articlesResponse.status()).toBe(200);
+  const articlesPayload = await articlesResponse.json();
+  expect(Array.isArray(articlesPayload.articles)).toBeTruthy();
+  expect(articlesPayload.articles).toHaveLength(14);
+
+  const homepageResponse = await request.get('/api/public/homepage-layout');
+  expect(homepageResponse.status()).toBe(200);
+  const homepagePayload = await homepageResponse.json();
+  expect(Array.isArray(homepagePayload.layout?.sections)).toBeTruthy();
+
+  const calendarResponse = await request.get('/api/public/calendar');
+  expect(calendarResponse.status()).toBe(200);
+  expect(Array.isArray((await calendarResponse.json()).events)).toBeTruthy();
+
+  const identityResponse = await request.get('/api/public/site-identity');
+  expect(identityResponse.status()).toBe(200);
+
+  const inboxResponse = await request.get('/api/editorial/inbox');
+  expect([401, 403]).toContain(inboxResponse.status());
+});
+
+test('production mobile pages fit a 375px viewport and the navigation drawer works', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+
+  for (const route of ['/', '/galeri', '/kalendar', '/kategori/berita-komuniti', '/tentang-kami']) {
+    const response = await page.goto(route);
+    expect(response?.status(), `${route} should return HTTP 200 on mobile`).toBe(200);
+
+    const widths = await page.evaluate(() => ({
+      document: document.documentElement.scrollWidth,
+      viewport: document.documentElement.clientWidth,
+    }));
+    expect(widths.document, `${route} should not overflow horizontally`).toBeLessThanOrEqual(widths.viewport + 1);
+  }
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Buka menu' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Menu navigasi' });
+  await expect(drawer).toBeVisible();
+  await drawer.locator('.drawer-nav').getByRole('link', { name: 'Berita Komuniti' }).click();
+  await expect(page).toHaveURL(/\\/kategori\\/berita-komuniti$/);
+  await expect(drawer).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');
+});
