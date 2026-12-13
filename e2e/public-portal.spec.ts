@@ -22,6 +22,20 @@ test('successful empty Supabase responses replace the snapshot, including catego
   await expect(page.getByRole('heading', { name: 'Laporan ini belum diterbitkan.' })).toBeVisible();
 });
 
+test('normal backend verification is not shown as a diagnostic to public readers', async ({ page }) => {
+  test.skip(process.env.BBK_E2E_MOCK_BACKEND !== '1', 'Run this case with BBK_E2E_MOCK_BACKEND=1.');
+  await page.route('**/api/editorial/articles', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.fulfill({ json: { articles: [] } });
+  });
+  await page.route('**/api/editorial/site-content', (route) => route.fulfill({ json: { settings: initialNewsroomState.settings, announcements: [] } }));
+  await page.route('**/api/editorial/categories', (route) => route.fulfill({ json: { categories: [] } }));
+  await page.goto('/');
+  await expect(page.locator('.page-loading')).toBeVisible();
+  await expect(page.locator('.public-source-status')).toHaveCount(0);
+  await expect(page.getByText('Menyediakan muka akhbar…')).toHaveCount(0);
+});
+
 test('configured backend failure hides snapshots and recovers on retry', async ({ page }) => {
   test.skip(process.env.BBK_E2E_MOCK_BACKEND !== '1', 'Run this case with BBK_E2E_MOCK_BACKEND=1.');
   let articleAttempts = 0;
@@ -43,7 +57,8 @@ test('configured backend failure hides snapshots and recovers on retry', async (
   await page.route('**/api/editorial/categories', (route) => route.fulfill({ json: { categories: [] } }));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toBeVisible();
-  await expect(page.locator('.public-source-status')).toContainText('Backend Supabase tidak tersedia');
+  await expect(page.locator('.public-source-status')).toContainText('Sebahagian kandungan portal belum dapat dimuatkan');
+  await expect(page.locator('.public-source-status')).not.toContainText(/Supabase|Backend/i);
   await expect(page.locator('.main-nav').getByRole('link', { name: 'Ekonomi' })).toHaveCount(1);
   await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: 'Cuba semula' }).click();
@@ -64,8 +79,8 @@ test('slow configured backend is aborted at the initial fetch deadline', async (
   await page.route('**/api/editorial/site-content', (route) => route.fulfill({ json: { settings: initialNewsroomState.settings, announcements: [] } }));
   await page.route('**/api/editorial/categories', (route) => route.fulfill({ json: { categories: [] } }));
   await page.goto('/');
-  await expect(page.locator('.public-source-status')).toContainText('Backend Supabase tidak tersedia', { timeout: EDITORIAL_INITIAL_FETCH_TIMEOUT_MS + 5_000 });
-  await expect(page.locator('.public-source-status')).toContainText(`tidak memberi respons dalam ${Math.ceil(EDITORIAL_INITIAL_FETCH_TIMEOUT_MS / 1_000)} saat`);
+  await expect(page.locator('.public-source-status')).toContainText('Sebahagian kandungan portal belum dapat dimuatkan', { timeout: EDITORIAL_INITIAL_FETCH_TIMEOUT_MS + 5_000 });
+  await expect(page.locator('.public-source-status')).not.toContainText(/Supabase|Backend|tidak memberi respons/i);
   await expect(page.getByRole('heading', { name: 'Edisi pertama sedang disediakan.' })).toBeVisible();
   await expect(page.getByText('Bukit Kepayang: khazanah hijau di tengah pembangunan', { exact: false })).toHaveCount(0);
 });

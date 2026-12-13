@@ -5,7 +5,7 @@ import { ArrowUpRight, Mail } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
 
 export function SiteFooter() {
-  const { settings, bureaus, categories } = useNewsroom();
+  const { settings, categories } = useNewsroom();
   const activeCategories = categories.filter((category) => category.active !== false);
   return (
     <footer className="site-footer">
@@ -121,8 +121,7 @@ export function SiteFooter() {
           </Link>
           <div className="footer-publisher-text"><span className="eyebrow">TENTANG PENERBIT</span><strong>Kawasan Rukun Tetangga Taman Bukit Kepayang</strong></div>
         </div>
-        <p>Lapan biro KRT menjadi sumber liputan komuniti. Setiap laporan tertakluk pada semakan dan kelulusan akhir editor.</p>
-        <span className="verification-note">{settings.organizationVerified ? 'Maklumat organisasi telah disahkan admin' : `${bureaus.length} biro · Maklumat organisasi belum disahkan`}</span>
+        <p>Liputan komuniti disusun mengikut bidang kehidupan setempat. Setiap laporan tertakluk pada semakan dan kelulusan akhir editor.</p>
       </div>
       <div className="footer-bottom">
         <div className="container"><span>© {new Date().getFullYear()} Buletin Bukit Kepayang</span><span>BBK — Media Rasmi KRT Taman Bukit Kepayang</span><span className="build-stamp" title="Penanda versi: jika teks ini menunjukkan versi lama, pelayar anda memaparkan cache lama.">Edisi v51 · 4 rencana + 10 laporan KRT</span></div>

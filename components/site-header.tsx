@@ -34,7 +34,7 @@ export function SiteHeader() {
    */
   const isHomePage = pathname === '/' || pathname === '';
   const router = useRouter();
-  const { announcements, publishedArticles, settings, categories, backendAvailability, publicContentSource, storageError, retryBackend } = useNewsroom();
+  const { announcements, publishedArticles, settings, categories, backendAvailability, retryBackend } = useNewsroom();
   // Keep public taxonomy navigation usable while a configured backend is loading
   // or unavailable. A successful empty Supabase response stays authoritative.
   const navigationCategories = backendAvailability === 'ready' || categories.length > 0 ? categories : fallbackCategories;
@@ -54,13 +54,10 @@ export function SiteHeader() {
   const activeAnnouncements = announcements.filter((item) => item.active);
   const safeSettings = settings;
   const currentAnnouncement = activeAnnouncements[announcementIndex % Math.max(activeAnnouncements.length, 1)];
-  const publicStatusMessage = backendAvailability === 'ready' ? null
-    : backendAvailability === 'loading' ? 'Menyemak kandungan Supabase. Kandungan setempat tidak dipaparkan sementara backend sedang disahkan.'
-      : backendAvailability === 'disabled' ? 'Backend Supabase belum dikonfigurasi. Paparan snapshot awam baca sahaja digunakan; pengurusan artikel dan media memerlukan backend.'
-        : publicContentSource === 'supabase' ? 'Backend tidak tersedia. Kandungan Supabase terakhir yang berjaya dimuatkan dikekalkan; perubahan mungkin tertangguh.'
-          : storageError
-            ? `Backend Supabase tidak tersedia. ${storageError}`
-            : 'Backend Supabase tidak tersedia. Tiada kandungan editorial setempat dipaparkan sehingga sambungan backend pulih.';
+  // Pemeriksaan awal ialah kerja latar, bukan mesej untuk pembaca.
+  const publicStatusMessage = backendAvailability === 'unavailable'
+    ? 'Sebahagian kandungan portal belum dapat dimuatkan. Cuba semula sebentar lagi.'
+    : null;
   const results = query.trim().length > 1 ? publishedArticles.filter((article) => `${article.title} ${article.summary}`.toLowerCase().includes(query.toLowerCase())).slice(0, 5) : [];
 
   useEffect(() => {
