@@ -1,0 +1,49 @@
+name: BBK security and production read verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/bbk-security-verification.yml'
+      - 'components/auth/mfa-flow.tsx'
+      - 'lib/supabase/editor.ts'
+      - 'lib/supabase/editorial-api-auth.ts'
+      - 'lib/security/pwned-password.ts'
+      - 'app/auth/actions.ts'
+      - 'scripts/test-auth-security.mjs'
+      - 'scripts/test-production-load.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-security-verification
+  cancel-in-progress: false
+
+jobs:
+  security-and-read-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout reviewed main commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: TypeScript validation
+        run: npm run typecheck
+      - name: MFA and compromised-password regression tests
+        run: npm run test:auth-security
+      - name: Bounded anonymous production concurrency smoke
+        env:
+          BBK_PRODUCTION_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+        run: npm run test:production:load
