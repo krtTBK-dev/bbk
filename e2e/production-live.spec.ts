@@ -103,7 +103,7 @@ test('production mobile pages fit a 375px viewport and the navigation drawer wor
   const drawer = page.getByRole('dialog', { name: 'Menu navigasi' });
   await expect(drawer).toBeVisible();
   await drawer.locator('.drawer-nav').getByRole('link', { name: 'Berita Komuniti' }).click();
-  await expect(page).toHaveURL(/\\/kategori\\/berita-komuniti$/);
+  await expect(page).toHaveURL(/\/kategori\/berita-komuniti$/);
   await expect(drawer).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('');
 });
