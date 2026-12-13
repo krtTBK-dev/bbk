@@ -259,6 +259,8 @@ export interface ArticleInput {
   category: string;
   bureauId?: string;
   heroImage: string;
+  /** Additional gallery image URLs, in public display order. */
+  additionalImages?: string[];
   imageCredit: string;
   coverageDate: string;
   sources: string;
