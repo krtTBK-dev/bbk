@@ -36,20 +36,9 @@ test('production masthead displays the approved publication name and slogan', as
   await expect(page).toHaveTitle('Buletin Bukit Kepayang');
   const wordmark = page.locator('.masthead .wordmark-title');
   await expect(wordmark).toHaveText('BULETIN BUKIT KEPAYANG');
-  await expect(wordmark).toHaveAttribute('aria-label', 'BULETIN BUKIT KEPAYANG');
-  await expect(wordmark.locator('.wordmark-initial')).toHaveCount(3);
-  await expect(wordmark.locator('.wordmark-rest')).toHaveText(['ULETIN', 'UKIT', 'EPAYANG']);
-  await expect(wordmark.locator('.wordmark-initial').nth(0)).toHaveCSS('background-color', 'rgb(0, 0, 0)');
-  await expect(wordmark.locator('.wordmark-initial').nth(0)).toHaveCSS('color', 'rgb(255, 255, 255)');
-  await expect(wordmark.locator('.wordmark-initial').nth(1)).toHaveCSS('background-color', 'rgb(0, 0, 0)');
-  await expect(wordmark.locator('.wordmark-initial').nth(2)).toHaveCSS('background-color', 'rgb(0, 0, 0)');
-  await expect(wordmark.locator('.wordmark-rest').first()).toHaveCSS('color', 'rgb(1, 48, 30)');
-  await expect(wordmark).toHaveCSS('white-space', 'nowrap');
-  const titleMetrics = await wordmark.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { height: element.getBoundingClientRect().height, fontSize: Number.parseFloat(style.fontSize) };
-  });
-  expect(titleMetrics.height).toBeLessThanOrEqual(titleMetrics.fontSize * 1.3);
+  await expect(wordmark.locator('.wordmark-initial')).toHaveCount(0);
+  await expect(wordmark.locator('.wordmark-rest')).toHaveCount(0);
+  await expect(wordmark).toHaveCSS('color', 'rgb(1, 48, 30)');
   await expect(page.locator('.masthead .wordmark-slogan')).toContainText(
     'Aspirasi Kita, Cerita Kita, Komuniti Kita.',
   );
@@ -114,31 +103,22 @@ test('production mobile pages fit a 375px viewport and the navigation drawer wor
 
     if (route === '/') {
       const masthead = page.locator('.masthead .wordmark-title');
+      await expect(masthead).toBeVisible();
       await expect(masthead).toHaveText('BULETIN BUKIT KEPAYANG');
-      await expect(masthead.locator('.wordmark-initial')).toHaveCount(3);
-      await expect(masthead.locator('.wordmark-rest')).toHaveText(['ULETIN', 'UKIT', 'EPAYANG']);
+      await expect(masthead.locator('.wordmark-initial')).toHaveCount(0);
       const metrics = await masthead.evaluate((element) => {
-        const title = element.getBoundingClientRect();
-        const words = Array.from(element.querySelectorAll('.wordmark-word')).map((word) => {
-          const rect = word.getBoundingClientRect();
-          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-        });
+        const rect = element.getBoundingClientRect();
         return {
-          title: { left: title.left, right: title.right, top: title.top, bottom: title.bottom },
-          words,
+          left: rect.left,
+          right: rect.right,
           viewport: document.documentElement.clientWidth,
-          text: element.textContent?.replace(/\s+/g, ' ').trim(),
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
         };
       });
-      expect(metrics.text).toBe('BULETIN BUKIT KEPAYANG');
-      expect(metrics.title.left).toBeGreaterThanOrEqual(0);
-      expect(metrics.title.right).toBeLessThanOrEqual(metrics.viewport + 1);
-      expect(metrics.words).toHaveLength(3);
-      for (const word of metrics.words) {
-        expect(word.left).toBeGreaterThanOrEqual(0);
-        expect(word.right).toBeLessThanOrEqual(metrics.viewport + 1);
-        expect(word.bottom).toBeGreaterThan(word.top);
-      }
+      expect(metrics.left).toBeGreaterThanOrEqual(0);
+      expect(metrics.right).toBeLessThanOrEqual(metrics.viewport + 1);
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
     }
   }
 

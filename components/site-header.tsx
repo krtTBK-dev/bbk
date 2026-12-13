@@ -162,11 +162,7 @@ export function SiteHeader() {
             )}
             {idCfg.logo.visible && <span className="masthead-divider" aria-hidden="true" />}
             <span className="wordmark" style={{ alignItems: idCfg.masthead.align === 'center' ? 'center' : 'flex-start' }}>
-              <span className="wordmark-title" aria-label="BULETIN BUKIT KEPAYANG">
-                <span className="wordmark-word"><span className="wordmark-initial" aria-hidden="true">B</span><span className="wordmark-rest">ULETIN</span></span>{' '}
-                <span className="wordmark-word"><span className="wordmark-initial" aria-hidden="true">B</span><span className="wordmark-rest">UKIT</span></span>{' '}
-                <span className="wordmark-word"><span className="wordmark-initial" aria-hidden="true">K</span><span className="wordmark-rest">EPAYANG</span></span>
-              </span>
+              <span className="wordmark-title">BULETIN BUKIT KEPAYANG</span>
               {idCfg.slogan.visible && (
                 <span className="wordmark-slogan">
                   <i aria-hidden="true" />
