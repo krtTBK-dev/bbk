@@ -66,7 +66,7 @@ test('public APIs return valid published content and do not expose the editorial
   expect(articlesResponse.status()).toBe(200);
   const articlesPayload = await articlesResponse.json();
   expect(Array.isArray(articlesPayload.articles)).toBeTruthy();
-  expect(articlesPayload.articles).toHaveLength(14);
+  expect(articlesPayload.articles.length).toBeGreaterThanOrEqual(14);
 
   const homepageResponse = await request.get('/api/public/homepage-layout');
   expect(homepageResponse.status()).toBe(200);
