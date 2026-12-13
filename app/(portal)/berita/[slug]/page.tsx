@@ -7,6 +7,8 @@ import { publicFallbackArticles } from '@/lib/public-fallback';
 interface PageProps { params: Promise<{ slug: string }> }
 export const dynamic = 'force-dynamic';
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+
 async function getPublicArticle(slug: string): Promise<Article | null> {
   if (!supabaseConfigured()) return null;
   try {
@@ -42,16 +44,18 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     description: 'Laporan komuniti Buletin Bukit Kepayang.',
     robots: { index: false, follow: false },
   };
+  const articleImageUrl = new URL(article.heroImage, siteUrl).toString();
   return {
     title: article.title,
     description: article.summary,
     alternates: { canonical: `/berita/${article.slug}` },
     openGraph: {
-      type: 'article', title: article.title, description: article.summary, url: `/berita/${article.slug}`,
+      type: 'article', locale: 'ms_MY', siteName: 'Buletin Bukit Kepayang',
+      title: article.title, description: article.summary, url: `/berita/${article.slug}`,
       publishedTime: article.publishedAt, modifiedTime: article.updatedAt, authors: [article.reporterName],
-      images: [{ url: article.heroImage, alt: article.title }],
+      images: [{ url: articleImageUrl, alt: article.title }],
     },
-    twitter: { card: 'summary_large_image', title: article.title, description: article.summary, images: [article.heroImage] },
+    twitter: { card: 'summary_large_image', title: article.title, description: article.summary, images: [articleImageUrl] },
     robots: { index: true, follow: true },
   };
 }
