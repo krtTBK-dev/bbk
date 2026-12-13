@@ -1,4 +1,5 @@
 name: BBK editorial production deploy
+# BBK-PRODUCTION-DEPLOY: deploy approved main revision after the selected masthead slogan update.
 
 on:
   push:
