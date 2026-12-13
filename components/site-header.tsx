@@ -169,7 +169,7 @@ export function SiteHeader() {
               {idCfg.slogan.visible && (
                 <span className="wordmark-slogan">
                   <i aria-hidden="true" />
-                  <em>Berita Kita. Cerita Kita. Komuniti Kita.</em>
+                  <em>Aspirasi Kita. Cerita Kita. Komuniti Kita.</em>
                   <i aria-hidden="true" />
                 </span>
               )}
