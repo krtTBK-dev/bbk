@@ -11,7 +11,7 @@ const siteShareImage = '/brand/bbk-official-masthead.jpg';
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: { default: 'Buletin Bukit Kepayang', template: '%s | Buletin Bukit Kepayang' },
-  description: 'Buletin digital komuniti Taman Bukit Kepayang, diterbitkan oleh BBK — Media Rasmi KRT Taman Bukit Kepayang. Aspirasi Kita. Cerita Kita. Komuniti Kita.',
+  description: 'Buletin digital komuniti Taman Bukit Kepayang, diterbitkan oleh BBK — Media Rasmi KRT Taman Bukit Kepayang. Aspirasi Kita, Cerita Kita, Komuniti Kita.',
   applicationName: 'Buletin Bukit Kepayang',
   keywords: ['Bukit Kepayang', 'Seremban', 'KRT', 'berita komuniti', 'Negeri Sembilan'],
   openGraph: {
