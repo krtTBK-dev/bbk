@@ -2,6 +2,7 @@
 
 import { redirect } from 'next/navigation';
 import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
+import { isPwnedPassword } from '@/lib/security/pwned-password';
 
 export async function signInAction(formData: FormData) {
   const email = String(formData.get('email') ?? '').trim().toLowerCase();
@@ -22,6 +23,15 @@ export async function signInAction(formData: FormData) {
       else if (['chief_editor', 'assistant_chief_editor'].includes(role?.role ?? '') && role?.status === 'active') destination = '/admin';
       else if (!role && typeof data.user.user_metadata?.bbk_invitation_id === 'string') destination = '/onboarding';
       else failure = 'unauthorized';
+
+      if (!failure && destination !== '/onboarding') {
+        const { data: factors, error: factorError } = await supabase.auth.mfa.listFactors();
+        if (factorError) failure = 'unavailable';
+        else {
+          const hasVerifiedTotp = (factors?.totp ?? []).some((factor) => factor.status === 'verified');
+          destination = `/mfa/${hasVerifiedTotp ? 'verify' : 'setup'}?next=${encodeURIComponent(destination)}`;
+        }
+      }
     } else failure = 'unavailable';
   } catch {
     failure = 'unavailable';
@@ -53,10 +63,10 @@ export async function requestPasswordRecovery(formData: FormData) {
 export async function updatePasswordAction(formData: FormData) {
   const password = String(formData.get('password') ?? '');
   const confirm = String(formData.get('confirm') ?? '');
-  if (password.length < 12 || password !== confirm) redirect('/reset-password?error=password');
+  if (password.length < 16 || password !== confirm) redirect('/reset-password?error=password');
   if (!supabaseConfigured()) redirect('/login?error=configuration');
 
-  let failure: 'unauthorized' | 'update' | 'unavailable' | undefined;
+  let failure: 'unauthorized' | 'update' | 'unavailable' | 'compromised' | 'security-check' | undefined;
   let destination = '/admin';
   try {
     const supabase = await createSupabaseServerClient();
@@ -69,6 +79,12 @@ export async function updatePasswordAction(formData: FormData) {
       else if (['chief_editor', 'assistant_chief_editor'].includes(role?.role ?? '') && role?.status === 'active') destination = '/admin';
       else if (!role && typeof user.user_metadata?.bbk_invitation_id === 'string') destination = '/onboarding';
       else failure = 'unauthorized';
+      if (!failure) {
+        let compromised: boolean;
+        try { compromised = await isPwnedPassword(password); }
+        catch { failure = 'security-check'; compromised = false; }
+        if (compromised) failure = 'compromised';
+      }
       if (!failure) {
         const { error } = await supabase.auth.updateUser({ password });
         if (error) failure = 'update';
