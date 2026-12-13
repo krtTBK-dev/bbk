@@ -4209,3 +4209,50 @@ input, select, textarea { font: inherit; color: inherit; }
   letter-spacing: inherit;
   text-transform: uppercase;
 }
+
+
+/* ==========================================================================
+   WORDMARK RESPONSIF — pastikan KEPAYANG sentiasa kelihatan.
+   Desktop luas kekal sebaris; apabila ruang mendatar terhad, hanya ruang
+   antara perkataan boleh membalut. Tiada perubahan pada logo/navigasi.
+   ========================================================================== */
+@media (max-width: 1200px) {
+  .masthead .wordmark-title {
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .masthead .wordmark-word {
+    display: inline-flex;
+    white-space: nowrap;
+    break-inside: avoid;
+  }
+}
+@media (max-width: 900px) {
+  .masthead .wordmark-title {
+    font-size: clamp(.68rem, 2.5vw, 1.05rem);
+    line-height: 1.12;
+    letter-spacing: -.025em;
+  }
+  .masthead .wordmark-initial {
+    flex-basis: 1.08em;
+    width: 1.08em;
+    height: 1.08em;
+  }
+}
+@media (max-width: 620px) {
+  .masthead .wordmark-title {
+    font-size: clamp(.66rem, 3.15vw, .92rem);
+    line-height: 1.16;
+  }
+  .masthead .wordmark {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .masthead .wordmark-slogan {
+    max-width: 100%;
+  }
+}

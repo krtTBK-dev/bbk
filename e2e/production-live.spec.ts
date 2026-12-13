@@ -111,6 +111,35 @@ test('production mobile pages fit a 375px viewport and the navigation drawer wor
       viewport: document.documentElement.clientWidth,
     }));
     expect(widths.document, `${route} should not overflow horizontally`).toBeLessThanOrEqual(widths.viewport + 1);
+
+    if (route === '/') {
+      const masthead = page.locator('.masthead .wordmark-title');
+      await expect(masthead).toHaveText('BULETIN BUKIT KEPAYANG');
+      await expect(masthead.locator('.wordmark-initial')).toHaveCount(3);
+      await expect(masthead.locator('.wordmark-rest')).toHaveText(['ULETIN', 'UKIT', 'EPAYANG']);
+      const metrics = await masthead.evaluate((element) => {
+        const title = element.getBoundingClientRect();
+        const words = Array.from(element.querySelectorAll('.wordmark-word')).map((word) => {
+          const rect = word.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        });
+        return {
+          title: { left: title.left, right: title.right, top: title.top, bottom: title.bottom },
+          words,
+          viewport: document.documentElement.clientWidth,
+          text: element.textContent?.replace(/\\s+/g, ' ').trim(),
+        };
+      });
+      expect(metrics.text).toBe('B ULETIN B UKIT K EPAYANG');
+      expect(metrics.title.left).toBeGreaterThanOrEqual(0);
+      expect(metrics.title.right).toBeLessThanOrEqual(metrics.viewport + 1);
+      expect(metrics.words).toHaveLength(3);
+      for (const word of metrics.words) {
+        expect(word.left).toBeGreaterThanOrEqual(0);
+        expect(word.right).toBeLessThanOrEqual(metrics.viewport + 1);
+        expect(word.bottom).toBeGreaterThan(word.top);
+      }
+    }
   }
 
   await page.goto('/');
