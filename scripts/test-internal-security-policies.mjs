@@ -17,7 +17,7 @@ for (const table of internalTables) {
 assert.match(policySql, /FOR ALL TO anon, authenticated USING \(false\) WITH CHECK \(false\)/);
 assert.match(policySql, /has_table_privilege\('anon'/);
 assert.match(policySql, /has_table_privilege\('authenticated'/);
-assert.match(policySql, /'service_role'/);
+assert.ok(policySql.includes('service_role bypasses RLS'));
 assert.ok(policySql.includes('bbk_internal_api_deny_postflight'));
 
 const publicInstallWrapper = privateRpcSql.match(/CREATE OR REPLACE FUNCTION public\.bbk_editorial_install_ready\(\)[\s\S]*?\$function\$;/);
