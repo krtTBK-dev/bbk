@@ -52,7 +52,7 @@ assert.match(apiAuthSource, /getVerifiedEditor\(\)/);
 assert.match(apiAuthSource, /status: 403/);
 assert.match(passwordActions, /getVerifiedEditor/);
 assert.match(mfaSource, /supabase\.auth\.mfa\.enroll\(/);
-assert.match(mfaSource, /factors\\?\\.all/, 'unverified factors must be read from listFactors.all');
+assert.ok(mfaSource.includes('factors?.all'), 'unverified factors must be read from listFactors.all');
 assert.match(mfaSource, /supabase\.auth\.mfa\.challenge\(/);
 assert.match(mfaSource, /supabase\.auth\.mfa\.verify\(/);
 assert.match(mfaSource, /assurance\.currentLevel !== 'aal2'/);
