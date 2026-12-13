@@ -4,6 +4,7 @@ import { PGlite } from '@electric-sql/pglite';
 
 const migration = await readFile(new URL('../supabase/production/0001_bbk_editorial_production_baseline.sql', import.meta.url), 'utf8');
 const followUpMigration = await readFile(new URL('../supabase/production/0002_bbk_current_portal_modules.sql', import.meta.url), 'utf8');
+const indexMigration = await readFile(new URL('../supabase/production/0003_bbk_fk_supporting_indexes.sql', import.meta.url), 'utf8');
 assert.match(migration, /md5\(v_function\.prosrc\)<>'23eb07c247315e6487a266866af55de5'/);
 assert.match(migration, /v_trigger\.evtenabled<>'O'/);
 assert.match(migration, /has_function_privilege\('service_role',v_function\.oid,'EXECUTE'\)/);
@@ -74,6 +75,17 @@ try {
   assert.equal(fixtureRole, 'postgres', 'production baseline is applied as the database owner');
   await db.exec(executableMigration);
   await db.exec(followUpMigration);
+  await db.exec(indexMigration);
+
+  for (const [table, index] of [
+    ['editorial_assignments', 'editorial_assignments_created_by_idx'],
+    ['editorial_brand_settings', 'editorial_brand_settings_updated_by_idx'],
+    ['editorial_calendar_events', 'editorial_calendar_events_created_by_idx'],
+  ]) {
+    const result = await db.query('SELECT indexdef FROM pg_catalog.pg_indexes WHERE schemaname = $1 AND tablename = $2 AND indexname = $3', ['public', table, index]);
+    assert.equal(result.rows.length, 1, `production supporting index exists: ${index}`);
+    assert.match(result.rows[0].indexdef, new RegExp(`ON public\\.${table} USING btree \\(created_by|updated_by\\)`));
+  }
 
   const requiredTables = [
     'editorial_roles','editorial_profiles','editorial_invitations','editorial_journalist_slots',
