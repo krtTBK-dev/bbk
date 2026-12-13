@@ -162,6 +162,8 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   const [activeReporterId, setActiveReporterIdState] = useState('reporter-1');
   const mediaRef = useRef(state.media);
   const reviewsRef = useRef(state.reviews);
+  const syncInFlightRef = useRef(false);
+  const syncRunRef = useRef(0);
 
   useEffect(() => { mediaRef.current = state.media; }, [state.media]);
   useEffect(() => { reviewsRef.current = state.reviews; }, [state.reviews]);
@@ -171,7 +173,9 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     let activeController: AbortController | null = null;
     const syncFromBackend = async () => {
-      if (cancelled) return;
+      if (cancelled || syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
+      const syncRun = ++syncRunRef.current;
       const controller = new AbortController();
       activeController = controller;
       try {
@@ -271,6 +275,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         }
       } finally {
         if (activeController === controller) activeController = null;
+        if (syncRunRef.current === syncRun) syncInFlightRef.current = false;
         if (!cancelled) setHydrated(true);
       }
     };
@@ -278,6 +283,8 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
     const timer = window.setInterval(() => { void syncFromBackend(); }, 30_000);
     return () => {
       cancelled = true;
+      syncRunRef.current += 1;
+      syncInFlightRef.current = false;
       window.clearInterval(timer);
       activeController?.abort();
     };
