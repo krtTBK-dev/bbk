@@ -1,5 +1,5 @@
 name: BBK editorial production deploy
-# BBK-PRODUCTION-DEPLOY: deploy approved main revision after the selected masthead slogan update.
+# BBK-PRODUCTION-DEPLOY: redeploy the fully tested current main revision after security remediation and production acceptance.
 
 on:
   push:
