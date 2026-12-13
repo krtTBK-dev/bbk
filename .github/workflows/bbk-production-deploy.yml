@@ -7,6 +7,12 @@ on:
     paths:
       - .github/workflows/bbk-production-deploy.yml
       - app/api/internal/editorial-bootstrap/route.ts
+      - package.json
+      - package-lock.json
+      - scripts/test-auth-security.mjs
+      - scripts/test-internal-security-policies.mjs
+      - scripts/ci/**
+      - supabase/production/**
   workflow_dispatch:
     inputs:
       confirmation:
@@ -77,6 +83,8 @@ jobs:
           test "${#BBK_GMAIL_APPS_SCRIPT_SECRET}" -ge 32
           node -e "const u=new URL(process.env.BBK_GMAIL_APPS_SCRIPT_URL);if(u.protocol!=='https:'||u.hostname!=='script.google.com'||!/^\\/macros\\/s\\/[A-Za-z0-9_-]+\\/exec$/.test(u.pathname)||u.search||u.hash)process.exit(1)"
       - run: npm ci
+      - name: Enforce dependency advisory gate
+        run: npm audit --audit-level=moderate
       # Includes the tracked production FK-supporting-index migration rehearsal.
       - name: Run production code and migration unit gates
         shell: bash
@@ -94,6 +102,8 @@ jobs:
           npm run test:editorial:media-replacement
           npm run test:editorial:runtime-identity
           npm run test:auth-security
+          npm run test:backup:static
+          npm run test:internal-security
       - name: Verify production Supabase schema and seeded public content before deploy
         shell: bash
         run: |
