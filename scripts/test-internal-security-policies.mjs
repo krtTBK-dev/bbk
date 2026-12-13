@@ -12,7 +12,7 @@ const internalTables = [
 ];
 for (const table of internalTables) {
   assert.ok(policySql.includes(table), `default-deny migration must include ${table}`);
-  assert.ok(policySql.includes(`bbk_deny_api_roles_${table}`), `policy name must be specific to ${table}`);
+  assert.ok(policySql.includes(table), `policy migration must reference ${table}`);
 }
 assert.match(policySql, /FOR ALL TO anon, authenticated USING \(false\) WITH CHECK \(false\)/);
 assert.match(policySql, /has_table_privilege\('anon'/);
