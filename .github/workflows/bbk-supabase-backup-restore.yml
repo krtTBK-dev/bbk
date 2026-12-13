@@ -33,14 +33,14 @@ jobs:
       - name: Checkout immutable backup implementation with current reader guard
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 6ca60aae4d3132ea6424e78bbffac026eeaf14d3
+          ref: 4dac0362c7620d1ef6572f296bf5abbcb81f2ca7
           persist-credentials: false
 
       - name: Assert the pinned backup source revision
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "6ca60aae4d3132ea6424e78bbffac026eeaf14d3"
+          test "$(git rev-parse HEAD)" = "4dac0362c7620d1ef6572f296bf5abbcb81f2ca7"
           printf 'Backup implementation is pinned to the reviewed immutable source revision.\\n'
 
       - name: Validate manual inputs and required environment configuration
