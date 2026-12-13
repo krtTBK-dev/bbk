@@ -41,7 +41,8 @@
     "test:editorial:complaint-notification": "node scripts/test-editorial-complaint-notification.mjs",
     "test:storage:backup-policy": "node scripts/test-bbk-storage-backup-policy.mjs",
     "test:auth-security": "node --experimental-strip-types scripts/test-auth-security.mjs",
-    "test:production:load": "node scripts/test-production-load.mjs"
+    "test:production:load": "node scripts/test-production-load.mjs",
+    "test:backup:static": "python3 scripts/ci/test_backup_restore_static.py"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
