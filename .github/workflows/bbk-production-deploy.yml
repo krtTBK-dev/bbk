@@ -1,5 +1,5 @@
 name: BBK editorial production deploy
-# BBK-PRODUCTION-DEPLOY: release article gallery upload (1 hero + up to 10 additional images).
+# BBK-PRODUCTION-DEPLOY: BBK editorial article gallery release.
 
 on:
   push:
