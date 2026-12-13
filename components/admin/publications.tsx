@@ -32,7 +32,7 @@ export function PublicationManager() {
   const [imageBusy, setImageBusy] = useState(false);
   const [imageUploadError, setImageUploadError] = useState('');
   const [imageCreditMode, setImageCreditMode] = useState<'fill' | 'skip'>('fill');
-  const [draftForm, setDraftForm] = useState({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' });
+  const [draftForm, setDraftForm] = useState({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', additionalImages: [] as string[], imageCredit: '', sources: '' });
   useEffect(() => {
     if (!categories.length) return;
     setDraftForm((current) => allCategories.some((item) => item.slug === current.category)
@@ -98,7 +98,7 @@ export function PublicationManager() {
 
   function startEditing(article: Article) {
     setEditingArticle(article);
-    setDraftForm({ title: article.title, summary: article.summary, body: article.body, category: article.category, heroImage: article.heroImage, imageCredit: article.imageCredit === 'Kredit tidak dinyatakan' ? '' : article.imageCredit, sources: article.sources });
+    setDraftForm({ title: article.title, summary: article.summary, body: article.body, category: article.category, heroImage: article.heroImage, additionalImages: article.additionalImages ?? [], imageCredit: article.imageCredit === 'Kredit tidak dinyatakan' ? '' : article.imageCredit, sources: article.sources });
     setImageCreditMode(article.imageCredit?.trim() && article.imageCredit !== 'Kredit tidak dinyatakan' ? 'fill' : 'skip');
     setCreateOpen(true);
     setError('');
@@ -112,7 +112,7 @@ export function PublicationManager() {
     setEditingArticle(undefined);
     setImageUploadError('');
     setImageCreditMode('fill');
-    setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' });
+    setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', additionalImages: [], imageCredit: '', sources: '' });
     setCreateOpen(false);
   }
 
@@ -148,6 +148,87 @@ export function PublicationManager() {
     }
   }
 
+  async function uploadAdditionalImages(event: React.ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    if (!selected.length) return;
+    if (!draftForm.category) { setImageUploadError('Pilih kategori artikel sebelum memuat naik gambar.'); return; }
+
+    const availableSlots = Math.max(0, 10 - draftForm.additionalImages.length);
+    if (availableSlots === 0) {
+      setImageUploadError('Had 10 gambar tambahan telah dicapai.');
+      return;
+    }
+
+    const accepted: File[] = [];
+    let rejectedCount = Math.max(0, selected.length - availableSlots);
+    for (const file of selected.slice(0, availableSlots)) {
+      if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+        rejectedCount += 1;
+        continue;
+      }
+      if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+        rejectedCount += 1;
+        continue;
+      }
+      accepted.push(file);
+    }
+    if (!accepted.length) {
+      setImageUploadError('Tiada gambar yang layak dimuat naik. Gunakan JPG, PNG, WebP atau GIF, maksimum 10 MB setiap satu.');
+      return;
+    }
+
+    setImageUploadError('');
+    setImageBusy(true);
+    let uploadedCount = 0;
+    let failedCount = 0;
+    try {
+      for (const file of accepted) {
+        try {
+          const uploaded = await uploadMedia({
+            name: `${draftForm.title.trim() || 'Gambar artikel'} — ${file.name}`,
+            type: 'image',
+            credit: imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim(),
+            category: draftForm.category,
+          }, file);
+          if (!uploaded) {
+            failedCount += 1;
+            continue;
+          }
+          setDraftForm((current) => current.additionalImages.length < 10
+            ? { ...current, additionalImages: [...current.additionalImages, uploaded.url] }
+            : current);
+          uploadedCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+    } finally {
+      setImageBusy(false);
+    }
+
+    if (failedCount || rejectedCount) {
+      setImageUploadError(`${uploadedCount} gambar berjaya dimuat naik; ${failedCount} gagal dan ${rejectedCount} ditolak atau melebihi had. Gambar yang berjaya dikekalkan dalam senarai.`);
+    }
+  }
+
+  function moveAdditionalImage(index: number, direction: -1 | 1) {
+    setDraftForm((current) => {
+      const target = index + direction;
+      if (target < 0 || target >= current.additionalImages.length) return current;
+      const additionalImages = [...current.additionalImages];
+      [additionalImages[index], additionalImages[target]] = [additionalImages[target], additionalImages[index]];
+      return { ...current, additionalImages };
+    });
+  }
+
+  function removeAdditionalImage(index: number) {
+    setDraftForm((current) => ({
+      ...current,
+      additionalImages: current.additionalImages.filter((_, itemIndex) => itemIndex !== index),
+    }));
+  }
+
   async function createDraft(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draftForm.title.trim() || !draftForm.body.trim()) { setError('Tajuk dan kandungan artikel wajib diisi.'); return; }
@@ -155,7 +236,7 @@ export function PublicationManager() {
     if (editingArticle) {
       const ok = await updateArticle(editingArticle.id, {
         title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(),
-        category: draftForm.category, heroImage: draftForm.heroImage.trim(), imageCredit: draftForm.heroImage.trim() ? (imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim()) : draftForm.imageCredit.trim(),
+        category: draftForm.category, heroImage: draftForm.heroImage.trim(), additionalImages: draftForm.additionalImages, imageCredit: draftForm.heroImage.trim() ? (imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim()) : draftForm.imageCredit.trim(),
         sources: draftForm.sources.trim(),
       }, 'Artikel disunting dan disimpan semula oleh Ketua Editor.');
       if (!ok) { setDraftBusy(false); setError('Suntingan tidak disimpan. Semak mesej backend di bahagian atas halaman.'); return; }
@@ -164,7 +245,7 @@ export function PublicationManager() {
       setFeedback('Suntingan artikel disimpan dalam pangkalan data editorial.');
       return;
     }
-    const savedId = await saveReport({ title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(), category: draftForm.category, heroImage: draftForm.heroImage.trim(), imageCredit: imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim(), coverageDate: new Date().toISOString().slice(0, 10), sources: draftForm.sources.trim() }, 'chief-editor', false);
+    const savedId = await saveReport({ title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(), category: draftForm.category, heroImage: draftForm.heroImage.trim(), additionalImages: draftForm.additionalImages, imageCredit: imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim(), coverageDate: new Date().toISOString().slice(0, 10), sources: draftForm.sources.trim() }, 'chief-editor', false);
     setDraftBusy(false);
     if (!savedId) { setError('Draf tidak disimpan; semak mesej backend di bahagian atas halaman.'); return; }
     closeDraftForm();
@@ -176,7 +257,7 @@ export function PublicationManager() {
     setDraftBusy(true); setError(''); setFeedback('');
     const input = {
       title: draftForm.title.trim(), summary: draftForm.summary.trim(), body: draftForm.body.trim(),
-      category: draftForm.category, heroImage: draftForm.heroImage.trim(), imageCredit: imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim(),
+      category: draftForm.category, heroImage: draftForm.heroImage.trim(), additionalImages: draftForm.additionalImages, imageCredit: imageCreditMode === 'skip' || !draftForm.imageCredit.trim() ? 'Kredit tidak dinyatakan' : draftForm.imageCredit.trim(),
       coverageDate: editingArticle?.coverageDate ?? new Date().toISOString().slice(0, 10), sources: draftForm.sources.trim(),
     };
     try {
@@ -222,7 +303,7 @@ export function PublicationManager() {
 
   return (
     <div className="publications-page">
-      <div className="admin-panel-head"><div><h2>Publication Manager</h2><p>Cipta draf, semak, terbit, tarik balik atau arkibkan artikel.</p></div><button className="button admin-primary-button" type="button" onClick={() => { if (createOpen) closeDraftForm(); else { setEditingArticle(undefined); setImageCreditMode('fill'); setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' }); setCreateOpen(true); } }}><Plus size={16} /> Artikel baharu</button></div>
+      <div className="admin-panel-head"><div><h2>Publication Manager</h2><p>Cipta draf, semak, terbit, tarik balik atau arkibkan artikel.</p></div><button className="button admin-primary-button" type="button" onClick={() => { if (createOpen) closeDraftForm(); else { setEditingArticle(undefined); setImageCreditMode('fill'); setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', additionalImages: [], imageCredit: '', sources: '' }); setCreateOpen(true); } }}><Plus size={16} /> Artikel baharu</button></div>
       {createOpen && <form ref={editorFormRef} className="admin-panel article-editor-form" onSubmit={createDraft}>
         <div className="article-editor-heading"><div><span className="eyebrow">RUANG KERJA EDITORIAL</span><h3>{editingArticle ? 'Sunting artikel' : 'Artikel baharu'}</h3><p>Lengkapkan maklumat, masukkan gambar utama dan semak pratonton sebelum simpan.</p></div><span className="article-editor-step">DRAF EDITOR</span></div>
         {error && <div className="form-inline-error" role="alert">{error}</div>}
@@ -235,13 +316,36 @@ export function PublicationManager() {
           <label className="article-editor-wide">Kandungan artikel<textarea className="article-editor-body" rows={12} required value={draftForm.body} onChange={(event) => setDraftForm((form) => ({ ...form, body: event.target.value }))} placeholder="Tulis isi berita. Asingkan perenggan dengan satu baris kosong." /></label>
         </div>
         <section className="article-image-uploader" aria-label="Gambar utama artikel">
-          <div className="article-image-uploader-copy"><div><strong>Gambar utama artikel</strong><p>JPG, PNG, WebP atau GIF · maksimum 10 MB. Kredit gambar boleh diisi atau ditandakan tidak diketahui.</p></div><span>WAJIB UNTUK ARTIKEL BERGAMBAR</span></div>
+          <div className="article-image-uploader-copy"><div><strong>Gambar utama artikel</strong><p>Gambar utama: JPG, PNG, WebP atau GIF · maksimum 10 MB. Kredit boleh diisi atau ditandakan tidak diketahui.</p></div><span>WAJIB UNTUK ARTIKEL BERGAMBAR</span></div>
           <div className="article-image-uploader-controls">
             <label className="article-file-picker">Pilih gambar dari komputer<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={uploadHeroImage} disabled={imageBusy || draftBusy} /></label>
             <span className="article-upload-status">{imageBusy ? 'Sedang memuat naik…' : draftForm.heroImage ? 'Gambar utama dipilih' : 'Belum ada gambar dipilih'}</span>
           </div>
           {imageUploadError && <p className="form-inline-error" role="alert">{imageUploadError}</p>}
           {draftForm.heroImage && <div className="article-image-preview"><img src={draftForm.heroImage} alt="Pratonton gambar utama artikel" /><div><strong>Pratonton gambar utama</strong><span>{imageCreditMode === 'skip' ? 'Kredit tidak dinyatakan' : draftForm.imageCredit || 'Kredit gambar belum diisi'}</span><button type="button" className="admin-secondary-button" onClick={() => setDraftForm((form) => ({ ...form, heroImage: '' }))}>Buang pilihan gambar</button></div></div>}
+          <div className="article-additional-uploader">
+            <div className="article-additional-uploader-head">
+              <div><strong>Gambar tambahan</strong><p>Sehingga 10 gambar tambahan. Pilih beberapa gambar sekali gus; setiap gambar maksimum 10 MB.</p></div>
+              <span>{draftForm.additionalImages.length}/10</span>
+            </div>
+            <div className="article-image-uploader-controls">
+              <label className="article-file-picker">Pilih beberapa gambar<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple onChange={uploadAdditionalImages} disabled={imageBusy || draftBusy || draftForm.additionalImages.length >= 10} /></label>
+              <span className="article-upload-status">{imageBusy ? 'Sedang memuat naik gambar…' : `${draftForm.additionalImages.length} daripada 10 gambar tambahan`}</span>
+            </div>
+            {draftForm.additionalImages.length > 0 && <div className="article-additional-image-grid">
+              {draftForm.additionalImages.map((image, index) => <div className="article-additional-image-card" key={`${image}-${index}`}>
+                <img src={image} alt={`Pratonton gambar tambahan ${index + 1}`} />
+                <div className="article-additional-image-card-footer">
+                  <strong>Gambar {index + 1}</strong>
+                  <div className="article-additional-image-actions">
+                    <button type="button" title="Gerak ke atas" aria-label={`Gerak gambar ${index + 1} ke atas`} disabled={imageBusy || draftBusy || index === 0} onClick={() => moveAdditionalImage(index, -1)}><ChevronUp size={15} /></button>
+                    <button type="button" title="Gerak ke bawah" aria-label={`Gerak gambar ${index + 1} ke bawah`} disabled={imageBusy || draftBusy || index === draftForm.additionalImages.length - 1} onClick={() => moveAdditionalImage(index, 1)}><ChevronDown size={15} /></button>
+                    <button type="button" className="remove-additional-image" disabled={imageBusy || draftBusy} onClick={() => removeAdditionalImage(index)}>Buang</button>
+                  </div>
+                </div>
+              </div>)}
+            </div>}
+          </div>
           <details className="article-image-library"><summary>Atau pilih imej sedia ada dari pustaka media</summary><select value={draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))}><option value="">Pilih imej daripada pustaka…</option>{media.filter((asset) => asset.type !== 'video').map((asset) => <option key={asset.id} value={asset.url}>{asset.name} · {asset.credit}</option>)}</select></details>
         </section>
         <div className="article-editor-grid article-editor-lower"><label className="article-editor-wide">URL imej alternatif (pilihan)<input type="url" maxLength={2048} value={draftForm.heroImage && media.some((asset) => asset.url === draftForm.heroImage) ? '' : draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))} placeholder="https://…" /></label><label className="article-editor-wide">Nota sumber dalaman<textarea rows={3} value={draftForm.sources} onChange={(event) => setDraftForm((form) => ({ ...form, sources: event.target.value }))} placeholder="Catatan dan rujukan untuk kegunaan editor sahaja." /></label></div>
