@@ -314,7 +314,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       reporterName: backendEnabled ? 'Ketua Editor' : reporter?.name ?? 'Wartawan',
       heroImage: input.heroImage?.trim() ?? '',
       imageCredit: input.imageCredit?.trim() ?? '',
-      additionalImages: existing?.additionalImages ?? [], coverageDate: input.coverageDate,
+      additionalImages: input.additionalImages ?? existing?.additionalImages ?? [], coverageDate: input.coverageDate,
       createdAt: existing?.createdAt ?? timestamp, updatedAt: timestamp,
       status: submit ? 'pending_review' : 'draft', sources: input.sources,
       editorPick: existing?.editorPick ?? false, lead: existing?.lead ?? false,
