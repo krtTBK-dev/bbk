@@ -33,6 +33,7 @@ restore_status='not_started'
 source_restore_match='not_started'
 local_candidate_status='not_started'
 platform_managed_data_status='not_started'
+auth_identity_manifest_status='not_started'
 storage_object_bytes_status='not_started'
 encryption_status='not_started'
 
@@ -40,23 +41,25 @@ write_result() {
   python3 - "$RESULT_JSON" "$BBK_PROJECT_REF" "$GITHUB_RUN_ID" \
     "$backup_status" "$audit_status" "$restore_status" \
     "$source_restore_match" "$local_candidate_status" \
-    "$platform_managed_data_status" "$storage_object_bytes_status" "$encryption_status" <<'PY'
+    "$auth_identity_manifest_status" "$platform_managed_data_status" "$storage_object_bytes_status" "$encryption_status" <<'PY'
 import json, pathlib, sys
 path, ref, run_id, *statuses = sys.argv[1:]
 keys = [
     'database_backup_application_schemas_only', 'source_catalog_audit', 'local_stack_restore',
     'source_to_local_catalog_match', 'local_only_candidate_migrations_and_postflight',
-    'auth_storage_large_object_empty_gate', 'storage_object_bytes_separate_path', 'age_encryption',
+    'auth_identity_recovery_manifest', 'storage_bucket_metadata_and_empty_object_gate', 'storage_object_bytes', 'age_encryption',
 ]
 result = {
     'project_ref': ref,
     'github_run_id': run_id,
     'statuses': dict(zip(keys, statuses, strict=True)),
-    'scope': 'Database logical dump and disposable-local-stack rehearsal only; no production writes, migration, import, Auth/Storage write, or deployment.',
+    'scope': 'Encrypted BBK application-schema dump plus a minimal Auth identity and Storage bucket metadata manifest; no production writes, migration, import, Auth/Storage write, or deployment.',
     'limitations': [
         'The PostgreSQL 17.12 pg_dump is restricted to BBK application schemas. The ensure_rls event trigger is recreated only in the disposable local restore after its source fingerprint is checked.',
         'This logical dump includes only the BBK application schemas public, bbk_internal and bbk_public_projection. Supabase-managed auth/storage schemas and extensions are not dumped.',
-        'The workflow fails closed unless auth.users, storage.buckets, storage.objects and PostgreSQL large objects are all empty. Storage object bytes are not included.',
+        'The encrypted manifest records user IDs, email addresses, provider identity references, MFA factor counts and Storage bucket settings only. It is not a restorable Auth backup.',
+        'Passwords/hashes, active sessions, access/refresh tokens, confirmation/recovery tokens, MFA secrets/WebAuthn credentials, raw user metadata, Storage object bytes and platform configuration are excluded.',
+        'This rehearsal proceeds only when the Storage object count and PostgreSQL large-object count are zero. A separate Storage bytes backup/restore run is mandatory before non-empty objects can be accepted.',
         'The encrypted artifact requires offline SHA-256 verification and decryption by the separately-held age identity before acceptance.',
     ],
 }
@@ -271,17 +274,55 @@ bucket_count="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[
 storage_count="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["storage_object_count"])' "$RAW_DIR/source-audit-before.json")"
 large_object_count="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["large_object_count"])' "$RAW_DIR/source-audit-before.json")"
 
-if [[ "$auth_count" == '0' && "$bucket_count" == '0' && "$storage_count" == '0' && "$large_object_count" == '0' ]]; then
-  platform_managed_data_status='pass_auth_users_storage_objects_large_objects_all_zero'
-  storage_object_bytes_status='pass_no_storage_bytes_exist'
-else
-  platform_managed_data_status='failed_auth_or_storage_or_large_object_data_present'
-  storage_object_bytes_status='failed_storage_backup_path_not_implemented'
-  mark_failed storage
+# Capture a narrowly scoped Auth/Storage recovery manifest through a SECURITY
+# DEFINER function. The reader never receives direct USAGE/SELECT on auth/storage.
+if ! psql --no-password -X -A -t -q -v ON_ERROR_STOP=1 \
+    -c "SELECT bbk_internal.bbk_backup_auth_identity_manifest()::text" \
+    > "$RAW_DIR/auth-identity-manifest.json" 2> "$LOG_DIR/auth-identity-manifest.log"; then
+  auth_identity_manifest_status='failed_capture'
+  platform_managed_data_status='failed_manifest_unavailable'
   write_result
-  printf 'Refusing: Auth users, Storage buckets/objects or large objects exist outside this application-schema backup scope. No dump has been created.\n' >&2
+  printf 'Auth identity recovery manifest could not be captured; backup stopped.\n' >&2
   exit 14
 fi
+if ! python3 - "$RAW_DIR/auth-identity-manifest.json" "$auth_count" "$bucket_count" "$storage_count" "$large_object_count" <<'PY'
+import json, pathlib, sys
+path, auth_count, bucket_count, storage_count, large_object_count = sys.argv[1:]
+value = json.loads(pathlib.Path(path).read_text())
+counts = value.get('counts', {})
+valid = (
+    value.get('format') == 'bbk-auth-identity-manifest-v1'
+    and value.get('project_ref') == 'mplzoqudbzrevhehghbc'
+    and isinstance(value.get('users'), list)
+    and isinstance(value.get('identities'), list)
+    and isinstance(value.get('storage_buckets'), list)
+    and len(value['users']) == int(auth_count)
+    and len(value['storage_buckets']) == int(bucket_count)
+    and int(counts.get('auth_users', -1)) == int(auth_count)
+    and int(counts.get('storage_buckets', -1)) == int(bucket_count)
+    and int(counts.get('storage_objects', -1)) == int(storage_count)
+    and int(counts.get('large_objects', -1)) == int(large_object_count)
+    and storage_count == '0'
+    and large_object_count == '0'
+    and len(value.get('excluded', [])) >= 7
+)
+for forbidden in ('encrypted_password','password','confirmation_token','recovery_token','access_token','refresh_token','secret','web_authn_credential'):
+    if forbidden in pathlib.Path(path).read_text().lower():
+        valid = False
+sys.exit(0 if valid else 1)
+PY
+then
+  auth_identity_manifest_status='failed_manifest_validation'
+  platform_managed_data_status='failed_manifest_or_platform_data_validation'
+  storage_object_bytes_status='failed_nonempty_or_unverified'
+  mark_failed storage
+  write_result
+  printf 'Auth identity manifest or Storage/large-object inventory failed validation; no backup artifact created.\n' >&2
+  exit 14
+fi
+auth_identity_manifest_status='pass_identity_and_bucket_manifest_captured_without_credentials_or_mfa_secrets'
+platform_managed_data_status='pass_auth_identity_manifest_and_storage_bucket_metadata_captured'
+storage_object_bytes_status='pass_storage_object_count_zero_no_bytes_to_export'
 
 if ! docker run --rm --network host --user "$(id -u):$(id -g)" \
     -v "$RAW_DIR:/backup:rw" -v "$LOCAL_DIR:/run/bbk-secrets:ro" \
@@ -390,8 +431,8 @@ fi
 # policies locally so the production readiness gate can be exercised.
 if [[ "$restore_status" == 'pass' && "$source_restore_match" == 'pass_source_catalog_equals_restored_local' \
       && "$audit_status" == 'pass_source_catalog_unchanged' \
-      && "$platform_managed_data_status" == 'pass_auth_users_storage_objects_large_objects_all_zero' \
-      && "$storage_object_bytes_status" == 'pass_no_storage_bytes_exist' ]]; then
+      && "$platform_managed_data_status" == 'pass_auth_identity_manifest_and_storage_bucket_metadata_captured' \
+      && "$storage_object_bytes_status" == 'pass_storage_object_count_zero_no_bytes_to_export' ]]; then
   if [[ ! -s "$GITHUB_WORKSPACE/supabase/production/0001_bbk_editorial_production_baseline.sql" \
         || ! -s "$GITHUB_WORKSPACE/supabase/production/0001_storage_policies_dashboard.sql" ]]; then
     local_candidate_status='failed_production_baseline_or_storage_policy_file_missing'
@@ -417,7 +458,8 @@ fi
 write_result
 mkdir -p "$BBK_WORK_ROOT/bundle"
 cp "$RAW_DIR/database.sql" "$RAW_DIR/SHA256SUMS" \
-  "$RAW_DIR/source-audit-before.json" "$RAW_DIR/source-audit-after.json" "$RESULT_JSON" \
+  "$RAW_DIR/source-audit-before.json" "$RAW_DIR/source-audit-after.json" \
+  "$RAW_DIR/auth-identity-manifest.json" "$RESULT_JSON" \
   "$BBK_WORK_ROOT/bundle/"
 [[ ! -f "$RAW_DIR/local-audit-after-restore.json" ]] || cp "$RAW_DIR/local-audit-after-restore.json" "$BBK_WORK_ROOT/bundle/"
 tar -czf "$ARCHIVE" -C "$BBK_WORK_ROOT/bundle" .
@@ -441,7 +483,8 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf '## BBK backup/restore rehearsal\n\n'
     printf '| Peringkat | Status |\n|---|---|\n'
     printf '| Backup application schemas (PostgreSQL 17.12; no SET ROLE) | %s |\n' "$backup_status"
-    printf '| Auth/Storage/large-object empty-state gate | %s |\n' "$platform_managed_data_status"
+    printf '| Auth identity + Storage bucket recovery manifest | %s |\n' "$auth_identity_manifest_status"
+    printf '| Storage object / large-object inventory | %s |\n' "$platform_managed_data_status"
     printf '| Audit metadata sumber | %s |\n' "$audit_status"
     printf '| Restore Local Stack | %s |\n' "$restore_status"
     printf '| Perbandingan katalog sumber/lokal | %s |\n' "$source_restore_match"
@@ -455,8 +498,9 @@ fi
 if [[ "$backup_status" != 'pass_application_schema_dump_no_role_escalation' || "$audit_status" != 'pass_source_catalog_unchanged' \
       || "$restore_status" != 'pass' || "$source_restore_match" != 'pass_source_catalog_equals_restored_local' \
       || "$local_candidate_status" != 'pass_local_only' \
-      || "$platform_managed_data_status" != 'pass_auth_users_storage_objects_large_objects_all_zero' \
-      || "$storage_object_bytes_status" != 'pass_no_storage_bytes_exist' \
+      || "$auth_identity_manifest_status" != 'pass_identity_and_bucket_manifest_captured_without_credentials_or_mfa_secrets' \
+      || "$platform_managed_data_status" != 'pass_auth_identity_manifest_and_storage_bucket_metadata_captured' \
+      || "$storage_object_bytes_status" != 'pass_storage_object_count_zero_no_bytes_to_export' \
       || "$encryption_status" != 'pass_age_ciphertext_created_offline_decrypt_still_required' ]]; then
   exit 20
 fi
