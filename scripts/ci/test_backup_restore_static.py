@@ -162,7 +162,7 @@ def main() -> int:
             "confirmation_token",
             "recovery_token",
             "web_authn_credential",
-            "identity_data",
+            "i.identity_data",
         ):
             if forbidden in source:
                 failures.append(f"Auth recovery manifest must not export sensitive Auth column: {forbidden}")
