@@ -1,5 +1,5 @@
 name: BBK editorial production deploy
-# BBK-PRODUCTION-DEPLOY: redeploy the fully tested current main revision after security remediation and production acceptance.
+# BBK-PRODUCTION-DEPLOY: release optional image-credit choice in the editorial upload form.
 
 on:
   push:
