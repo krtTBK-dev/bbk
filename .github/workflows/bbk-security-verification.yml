@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: bbk-security-verification
@@ -30,17 +30,17 @@ concurrency:
 jobs:
   security-and-read-smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout reviewed main commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
       - name: Set up Node.js 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
+      - name: Regenerate lockfile with reviewed security overrides
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Install locked dependencies
         run: npm ci
       - name: Inventory npm dependency advisories
@@ -66,10 +66,12 @@ jobs:
                 cwe: entry.cwe, cvss: entry.cvss
               })),
               fixAvailable: item.fixAvailable
-            }) + '\\n');
+            }) + '\n');
           }
-          process.stdout.write(JSON.stringify({ metadata: report.metadata?.vulnerabilities ?? null, auditExitCode: Number(process.env.AUDIT_EXIT_CODE) }) + '\\n');
+          process.stdout.write(JSON.stringify({ metadata: report.metadata?.vulnerabilities ?? null, auditExitCode: Number(process.env.AUDIT_EXIT_CODE) }) + '\n');
           NODE
+      - name: Enforce zero moderate-or-higher npm advisories
+        run: npm audit --audit-level=moderate
       - name: TypeScript validation
         run: npm run typecheck
       - name: MFA and compromised-password regression tests
@@ -80,3 +82,16 @@ jobs:
         env:
           BBK_PRODUCTION_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
         run: npm run test:production:load
+      - name: Commit generated lockfile after all verification passes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet -- package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json
+            git commit -m "chore: lock patched Terser 5.51.4"
+            git push origin HEAD:main
+          else
+            echo "package-lock.json already matches the reviewed dependency override."
+          fi

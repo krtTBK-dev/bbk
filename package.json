@@ -65,5 +65,8 @@
     "supabase": "^3.5.0",
     "typescript": "^5.9.3",
     "wrangler": "^4.171.0"
+  },
+  "overrides": {
+    "terser": "5.51.4"
   }
 }
