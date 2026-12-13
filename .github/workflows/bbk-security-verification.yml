@@ -60,7 +60,11 @@ jobs:
               severity: item.severity,
               direct: item.isDirect,
               range: item.range,
-              via: (item.via ?? []).map(entry => typeof entry === 'string' ? entry : entry.name),
+              via: (item.via ?? []).map(entry => typeof entry === 'string' ? entry : ({
+                name: entry.name, title: entry.title, url: entry.url,
+                range: entry.range, severity: entry.severity,
+                cwe: entry.cwe, cvss: entry.cvss
+              })),
               fixAvailable: item.fixAvailable
             }) + '\\n');
           }
