@@ -297,6 +297,7 @@ valid = (
     and isinstance(value.get('identities'), list)
     and isinstance(value.get('storage_buckets'), list)
     and len(value['users']) == int(auth_count)
+    and len(value['identities']) == int(counts.get('auth_identities', -1))
     and len(value['storage_buckets']) == int(bucket_count)
     and int(counts.get('auth_users', -1)) == int(auth_count)
     and int(counts.get('storage_buckets', -1)) == int(bucket_count)
@@ -306,9 +307,20 @@ valid = (
     and large_object_count == '0'
     and len(value.get('excluded', [])) >= 7
 )
-for forbidden in ('encrypted_password','password','confirmation_token','recovery_token','access_token','refresh_token','secret','web_authn_credential'):
-    if forbidden in pathlib.Path(path).read_text().lower():
-        valid = False
+forbidden = {
+    'encrypted_password','password','confirmation_token','recovery_token',
+    'access_token','refresh_token','secret','web_authn_credential',
+}
+def keys_only(item):
+    if isinstance(item, dict):
+        for key, child in item.items():
+            yield str(key).lower()
+            yield from keys_only(child)
+    elif isinstance(item, list):
+        for child in item:
+            yield from keys_only(child)
+if forbidden.intersection(keys_only(value)):
+    valid = False
 sys.exit(0 if valid else 1)
 PY
 then
