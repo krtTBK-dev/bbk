@@ -124,20 +124,14 @@ export function PublicationManager() {
         setImageUploadError('Gambar gagal dimuat naik. Semak mesej status backend di bahagian atas halaman dan pastikan sesi editor masih aktif.');
         return;
       }
-      const uploaded = media.find((item) => item.name === (draftForm.title.trim() || file.name.replace(/\\.[^.]+$/, ''))
-        && item.credit === draftForm.imageCredit.trim() && item.category === draftForm.category);
-      // uploadMedia updates the shared newsroom state asynchronously; the returned
-      // URL is resolved from the refreshed media collection in the follow-up effect.
-      if (uploaded?.url) setDraftForm((current) => ({ ...current, heroImage: uploaded.url }));
-      else {
-        const response = await fetch('/api/editorial/media', { cache: 'no-store' });
-        const payload = await response.json().catch(() => ({}));
-        const match = Array.isArray(payload.media) ? payload.media.find((item: { name?: string; credit?: string; category?: string; createdAt?: string; url?: string }) =>
-          item.name === (draftForm.title.trim() || file.name.replace(/\\.[^.]+$/, ''))
-          && item.credit === draftForm.imageCredit.trim() && item.category === draftForm.category) : null;
-        if (match?.url) setDraftForm((current) => ({ ...current, heroImage: match.url }));
-        else setImageUploadError('Fail telah dihantar tetapi pautan imej belum dapat disahkan. Pilih imej itu daripada senarai pustaka selepas senarai dikemas kini.');
-      }
+      // Confirm the newly created record from the server; never guess a URL from local state.
+      const response = await fetch('/api/editorial/media', { cache: 'no-store' });
+      const payload = await response.json().catch(() => ({}));
+      const match = Array.isArray(payload.media) ? payload.media.find((item: { name?: string; credit?: string; category?: string; createdAt?: string; url?: string }) =>
+        item.name === (draftForm.title.trim() || file.name.replace(/\\.[^.]+$/, ''))
+        && item.credit === draftForm.imageCredit.trim() && item.category === draftForm.category) : null;
+      if (response.ok && match?.url) setDraftForm((current) => ({ ...current, heroImage: match.url }));
+      else setImageUploadError('Fail sudah dimuat naik tetapi pautannya belum dapat disahkan. Buka pustaka media dan pilih imej terkini.');
     } catch {
       setImageUploadError('Muat naik gagal. Cuba semula selepas menyemak sambungan dan sesi editor.');
     } finally {
