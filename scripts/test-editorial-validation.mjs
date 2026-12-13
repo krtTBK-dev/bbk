@@ -76,6 +76,12 @@ test('rejects malformed values that would crash public rendering', () => {
   assert.notEqual(validateArticleWrite({ ...article, additionalImages: 'not-an-array' }, review), null);
 });
 
+test('accepts up to ten additional gallery images and rejects an eleventh', () => {
+  const gallery = Array.from({ length: 10 }, (_, index) => `https://cdn.example.test/gallery-${index + 1}.jpg`);
+  assert.equal(validateEditorialArticle({ ...article, additionalImages: gallery }), true);
+  assert.notEqual(validateArticleWrite({ ...article, additionalImages: [...gallery, 'https://cdn.example.test/gallery-11.jpg'] }, review), null);
+});
+
 test('rejects unsafe image schemes and malformed workflow state', () => {
   assert.notEqual(validateArticleWrite({ ...article, heroImage: 'javascript:alert(1)' }, review), null);
   assert.notEqual(validateArticleWrite({ ...article, additionalImages: ['data:image/png;base64,abc'] }, review), null);
