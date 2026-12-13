@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Archive, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronUp, Clock, FileEdit, Files, History, Megaphone, Search, Send, Star, Trash2, Undo2, X, Plus } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
 import type { Article } from '@/lib/types';
@@ -28,6 +28,12 @@ export function PublicationManager() {
   const [imageBusy, setImageBusy] = useState(false);
   const [imageUploadError, setImageUploadError] = useState('');
   const [draftForm, setDraftForm] = useState({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' });
+  useEffect(() => {
+    if (!categories.length) return;
+    setDraftForm((current) => allCategories.some((item) => item.slug === current.category)
+      ? current
+      : { ...current, category: categories[0].slug });
+  }, [allCategories, categories]);
 
   const filtered = useMemo(() => articles.filter((article) => {
     if (status !== 'all' && article.status !== status) return false;
