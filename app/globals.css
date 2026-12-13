@@ -4224,6 +4224,7 @@ input, select, textarea { font: inherit; color: inherit; }
     text-overflow: clip;
     overflow-wrap: normal;
     word-break: normal;
+    hyphens: none;
   }
   .masthead .wordmark-word {
     display: inline-flex;
