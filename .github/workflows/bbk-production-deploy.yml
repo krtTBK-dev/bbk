@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/bbk-production-deploy.yml
       - app/api/internal/editorial-bootstrap/route.ts
+      - app/api/editorial/media/route.ts
       - package.json
       - package-lock.json
       - scripts/test-auth-security.mjs
