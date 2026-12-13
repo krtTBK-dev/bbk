@@ -6,6 +6,7 @@ import './globals.css';
 import './font-masthead.css';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+const siteShareImage = '/brand/bbk-official-masthead.jpg';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -16,9 +17,9 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website', locale: 'ms_MY', siteName: 'Buletin Bukit Kepayang',
     title: 'Buletin Bukit Kepayang', description: 'Buletin digital komuniti Taman Bukit Kepayang.',
-    images: [{ url: '/images/gotong-royong-utama.jpg', width: 1300, height: 910, alt: 'Buletin Bukit Kepayang' }],
+    images: [{ url: siteShareImage, alt: 'Masthead rasmi Berita Bukit Kepayang' }],
   },
-  twitter: { card: 'summary_large_image', title: 'Buletin Bukit Kepayang', description: 'Buletin digital komuniti Taman Bukit Kepayang.' },
+  twitter: { card: 'summary_large_image', title: 'Buletin Bukit Kepayang', description: 'Buletin digital komuniti Taman Bukit Kepayang.', images: [siteShareImage] },
   robots: { index: false, follow: false },
   // Favicon & ikon peranti daripada ikon ringkas BBK (tiga kotak huruf).
   // Fail berada dalam app/ (favicon.ico, icon.png, apple-icon.png) supaya
