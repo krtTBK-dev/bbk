@@ -10,7 +10,7 @@ import { articleStatusLabels, cx, formatDate } from '@/lib/utils';
 type ModalAction = 'now' | 'schedule' | 'draft' | 'archive' | 'retract' | 'correct';
 
 export function PublicationManager() {
-  const { articles, reviews, media, categories: allCategories, publishArticle, updateArticle, submitArticleForReview, deleteArticle, saveReport } = useNewsroom();
+  const { articles, reviews, media, categories: allCategories, publishArticle, updateArticle, submitArticleForReview, deleteArticle, saveReport, uploadMedia } = useNewsroom();
   const categories = allCategories.filter((category) => category.active !== false);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
@@ -25,6 +25,8 @@ export function PublicationManager() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<Article>();
   const [draftBusy, setDraftBusy] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState('');
   const [draftForm, setDraftForm] = useState({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' });
 
   const filtered = useMemo(() => articles.filter((article) => {
@@ -92,8 +94,55 @@ export function PublicationManager() {
 
   function closeDraftForm() {
     setEditingArticle(undefined);
+    setImageUploadError('');
     setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' });
     setCreateOpen(false);
+  }
+
+  async function uploadHeroImage(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setImageUploadError('');
+    if (!draftForm.category) { setImageUploadError('Pilih kategori artikel sebelum memuat naik gambar.'); return; }
+    if (!draftForm.imageCredit.trim()) { setImageUploadError('Isi kredit gambar dahulu. Contoh: Foto: Nama jurugambar / Dokumentasi BBK.'); return; }
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+      setImageUploadError('Format gambar yang diterima: JPG, PNG, WebP atau GIF.'); return;
+    }
+    if (file.size < 1 || file.size > 10 * 1024 * 1024) {
+      setImageUploadError('Saiz gambar mesti kurang daripada 10 MB.'); return;
+    }
+    setImageBusy(true);
+    try {
+      const ok = await uploadMedia({
+        name: draftForm.title.trim() || file.name.replace(/\\.[^.]+$/, ''),
+        type: 'image',
+        credit: draftForm.imageCredit.trim(),
+        category: draftForm.category,
+      }, file);
+      if (!ok) {
+        setImageUploadError('Gambar gagal dimuat naik. Semak mesej status backend di bahagian atas halaman dan pastikan sesi editor masih aktif.');
+        return;
+      }
+      const uploaded = media.find((item) => item.name === (draftForm.title.trim() || file.name.replace(/\\.[^.]+$/, ''))
+        && item.credit === draftForm.imageCredit.trim() && item.category === draftForm.category);
+      // uploadMedia updates the shared newsroom state asynchronously; the returned
+      // URL is resolved from the refreshed media collection in the follow-up effect.
+      if (uploaded?.url) setDraftForm((current) => ({ ...current, heroImage: uploaded.url }));
+      else {
+        const response = await fetch('/api/editorial/media', { cache: 'no-store' });
+        const payload = await response.json().catch(() => ({}));
+        const match = Array.isArray(payload.media) ? payload.media.find((item: { name?: string; credit?: string; category?: string; createdAt?: string; url?: string }) =>
+          item.name === (draftForm.title.trim() || file.name.replace(/\\.[^.]+$/, ''))
+          && item.credit === draftForm.imageCredit.trim() && item.category === draftForm.category) : null;
+        if (match?.url) setDraftForm((current) => ({ ...current, heroImage: match.url }));
+        else setImageUploadError('Fail telah dihantar tetapi pautan imej belum dapat disahkan. Pilih imej itu daripada senarai pustaka selepas senarai dikemas kini.');
+      }
+    } catch {
+      setImageUploadError('Muat naik gagal. Cuba semula selepas menyemak sambungan dan sesi editor.');
+    } finally {
+      setImageBusy(false);
+    }
   }
 
   async function createDraft(event: React.FormEvent<HTMLFormElement>) {
@@ -164,7 +213,29 @@ export function PublicationManager() {
   return (
     <div className="publications-page">
       <div className="admin-panel-head"><div><h2>Publication Manager</h2><p>Cipta draf, semak, terbit, tarik balik atau arkibkan artikel.</p></div><button className="button admin-primary-button" type="button" onClick={() => { if (createOpen) closeDraftForm(); else { setEditingArticle(undefined); setDraftForm({ title: '', summary: '', body: '', category: categories[0]?.slug ?? '', heroImage: '', imageCredit: '', sources: '' }); setCreateOpen(true); } }}><Plus size={16} /> Artikel baharu</button></div>
-      {createOpen && <form className="admin-panel" onSubmit={createDraft}><h3>{editingArticle ? 'Sunting artikel' : 'Draf artikel baharu'}</h3>{error && <div className="form-inline-error" role="alert">{error}</div>}<label>Tajuk<input required maxLength={180} value={draftForm.title} onChange={(event) => setDraftForm((form) => ({ ...form, title: event.target.value }))} /></label><label>Kategori<select required value={draftForm.category} onChange={(event) => setDraftForm((form) => ({ ...form, category: event.target.value }))}>{allCategories.filter((item) => item.active !== false || item.slug === draftForm.category).map((item) => <option key={item.id} value={item.slug}>{item.name}{item.active === false ? ' (tidak aktif)' : ''}</option>)}</select></label><label>Ringkasan<textarea rows={3} maxLength={320} value={draftForm.summary} onChange={(event) => setDraftForm((form) => ({ ...form, summary: event.target.value }))} /></label><label>Kandungan<textarea rows={8} required value={draftForm.body} onChange={(event) => setDraftForm((form) => ({ ...form, body: event.target.value }))} /></label><label>Imej utama dari pustaka<select value={media.some((asset) => asset.type !== 'video' && asset.url === draftForm.heroImage) ? draftForm.heroImage : ''} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))}><option value="">Pilih imej yang dimuat naik…</option>{media.filter((asset) => asset.type !== 'video').map((asset) => <option key={asset.id} value={asset.url}>{asset.name} · {asset.credit}</option>)}</select></label><label>URL HTTPS / laluan imej utama<input type="text" maxLength={2048} value={media.some((asset) => asset.type !== 'video' && asset.url === draftForm.heroImage) ? '' : draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))} placeholder="Pautan Storage atau imej HTTPS" /></label><label>Kredit gambar<input maxLength={240} value={draftForm.imageCredit} onChange={(event) => setDraftForm((form) => ({ ...form, imageCredit: event.target.value }))} /></label><label>Nota sumber dalaman<textarea rows={3} value={draftForm.sources} onChange={(event) => setDraftForm((form) => ({ ...form, sources: event.target.value }))} /></label><div className="admin-modal-footer"><button className="button admin-primary-button" type="submit" disabled={draftBusy}><Files size={16} /> {draftBusy ? 'Menyimpan…' : editingArticle ? 'Simpan suntingan' : 'Simpan draf'}</button>{(!editingArticle || ['draft', 'revision'].includes(editingArticle.status)) && <button className="button review-approve-button" type="button" disabled={draftBusy} onClick={() => void submitDraftForReview()}>{draftBusy ? 'Menghantar…' : 'Hantar untuk semakan'}</button>}<button className="button admin-secondary-button" type="button" disabled={draftBusy} onClick={closeDraftForm}>Batal</button></div></form>}
+      {createOpen && <form className="admin-panel article-editor-form" onSubmit={createDraft}>
+        <div className="article-editor-heading"><div><span className="eyebrow">RUANG KERJA EDITORIAL</span><h3>{editingArticle ? 'Sunting artikel' : 'Artikel baharu'}</h3><p>Lengkapkan maklumat, masukkan gambar utama dan semak pratonton sebelum simpan.</p></div><span className="article-editor-step">DRAF EDITOR</span></div>
+        {error && <div className="form-inline-error" role="alert">{error}</div>}
+        <div className="article-editor-grid">
+          <label className="article-editor-wide">Tajuk artikel<input required maxLength={180} value={draftForm.title} onChange={(event) => setDraftForm((form) => ({ ...form, title: event.target.value }))} placeholder="Tulis tajuk yang jelas dan khusus" /></label>
+          <label>Kategori<select required value={draftForm.category} onChange={(event) => setDraftForm((form) => ({ ...form, category: event.target.value }))}>{allCategories.filter((item) => item.active !== false || item.slug === draftForm.category).map((item) => <option key={item.id} value={item.slug}>{item.name}{item.active === false ? ' (tidak aktif)' : ''}</option>)}</select></label>
+          <label>Kredit gambar<input maxLength={240} value={draftForm.imageCredit} onChange={(event) => setDraftForm((form) => ({ ...form, imageCredit: event.target.value }))} placeholder="Foto: Nama jurugambar / Dokumentasi BBK" /></label>
+          <label className="article-editor-wide">Ringkasan<textarea rows={3} maxLength={320} value={draftForm.summary} onChange={(event) => setDraftForm((form) => ({ ...form, summary: event.target.value }))} placeholder="Ringkaskan berita dalam 1–2 ayat." /></label>
+          <label className="article-editor-wide">Kandungan artikel<textarea className="article-editor-body" rows={12} required value={draftForm.body} onChange={(event) => setDraftForm((form) => ({ ...form, body: event.target.value }))} placeholder="Tulis isi berita. Asingkan perenggan dengan satu baris kosong." /></label>
+        </div>
+        <section className="article-image-uploader" aria-label="Gambar utama artikel">
+          <div className="article-image-uploader-copy"><div><strong>Gambar utama artikel</strong><p>JPG, PNG, WebP atau GIF · maksimum 10 MB. Isi kredit gambar sebelum muat naik.</p></div><span>WAJIB UNTUK ARTIKEL BERGAMBAR</span></div>
+          <div className="article-image-uploader-controls">
+            <label className="article-file-picker">Pilih gambar dari komputer<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={uploadHeroImage} disabled={imageBusy || draftBusy} /></label>
+            <span className="article-upload-status">{imageBusy ? 'Sedang memuat naik…' : draftForm.heroImage ? 'Gambar utama dipilih' : 'Belum ada gambar dipilih'}</span>
+          </div>
+          {imageUploadError && <p className="form-inline-error" role="alert">{imageUploadError}</p>}
+          {draftForm.heroImage && <div className="article-image-preview"><img src={draftForm.heroImage} alt="Pratonton gambar utama artikel" /><div><strong>Pratonton gambar utama</strong><span>{draftForm.imageCredit || 'Kredit gambar belum diisi'}</span><button type="button" className="admin-secondary-button" onClick={() => setDraftForm((form) => ({ ...form, heroImage: '' }))}>Buang pilihan gambar</button></div></div>}
+          <details className="article-image-library"><summary>Atau pilih imej sedia ada dari pustaka media</summary><select value={draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))}><option value="">Pilih imej daripada pustaka…</option>{media.filter((asset) => asset.type !== 'video').map((asset) => <option key={asset.id} value={asset.url}>{asset.name} · {asset.credit}</option>)}</select></details>
+        </section>
+        <div className="article-editor-grid article-editor-lower"><label className="article-editor-wide">URL imej alternatif (pilihan)<input type="url" maxLength={2048} value={draftForm.heroImage && media.some((asset) => asset.url === draftForm.heroImage) ? '' : draftForm.heroImage} onChange={(event) => setDraftForm((form) => ({ ...form, heroImage: event.target.value }))} placeholder="https://…" /></label><label className="article-editor-wide">Nota sumber dalaman<textarea rows={3} value={draftForm.sources} onChange={(event) => setDraftForm((form) => ({ ...form, sources: event.target.value }))} placeholder="Catatan dan rujukan untuk kegunaan editor sahaja." /></label></div>
+        <div className="admin-modal-footer article-editor-actions"><button className="button admin-primary-button" type="submit" disabled={draftBusy || imageBusy}><Files size={16} /> {draftBusy ? 'Menyimpan…' : editingArticle ? 'Simpan suntingan' : 'Simpan draf'}</button>{(!editingArticle || ['draft', 'revision'].includes(editingArticle.status)) && <button className="button review-approve-button" type="button" disabled={draftBusy || imageBusy} onClick={() => void submitDraftForReview()}>{draftBusy ? 'Menghantar…' : 'Hantar untuk semakan'}</button>}<button className="button admin-secondary-button" type="button" disabled={draftBusy || imageBusy} onClick={closeDraftForm}>Batal</button></div>
+      </form>}
       <div className="publication-status-summary"><div><span>Menunggu keputusan</span><strong>{articles.filter((item) => item.status === 'pending_review').length}</strong></div><div><span>Sedia diterbitkan</span><strong>{articles.filter((item) => item.status === 'approved').length}</strong></div><div><span>Dijadualkan</span><strong>{articles.filter((item) => item.status === 'scheduled').length}</strong></div><div><span>Sedang disiarkan</span><strong>{articles.filter((item) => item.status === 'published').length}</strong></div></div>
       {feedback && <div className="admin-toast"><CheckCircle2 size={17} />{feedback}</div>}
       <section className="admin-panel publication-list-panel">
