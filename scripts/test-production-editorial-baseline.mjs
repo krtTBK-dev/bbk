@@ -77,14 +77,14 @@ try {
   await db.exec(followUpMigration);
   await db.exec(indexMigration);
 
-  for (const [table, index] of [
-    ['editorial_assignments', 'editorial_assignments_created_by_idx'],
-    ['editorial_brand_settings', 'editorial_brand_settings_updated_by_idx'],
-    ['editorial_calendar_events', 'editorial_calendar_events_created_by_idx'],
+  for (const [table, index, column] of [
+    ['editorial_assignments', 'editorial_assignments_created_by_idx', 'created_by'],
+    ['editorial_brand_settings', 'editorial_brand_settings_updated_by_idx', 'updated_by'],
+    ['editorial_calendar_events', 'editorial_calendar_events_created_by_idx', 'created_by'],
   ]) {
     const result = await db.query('SELECT indexdef FROM pg_catalog.pg_indexes WHERE schemaname = $1 AND tablename = $2 AND indexname = $3', ['public', table, index]);
     assert.equal(result.rows.length, 1, `production supporting index exists: ${index}`);
-    assert.match(result.rows[0].indexdef, new RegExp(`ON public\\.${table} USING btree \\(created_by|updated_by\\)`));
+    assert.match(result.rows[0].indexdef, new RegExp(`ON public\\.${table} USING btree \\(${column}\\)`));
   }
 
   const requiredTables = [
