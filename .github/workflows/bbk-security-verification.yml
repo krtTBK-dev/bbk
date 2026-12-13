@@ -14,6 +14,10 @@ on:
       - 'scripts/test-production-load.mjs'
       - 'package.json'
       - 'package-lock.json'
+      - 'scripts/ci/**'
+      - 'supabase/production/0004_bbk_auth_identity_backup_manifest.sql'
+      - '.github/workflows/bbk-supabase-backup-restore.yml'
+      - '.github/workflows/bbk-storage-backup-restore.yml'
   workflow_dispatch:
 
 permissions:
@@ -43,6 +47,8 @@ jobs:
         run: npm run typecheck
       - name: MFA and compromised-password regression tests
         run: npm run test:auth-security
+      - name: Backup recovery manifest safety checks
+        run: npm run test:backup:static
       - name: Bounded anonymous production concurrency smoke
         env:
           BBK_PRODUCTION_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
