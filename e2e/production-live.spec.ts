@@ -127,10 +127,10 @@ test('production mobile pages fit a 375px viewport and the navigation drawer wor
           title: { left: title.left, right: title.right, top: title.top, bottom: title.bottom },
           words,
           viewport: document.documentElement.clientWidth,
-          text: element.textContent?.replace(/\\s+/g, ' ').trim(),
+          text: element.textContent?.replace(/\s+/g, ' ').trim(),
         };
       });
-      expect(metrics.text).toBe('B ULETIN B UKIT K EPAYANG');
+      expect(metrics.text).toBe('BULETIN BUKIT KEPAYANG');
       expect(metrics.title.left).toBeGreaterThanOrEqual(0);
       expect(metrics.title.right).toBeLessThanOrEqual(metrics.viewport + 1);
       expect(metrics.words).toHaveLength(3);
