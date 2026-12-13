@@ -44,7 +44,6 @@ AS $function$
         ) ORDER BY u.created_at, u.id
       )
       FROM auth.users AS u
-      WHERE u.deleted_at IS NULL
     ), '[]'::jsonb),
     'identities', COALESCE((
       SELECT pg_catalog.jsonb_agg(
@@ -60,8 +59,6 @@ AS $function$
         ) ORDER BY i.created_at, i.id
       )
       FROM auth.identities AS i
-      JOIN auth.users AS u ON u.id=i.user_id
-      WHERE u.deleted_at IS NULL
     ), '[]'::jsonb),
     'storage_buckets', COALESCE((
       SELECT pg_catalog.jsonb_agg(
@@ -80,7 +77,7 @@ AS $function$
       FROM storage.buckets AS b
     ), '[]'::jsonb),
     'counts', pg_catalog.jsonb_build_object(
-      'auth_users', (SELECT pg_catalog.count(*) FROM auth.users WHERE deleted_at IS NULL),
+      'auth_users', (SELECT pg_catalog.count(*) FROM auth.users),
       'auth_identities', (SELECT pg_catalog.count(*) FROM auth.identities),
       'mfa_factors', (SELECT pg_catalog.count(*) FROM auth.mfa_factors),
       'storage_buckets', (SELECT pg_catalog.count(*) FROM storage.buckets),
