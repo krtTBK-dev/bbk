@@ -120,24 +120,17 @@ export function PublicationManager() {
     }
     setImageBusy(true);
     try {
-      const ok = await uploadMedia({
+      const uploaded = await uploadMedia({
         name: draftForm.title.trim() || file.name.replace(/\\.[^.]+$/, ''),
         type: 'image',
         credit: draftForm.imageCredit.trim(),
         category: draftForm.category,
       }, file);
-      if (!ok) {
+      if (!uploaded) {
         setImageUploadError('Gambar gagal dimuat naik. Semak mesej status backend di bahagian atas halaman dan pastikan sesi editor masih aktif.');
         return;
       }
-      // Confirm the newly created record from the server; never guess a URL from local state.
-      const response = await fetch('/api/editorial/media', { cache: 'no-store' });
-      const payload = await response.json().catch(() => ({}));
-      const match = Array.isArray(payload.media) ? payload.media.find((item: { name?: string; credit?: string; category?: string; createdAt?: string; url?: string }) =>
-        item.name === (draftForm.title.trim() || file.name.replace(/\\.[^.]+$/, ''))
-        && item.credit === draftForm.imageCredit.trim() && item.category === draftForm.category) : null;
-      if (response.ok && match?.url) setDraftForm((current) => ({ ...current, heroImage: match.url }));
-      else setImageUploadError('Fail sudah dimuat naik tetapi pautannya belum dapat disahkan. Buka pustaka media dan pilih imej terkini.');
+      setDraftForm((current) => ({ ...current, heroImage: uploaded.url }));
     } catch {
       setImageUploadError('Muat naik gagal. Cuba semula selepas menyemak sambungan dan sesi editor.');
     } finally {
