@@ -93,6 +93,7 @@ jobs:
           npm run test:editorial:outbox-cron
           npm run test:editorial:media-replacement
           npm run test:editorial:runtime-identity
+          npm run test:auth-security
       - name: Verify production Supabase schema and seeded public content before deploy
         shell: bash
         run: |
@@ -220,3 +221,8 @@ jobs:
           BBK_E2E_APP_URL="$BBK_PRODUCTION_SITE_URL" \
           BBK_E2E_NO_LOCAL_SERVER=1 \
             npm run test:e2e -- e2e/production-live.spec.ts
+      - name: Run bounded anonymous production read concurrency test
+        shell: bash
+        env:
+          BBK_PRODUCTION_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+        run: npm run test:production:load
