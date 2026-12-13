@@ -112,7 +112,7 @@ interface NewsroomContextValue extends NewsroomState {
   toggleAnnouncement: (id: string) => Promise<boolean>;
   deleteAnnouncement: (id: string) => Promise<boolean>;
   addMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly'>) => Promise<boolean>;
-  uploadMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly' | 'url'>, file: File, replaceId?: string) => Promise<boolean>;
+  uploadMedia: (asset: Omit<MediaAsset, 'id' | 'createdAt' | 'localOnly' | 'url'>, file: File, replaceId?: string) => Promise<MediaAsset | false>;
   deleteMedia: (id: string) => Promise<boolean>;
   trackEvent: (event: Pick<AnalyticsEvent, 'type' | 'articleId' | 'platform'>) => void;
   addMessage: (message: Pick<NewsroomMessage, 'type' | 'name' | 'contact' | 'subject' | 'message' | 'articleSlug' | 'attachments'>) => void;
@@ -518,7 +518,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
           : [result.asset as MediaAsset, ...current.media],
       }));
       setStorageError('');
-      return true;
+      return result.asset as MediaAsset;
     } catch (error) {
       setStorageError(formatEditorialApiError(0, error instanceof Error ? error.message : undefined, 'Muat naik media gagal.'));
       return false;
