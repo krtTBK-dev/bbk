@@ -50,7 +50,7 @@ export function MfaFlow({ mode, nextPath }: Props) {
           }
 
           // Remove only abandoned, unverified enrolment attempts from this account.
-          for (const factor of (factors?.totp ?? []).filter((item) => item.status === 'unverified')) {
+          for (const factor of (factors?.all ?? []).filter((item) => item.factor_type === 'totp' && item.status === 'unverified')) {
             const removed = await supabase.auth.mfa.unenroll({ factorId: factor.id });
             if (removed.error) throw removed.error;
           }
