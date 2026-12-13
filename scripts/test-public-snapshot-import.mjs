@@ -185,6 +185,10 @@ try {
     ...approval,
     SUPABASE_URL: 'https://mplzoqudbzrevhehghbc.supabase.co',
     BBK_EXPECTED_PROJECT_REF: 'mplzoqudbzrevhehghbc',
+    // Override workflow-level approvals so this test deterministically exercises
+    // the production safety gate instead of attempting a live Supabase login.
+    BBK_PRODUCTION_BACKUP_RESTORE_VERIFIED: 'NO',
+    BBK_PRODUCTION_CTO_APPROVAL: 'NO',
   });
   assert.equal(blockedProductionApply.code, 1);
   assert.match(blockedProductionApply.stderr, /Production apply requires verified backup\/restore evidence and explicit CTO approval/);
