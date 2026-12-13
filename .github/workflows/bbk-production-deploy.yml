@@ -210,3 +210,12 @@ jobs:
           curl --fail --silent --show-error "$base/api/public/calendar" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!Array.isArray(v.events))process.exit(1)})"
           status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$base/api/editorial/inbox")"
           test "$status" = '401' -o "$status" = '403'
+
+      - name: Run live production browser acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx playwright install --with-deps chromium
+          BBK_E2E_APP_URL="$BBK_PRODUCTION_SITE_URL" \
+          BBK_E2E_NO_LOCAL_SERVER=1 \
+            npm run test:e2e -- e2e/production-live.spec.ts
