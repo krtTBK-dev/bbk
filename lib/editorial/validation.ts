@@ -69,7 +69,7 @@ export function validateEditorialArticle(value: unknown): value is Article {
       || !boundedString(value.reporterName, 160, false)
       || !validImageReference(value.heroImage)
       || !boundedString(value.imageCredit, 240)
-      || !Array.isArray(value.additionalImages) || value.additionalImages.length > 50
+      || !Array.isArray(value.additionalImages) || value.additionalImages.length > 10
       || !value.additionalImages.every(validImageReference)
       || !validCalendarDate(value.coverageDate)
       || !validOptionalDate(value.createdAt) || typeof value.createdAt !== 'string'
