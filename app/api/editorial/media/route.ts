@@ -129,7 +129,7 @@ async function createOrReplaceEditorialMedia(request: Request) {
   const { error: uploadError } = await supabase.storage.from(mediaBucket).upload(path, file, {
     contentType: file.type, cacheControl: '31536000', upsert: false,
   });
-  if (uploadError) return NextResponse.json({ error: 'Storage tidak tersedia untuk memuat naik fail.' }, { status: 503 });
+  if (uploadError) return NextResponse.json({ error: `Storage menolak fail: ${uploadError.message}` }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
 
   const asset: MediaAsset = {
     id: crypto.randomUUID(), name, type: type as 'image' | 'poster',
@@ -267,7 +267,10 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try { return await createOrReplaceEditorialMedia(request); }
-  catch { return NextResponse.json({ error: 'Pangkalan data atau Storage gagal menyimpan media.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } }); }
+  catch (cause) {
+    const detail = cause instanceof Error ? cause.message : 'Ralat tidak diketahui';
+    return NextResponse.json({ error: `Muat naik gagal di pelayan: ${detail}` }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
 }
 
 export async function DELETE(request: Request) {
