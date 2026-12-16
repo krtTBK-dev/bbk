@@ -175,6 +175,10 @@ assert.match(businessDirectoryMigration, /GRANT SELECT \\([\\s\\S]*?is_featured[
 assert.doesNotMatch(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\\.(orders|payments|carts)/i,
   'directory-first migration must not activate checkout, orders or payments');
 
+assert.match(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\\.business_verification_audit/i);
+assert.match(businessDirectoryMigration, /CREATE OR REPLACE FUNCTION public\\.set_business_verification_status/i);
+assert.match(businessDirectoryMigration, /GRANT EXECUTE ON FUNCTION public\\.set_business_verification_status\\(uuid,text,uuid\\) TO service_role/i);
+assert.match(businessDirectoryMigration, /REVOKE ALL ON FUNCTION public\\.set_business_verification_status\\(uuid,text,uuid\\) FROM public, anon, authenticated/i);
 const identityUpdateGrant = await readFile(
   'supabase/staging/20261211035500_bbk_identity_upsert_update.sql', 'utf8',
 );
