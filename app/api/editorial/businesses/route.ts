@@ -37,14 +37,14 @@ export async function PATCH(request: Request) {
 
   try {
     const admin = createSupabaseAdminClient();
-    const { data, error } = await admin.from('businesses').update({
-      verification_status: status,
-      verified_at: status === 'verified' ? new Date().toISOString() : null,
-      updated_at: new Date().toISOString(),
-    }).eq('id', id).select('id,verification_status,verified_at').maybeSingle();
-    if (error) return NextResponse.json({ error: 'Keputusan tidak dapat disimpan.' }, { status: 503 });
-    if (!data) return NextResponse.json({ error: 'Rekod perniagaan tidak ditemui.' }, { status: 404 });
-    return NextResponse.json({ code: 'SAVED', business: data }, { headers: { 'Cache-Control': 'no-store' } });
+    const { data, error } = await admin.rpc('set_business_verification_status', {
+      p_business_id: id,
+      p_status: status,
+      p_actor_user_id: auth.editor.user.id,
+    });
+    if (error) return NextResponse.json({ error: 'Keputusan tidak dapat disimpan atau kuasa pengesahan tidak sah.' }, { status: 503 });
+    if (data !== true) return NextResponse.json({ error: 'Rekod perniagaan tidak ditemui.' }, { status: 404 });
+    return NextResponse.json({ code: 'SAVED', business: { id, verification_status: status } }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'Perkhidmatan direktori tidak tersedia.' }, { status: 503 });
   }
