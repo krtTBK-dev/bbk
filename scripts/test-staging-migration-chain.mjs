@@ -27,11 +27,12 @@ const migrations = [
   ['20261211035000_bbk_identity_upsert_select.sql', '20261211035000_bbk_identity_upsert_select.sql'],
   ['20261211035500_bbk_identity_upsert_update.sql', '20261211035500_bbk_identity_upsert_update.sql'],
   ['20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql', '20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql'],
+  ['20261217010000_bbk_business_directory.sql', '20261217010000_bbk_business_directory.sql'],
 ];
 
-assert.equal(migrations.length, 25, 'the staging source chain must include all existing migrations plus the Inbox E2E cleanup privilege migration');
-assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 25,
-  'all 24 migration timestamps must be unique and ordered');
+assert.equal(migrations.length, 26, 'the staging source chain must include all existing migrations plus the BBK business directory migration');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 26,
+  'all 26 migration timestamps must be unique and ordered');
 
 const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
 const rbacStart = workflow.indexOf('  apply-rbac-schema:');
@@ -163,6 +164,14 @@ assert.match(inboxCleanupGrant, /GRANT DELETE ON TABLE public\.editorial_complai
 assert.match(inboxCleanupGrant, /REVOKE DELETE ON TABLE public\.editorial_complaint_notification_outbox\s+FROM PUBLIC, anon, authenticated;/);
 assert.doesNotMatch(inboxCleanupGrant, /GRANT DELETE[^;]+TO (PUBLIC|anon|authenticated)/i,
   'only the staging service_role may delete E2E notification outbox rows');
+
+const businessDirectoryMigration = await readFile('supabase/staging/20261217010000_bbk_business_directory.sql', 'utf8');
+assert.match(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\\.businesses/i);
+assert.match(businessDirectoryMigration, /verification_status = 'verified'/i);
+assert.match(businessDirectoryMigration, /REVOKE ALL ON TABLE public\\.businesses FROM PUBLIC, anon, authenticated/i);
+assert.match(businessDirectoryMigration, /GRANT SELECT \\([\\s\\S]*?is_featured[\\s\\S]*?\\) ON TABLE public\\.businesses TO anon, authenticated/i);
+assert.doesNotMatch(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\\.(orders|payments|carts)/i,
+  'directory-first migration must not activate checkout, orders or payments');
 
 const identityUpdateGrant = await readFile(
   'supabase/staging/20261211035500_bbk_identity_upsert_update.sql', 'utf8',
