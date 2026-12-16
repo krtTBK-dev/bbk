@@ -8,7 +8,7 @@ export const runtime = 'nodejs';
 
 const TYPES = new Set(['physical','online','service','hybrid']);
 const URL_FIELDS = ['website_url','facebook_url','instagram_url','tiktok_url'] as const;
-const DISTRICTS = new Set(['Seremban','Port Dickson','Jempol','Jelebu','Kuala Pilah','Rembau','Tampin','Kecil Linggi','Lain-lain']);
+const DISTRICTS = new Set(['Seremban','Port Dickson','Jempol','Jelebu','Kuala Pilah','Rembau','Tampin','Lain-lain']);
 
 function clean(value: unknown, max: number) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -36,6 +36,7 @@ export async function POST(request: Request) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return NextResponse.json({ error: 'Data borang tidak sah.' }, { status: 400 });
   }
+  if (body.consent !== true) return NextResponse.json({ error: 'Persetujuan penggunaan maklumat diperlukan.' }, { status: 400 });
   if (typeof body.website_trap === 'string' && body.website_trap.trim()) {
     return NextResponse.json({ error: 'Permohonan tidak dapat diterima.' }, { status: 400 });
   }
@@ -48,13 +49,13 @@ export async function POST(request: Request) {
   const locality = clean(body.locality, 120);
   const address = clean(body.address, 300);
   const contactName = clean(body.contact_name, 100);
-  const contactPhone = clean(body.contact_phone, 40);
+  const contactPhone = normaliseWhatsApp(clean(body.contact_phone, 40));
   const contactEmail = clean(body.contact_email, 254).toLowerCase();
   const whatsapp = normaliseWhatsApp(clean(body.whatsapp, 40));
   const urls = Object.fromEntries(URL_FIELDS.map((key) => [key, clean(body[key], 500)])) as Record<(typeof URL_FIELDS)[number], string>;
 
   if (name.length < 2 || description.length < 20 || !categoryId || !TYPES.has(businessType)
-      || !DISTRICTS.has(district) || contactName.length < 2 || contactPhone.length < 8
+      || !DISTRICTS.has(district) || contactName.length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(contactPhone)
       || !/^\+[1-9][0-9]{7,14}$/.test(whatsapp)
       || (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail))
       || URL_FIELDS.some((key) => !validOptionalUrl(urls[key]))) {
@@ -68,6 +69,11 @@ export async function POST(request: Request) {
     if (categoryError || !category) {
       return NextResponse.json({ error: 'Kategori perniagaan tidak sah atau tidak aktif.' }, { status: 400 });
     }
+
+    const { count, error: throttleError } = await admin.from('businesses').select('id', { count: 'exact', head: true })
+      .eq('contact_phone', contactPhone).gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+    if (throttleError) return NextResponse.json({ error: 'Semakan keselamatan permohonan tidak tersedia.' }, { status: 503 });
+    if ((count ?? 0) >= 3) return NextResponse.json({ error: 'Had tiga permohonan bagi nombor ini dalam tempoh 24 jam telah dicapai.' }, { status: 429 });
 
     const slug = `${slugify(name)}-${randomBytes(3).toString('hex')}`;
     const { data, error } = await admin.from('businesses').insert({
