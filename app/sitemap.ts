@@ -5,9 +5,7 @@ import { publicFallbackArticles } from '@/lib/public-fallback';
 const siteUrl = 'https://bbk.krtbukitkepayang.workers.dev';
 const publicPages = [
   '/',
-  '/berita',
   '/arkib',
-  '/kategori',
   '/galeri',
   '/laporan-khas',
   '/kalendar',
@@ -26,8 +24,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const pages: MetadataRoute.Sitemap = publicPages.map((path) => ({
     url: new URL(path, siteUrl).toString(),
     lastModified: new Date('2026-12-16T00:00:00+08:00'),
-    changeFrequency: path === '/' || path === '/berita' ? 'daily' : 'weekly',
-    priority: path === '/' ? 1 : path === '/berita' ? 0.9 : 0.6,
+    changeFrequency: path === '/' ? 'daily' : 'weekly',
+    priority: path === '/' ? 1 : 0.6,
   }));
 
   let articles: Array<{ slug: string; publishedAt: string | null }> = [];
