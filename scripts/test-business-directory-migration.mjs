@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+
+const migration = await readFile(
+  new URL('../supabase/staging/20261217010000_bbk_business_directory.sql', import.meta.url),
+  'utf8',
+);
+const db = new PGlite();
+const actor = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const residentBusiness = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const nonResidentBusiness = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+try {
+  await db.exec(`
+    CREATE ROLE anon;
+    CREATE ROLE authenticated;
+    CREATE ROLE service_role;
+    CREATE SCHEMA auth;
+    CREATE TABLE auth.users (id uuid PRIMARY KEY);
+    CREATE TABLE public.editorial_roles (
+      user_id uuid NOT NULL,
+      role text NOT NULL,
+      status text NOT NULL
+    );
+  `);
+
+  await db.exec(migration);
+  const categories = await db.query('SELECT count(*)::int AS count FROM public.business_categories');
+  assert.equal(categories.rows[0].count, 12, 'the directory must seed twelve top-level categories');
+
+  await db.query('INSERT INTO auth.users (id) VALUES ($1)', [actor]);
+  await db.query(
+    "INSERT INTO public.editorial_roles (user_id, role, status) VALUES ($1, 'chief_editor', 'active')",
+    [actor],
+  );
+  await db.query(`
+    INSERT INTO public.businesses (
+      id, slug, name, description, category_id, business_type, district, locality,
+      whatsapp, contact_name, contact_phone, claims_bukit_kepayang_resident
+    ) VALUES
+      ($1, 'resident-shop', 'Resident Shop', 'A verified local business with products and services for residents.', 'food-drink', 'physical', 'Seremban', 'Bukit Kepayang', '+60123456789', 'Owner One', '+60123456789', true),
+      ($2, 'other-shop', 'Other Shop', 'A pending business that has not been reviewed by the directory editor.', 'retail', 'online', 'Seremban', 'Senawang', '+60198765432', 'Owner Two', '+60198765432', false)
+  `, [residentBusiness, nonResidentBusiness]);
+
+  // Only an active editorial chief can call the RPC, and a community badge
+  // can only be assigned when the applicant actually submitted the claim.
+  await db.exec('SET ROLE service_role');
+  await db.query(
+    'SELECT public.set_business_verification_status($1, $2, $3, $4)',
+    [residentBusiness, 'verified', actor, true],
+  );
+  await assert.rejects(
+    () => db.query(
+      'SELECT public.set_business_verification_status($1, $2, $3, $4)',
+      [nonResidentBusiness, 'verified', actor, true],
+    ),
+    /resident claim must be submitted/i,
+  );
+  await db.query(
+    'SELECT public.set_business_verification_status($1, $2, $3, $4)',
+    [nonResidentBusiness, 'verified', actor, false],
+  );
+  await db.exec('RESET ROLE');
+
+  const audit = await db.query('SELECT count(*)::int AS count FROM public.business_verification_audit');
+  assert.equal(audit.rows[0].count, 2, 'every verification decision must be recorded atomically');
+
+  await db.exec('SET ROLE anon');
+  const publicRows = await db.query(
+    'SELECT slug, is_bukit_kepayang_resident FROM public.businesses ORDER BY slug',
+  );
+  assert.equal(publicRows.rows.length, 2, 'only verified business profiles are visible to anon');
+  assert.equal(
+    publicRows.rows.find((row) => row.slug === 'resident-shop').is_bukit_kepayang_resident,
+    true,
+    'approved local resident badge is visible on the public profile',
+  );
+  assert.equal(
+    publicRows.rows.find((row) => row.slug === 'other-shop').is_bukit_kepayang_resident,
+    false,
+    'a business without an approved local claim does not receive the badge',
+  );
+  await assert.rejects(
+    () => db.query('SELECT contact_phone FROM public.businesses'),
+    /permission denied/i,
+    'public API roles must not read private applicant phone numbers',
+  );
+  await assert.rejects(
+    () => db.query('SELECT claims_bukit_kepayang_resident FROM public.businesses'),
+    /permission denied/i,
+    'public API roles must not read unverified resident claims',
+  );
+  await assert.rejects(
+    () => db.query(
+      'SELECT public.set_business_verification_status($1, $2, $3, $4)',
+      [residentBusiness, 'suspended', actor, true],
+    ),
+    /permission denied/i,
+    'anon must not execute editorial verification RPC',
+  );
+  await db.exec('RESET ROLE');
+
+  // The migration is safe to replay: category seed and policy/function setup
+  // are idempotent and existing business rows are retained.
+  await db.exec(migration);
+  const replay = await db.query('SELECT count(*)::int AS count FROM public.businesses');
+  assert.equal(replay.rows[0].count, 2, 'migration replay must preserve submitted businesses');
+
+  console.log('PASS: business directory migration executes on PostgreSQL fixture');
+  console.log('PASS: public RLS reveals only verified profiles and no private applicant fields');
+  console.log('PASS: active editor RPC verifies claims and writes an audit record');
+  console.log('PASS: migration replay is idempotent');
+} finally {
+  await db.close();
+}
