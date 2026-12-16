@@ -7,6 +7,7 @@ const publicRoutes = [
   '/', '/carian', '/arkib', '/galeri', '/kalendar',
   '/kategori/berita-komuniti', '/tentang-kami', '/aduan',
   '/hubungi-editor', '/laporan-khas', '/polisi-editorial', '/polisi-privasi',
+  '/dunia-perniagaan-digital', '/direktori-perniagaan',
 ];
 
 test('successful empty Supabase responses replace the snapshot, including categories', async ({ page }) => {
@@ -162,6 +163,20 @@ test('anonymous users cannot enter the newsroom or mutate editorial data', async
   });
   expect(mutation.status).toBe(503);
   expect(mutation.body.error).toContain('belum dikonfigurasi');
+});
+
+test('business directory is public, honest about an empty listing and accepts applications', async ({ page }) => {
+  const response = await page.goto('/direktori-perniagaan');
+  expect(response?.status()).toBe(200);
+  await expect(page.getByRole('heading', { level: 1, name: /Direktori Perniagaan/ })).toBeVisible();
+  await expect(page.locator('.business-category-grid button')).toHaveCount(13);
+  await expect(page.locator('.business-card')).toHaveCount(0);
+  await expect(page.locator('.business-directory-empty')).toContainText('Direktori sedang menerima penyertaan pertama.');
+  await expect(page.getByLabel(/Nama perniagaan/)).toBeVisible();
+  await expect(page.getByLabel(/WhatsApp perniagaan/)).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Saya mengesahkan maklumat ini benar/ })).toBeVisible();
+  await page.goto('/dunia-perniagaan-digital');
+  await expect(page.getByRole('link', { name: /Jelajah direktori/ })).toHaveAttribute('href', '/direktori-perniagaan');
 });
 
 test('mobile public pages have no horizontal page overflow and the menu opens', async ({ page }) => {
