@@ -11,7 +11,7 @@ async function getBusiness(slug:string):Promise<PublicBusiness|null>{
   try{
     const supabase=createSupabasePublicClient();
     const {data,error}=await supabase.from('businesses')
-      .select('id,slug,name,description,category_id,business_type,state,district,locality,address,whatsapp,website_url,facebook_url,instagram_url,tiktok_url,logo_url,cover_image_url,is_featured,verified_at,created_at,updated_at')
+      .select('id,slug,name,description,category_id,business_type,state,district,locality,address,whatsapp,website_url,facebook_url,instagram_url,tiktok_url,logo_url,cover_image_url,is_featured,is_bukit_kepayang_resident,verified_at,created_at,updated_at')
       .eq('slug',slug).maybeSingle();
     if(error||!data)return null;
     return data as PublicBusiness;
@@ -45,7 +45,7 @@ export default async function BusinessProfilePage({params}:Props){
         {business.cover_image_url&&<div className="business-profile-cover"><img src={business.cover_image_url} alt={`Gambar ${business.name}`}/></div>}
         <div className="business-profile-main">
           <div className="business-profile-logo">{business.logo_url?<img src={business.logo_url} alt={`Logo ${business.name}`}/>:<Store size={42}/>}</div>
-          <div className="business-profile-title"><span className="business-card-category">DIREKTORI PERNIAGAAN BBK</span><h1>{business.name}</h1><span className="business-verified"><BadgeCheck size={16}/> Maklumat perniagaan disahkan</span></div>
+          <div className="business-profile-title"><span className="business-card-category">DIREKTORI PERNIAGAAN BBK</span><h1>{business.name}</h1><span className="business-verified"><BadgeCheck size={16}/> Maklumat perniagaan disahkan</span>{business.is_bukit_kepayang_resident&&<span className="business-local-badge">Peniaga komuniti Bukit Kepayang</span>}</div>
           <p className="business-profile-description">{business.description}</p>
           <div className="business-profile-facts"><span><MapPin size={17}/>{[business.locality,business.district,business.state].filter(Boolean).join(', ')}</span><span><Store size={17}/>{BUSINESS_TYPE_LABELS[business.business_type]}</span></div>
           {business.address&&<p className="business-profile-address"><strong>Alamat perniagaan</strong><br/>{business.address}</p>}
