@@ -45,6 +45,63 @@ create table if not exists public.businesses (
   constraint businesses_slug_format check (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$')
 );
 
+create table if not exists public.business_verification_audit (
+  id bigint generated always as identity primary key,
+  business_id uuid not null references public.businesses(id) on delete cascade,
+  actor_user_id uuid not null references auth.users(id),
+  old_status text not null check (old_status in ('pending','verified','rejected','suspended')),
+  new_status text not null check (new_status in ('pending','verified','rejected','suspended')),
+  created_at timestamptz not null default now()
+);
+
+alter table public.business_verification_audit enable row level security;
+revoke all on table public.business_verification_audit from public, anon, authenticated;
+
+create or replace function public.set_business_verification_status(
+  p_business_id uuid,
+  p_status text,
+  p_actor_user_id uuid
+) returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog, public, auth
+as $function$
+declare
+  v_old_status text;
+begin
+  if p_status not in ('verified','rejected','suspended') then
+    raise exception 'Invalid business verification status';
+  end if;
+  if not exists (
+    select 1 from public.editorial_roles
+    where user_id = p_actor_user_id
+      and role in ('chief_editor','assistant_chief_editor')
+      and status = 'active'
+  ) then
+    raise exception 'Active chief editor permission required';
+  end if;
+
+  select verification_status into v_old_status
+  from public.businesses
+  where id = p_business_id
+  for update;
+  if not found then return false; end if;
+
+  update public.businesses
+  set verification_status = p_status,
+      verified_at = case when p_status = 'verified' then now() else null end,
+      updated_at = now()
+  where id = p_business_id;
+
+  insert into public.business_verification_audit (business_id, actor_user_id, old_status, new_status)
+  values (p_business_id, p_actor_user_id, v_old_status, p_status);
+  return true;
+end;
+$function$;
+
+revoke all on function public.set_business_verification_status(uuid,text,uuid) from public, anon, authenticated;
+grant execute on function public.set_business_verification_status(uuid,text,uuid) to service_role;
+
 create index if not exists businesses_public_status_idx
   on public.businesses (verification_status, is_featured desc, name);
 create index if not exists businesses_category_status_idx
