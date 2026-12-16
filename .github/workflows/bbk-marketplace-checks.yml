@@ -55,5 +55,7 @@ jobs:
         run: npm run test:editorial:rbac:migration
       - name: FK index migration regression tests
         run: npm run test:staging:fk-index-migration
+      - name: Business directory migration, RLS and verification audit tests
+        run: npm run test:business-directory:migration
       - name: Next.js production build
         run: npm run build
