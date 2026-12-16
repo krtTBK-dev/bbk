@@ -10,6 +10,7 @@ const publicPages = [
   '/laporan-khas',
   '/kalendar',
   '/dunia-perniagaan-digital',
+  '/direktori-perniagaan',
   '/kedai-kepayang',
   '/tentang-kami',
   '/hubungi-editor',
