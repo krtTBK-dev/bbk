@@ -6,6 +6,7 @@ on:
       - feature/bbk-marketplace-directory-main
     paths:
       - 'app/**'
+      - 'components/business-directory.tsx'
       - 'components/**'
       - 'lib/**'
       - 'supabase/staging/**'
