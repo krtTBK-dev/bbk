@@ -16,6 +16,7 @@ on:
       - components/admin/publications.tsx
       - context/newsroom.tsx
       - app/globals.css
+      - public/**
       - supabase/production/**
   workflow_dispatch:
     inputs:
