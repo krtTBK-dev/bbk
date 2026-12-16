@@ -6,7 +6,7 @@ import './globals.css';
 import './font-masthead.css';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://bbk.krtbukitkepayang.workers.dev';
-const siteShareImage = '/brand/bbk-official-masthead.jpg';
+const siteShareImage = 'https://i.postimg.cc/kgTMnzJd/Gemini-Generated-Image-rpb30crpb30crpb3.jpg';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
