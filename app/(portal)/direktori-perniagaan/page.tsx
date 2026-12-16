@@ -19,7 +19,7 @@ export default async function BusinessDirectoryPage() {
     const [businessResult,categoryResult] = await Promise.all([
       supabase.from('businesses')
         .select('id,slug,name,description,category_id,business_type,state,district,locality,address,whatsapp,website_url,facebook_url,instagram_url,tiktok_url,logo_url,cover_image_url,is_featured,verified_at,created_at,updated_at')
-        .eq('verification_status','verified').order('is_featured',{ascending:false}).order('name').limit(500),
+        .order('is_featured',{ascending:false}).order('name').limit(500),
       supabase.from('business_categories')
         .select('id,slug,name,description,sort_order').order('sort_order').order('name'),
     ]);
