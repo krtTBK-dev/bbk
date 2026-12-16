@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next';
-import { createSupabaseServerClient, supabaseConfigured } from '@/lib/supabase/server';
+import { createClient } from '@supabase/supabase-js';
 import { publicFallbackArticles } from '@/lib/public-fallback';
 
 const siteUrl = 'https://bbk.krtbukitkepayang.workers.dev';
@@ -20,6 +20,9 @@ const publicPages = [
 
 type PublicArticleRow = { slug: string; published_at: string | null };
 
+// Refresh the sitemap hourly; the endpoint remains publicly readable without a visitor session.
+export const revalidate = 3600;
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const pages: MetadataRoute.Sitemap = publicPages.map((path) => ({
     url: new URL(path, siteUrl).toString(),
@@ -28,29 +31,33 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: path === '/' ? 1 : 0.6,
   }));
 
-  let articles: Array<{ slug: string; publishedAt: string | null }> = [];
-  if (supabaseConfigured()) {
+  let articles: Array<{ slug: string; publishedAt: string | null }> = publicFallbackArticles.map((article) => ({
+    slug: article.slug,
+    publishedAt: article.publishedAt ?? null,
+  }));
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (url && key) {
     try {
-      const supabase = await createSupabaseServerClient();
+      // Use the public anon client, not the cookie-bound SSR client: sitemap crawlers have no user session.
+      const supabase = createClient(url, key, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
       const { data, error } = await supabase
         .from('public_editorial_articles')
         .select('slug,published_at')
         .order('published_at', { ascending: false })
         .limit(50000);
+
       if (!error && data) {
-        articles = (data as PublicArticleRow[]).filter((row) => Boolean(row.slug)).map((row) => ({
-          slug: row.slug,
-          publishedAt: row.published_at,
-        }));
+        articles = (data as PublicArticleRow[])
+          .filter((row) => Boolean(row.slug))
+          .map((row) => ({ slug: row.slug, publishedAt: row.published_at }));
       }
     } catch {
-      // Keep the sitemap available even if the public content database is temporarily unavailable.
+      // Keep a valid sitemap available from the public fallback snapshot if Supabase is unavailable.
     }
-  } else {
-    articles = publicFallbackArticles.map((article) => ({
-      slug: article.slug,
-      publishedAt: article.publishedAt ?? null,
-    }));
   }
 
   const articleUrls: MetadataRoute.Sitemap = articles.map((article) => ({
