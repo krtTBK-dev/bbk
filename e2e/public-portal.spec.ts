@@ -181,7 +181,7 @@ test('business directory is public, honest about an empty listing and accepts ap
 
 test('mobile public pages have no horizontal page overflow and the menu opens', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  for (const route of ['/', '/galeri', '/kalendar', '/kategori/berita-komuniti', '/tentang-kami']) {
+  for (const route of ['/', '/galeri', '/kalendar', '/kategori/berita-komuniti', '/tentang-kami', '/direktori-perniagaan', '/dunia-perniagaan-digital']) {
     await page.goto(route);
     const widths = await page.evaluate(() => ({
       document: document.documentElement.scrollWidth,
