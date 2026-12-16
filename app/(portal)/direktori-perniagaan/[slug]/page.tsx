@@ -12,7 +12,7 @@ async function getBusiness(slug:string):Promise<PublicBusiness|null>{
     const supabase=createSupabasePublicClient();
     const {data,error}=await supabase.from('businesses')
       .select('id,slug,name,description,category_id,business_type,state,district,locality,address,whatsapp,website_url,facebook_url,instagram_url,tiktok_url,logo_url,cover_image_url,is_featured,verified_at,created_at,updated_at')
-      .eq('slug',slug).eq('verification_status','verified').maybeSingle();
+      .eq('slug',slug).maybeSingle();
     if(error||!data)return null;
     return data as PublicBusiness;
   }catch{return null;}
