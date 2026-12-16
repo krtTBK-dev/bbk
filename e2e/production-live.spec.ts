@@ -29,6 +29,19 @@ test('production public routes return successfully without browser runtime error
   expect(runtimeErrors).toEqual([]);
 });
 
+test('production sitemap is publicly readable XML and includes published article URLs', async ({ request }) => {
+  const response = await request.get('/sitemap.xml');
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/xml/i);
+
+  const xml = await response.text();
+  expect(xml).toMatch(/^<\?xml|^<urlset/i);
+  expect(xml).toContain('<urlset');
+  expect(xml).toContain('https://bbk.krtbukitkepayang.workers.dev/');
+  expect(xml).toContain('/berita/');
+  expect((xml.match(/<url>/g) ?? []).length).toBeGreaterThanOrEqual(14);
+});
+
 test('production masthead displays the approved publication name and slogan', async ({ page }) => {
   const response = await page.goto('/');
   expect(response?.status()).toBe(200);
