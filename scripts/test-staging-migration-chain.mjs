@@ -176,6 +176,8 @@ assert.doesNotMatch(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS publ
   'directory-first migration must not activate checkout, orders or payments');
 
 assert.match(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\.business_verification_audit/i);
+assert.match(businessDirectoryMigration, /claims_bukit_kepayang_resident boolean not null default false/i);
+assert.match(businessDirectoryMigration, /is_bukit_kepayang_resident boolean not null default false/i);
 assert.match(businessDirectoryMigration, /CREATE OR REPLACE FUNCTION public\.set_business_verification_status/i);
 assert.match(businessDirectoryMigration, /GRANT EXECUTE ON FUNCTION public\.set_business_verification_status\(uuid,text,uuid\) TO service_role/i);
 assert.match(businessDirectoryMigration, /REVOKE ALL ON FUNCTION public\.set_business_verification_status\(uuid,text,uuid\) FROM public, anon, authenticated/i);
