@@ -51,6 +51,7 @@ export async function POST(request: Request) {
   const contactName = clean(body.contact_name, 100);
   const contactPhone = normaliseWhatsApp(clean(body.contact_phone, 40));
   const contactEmail = clean(body.contact_email, 254).toLowerCase();
+  const claimsLocalResident = body.claims_bukit_kepayang_resident === true;
   const whatsapp = normaliseWhatsApp(clean(body.whatsapp, 40));
   const urls = Object.fromEntries(URL_FIELDS.map((key) => [key, clean(body[key], 500)])) as Record<(typeof URL_FIELDS)[number], string>;
 
@@ -80,6 +81,7 @@ export async function POST(request: Request) {
       slug, name, description, category_id: categoryId, business_type: businessType,
       state: 'Negeri Sembilan', district, locality, address, whatsapp,
       ...urls, contact_name: contactName, contact_phone: contactPhone, contact_email: contactEmail,
+      claims_bukit_kepayang_resident: claimsLocalResident, is_bukit_kepayang_resident: false,
       verification_status: 'pending', is_featured: false,
     }).select('id').single();
 
