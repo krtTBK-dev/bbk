@@ -47,7 +47,7 @@ export function BusinessDirectory({ businesses, categories }: { businesses: Publ
       {visible.length?<>
         <div className="business-card-grid">{visible.map(item=><article className="business-card" key={item.id}>
           <Link href={`/direktori-perniagaan/${item.slug}`} className="business-card-link">
-            <div className="business-card-image">{item.logo_url?<img src={item.logo_url} alt={`Logo ${item.name}`} loading="lazy"/>:<Store size={36}/ >}{item.is_featured&&<span className="business-featured-tag">Pilihan</span>}</div>
+            <div className="business-card-image">{item.logo_url?<img src={item.logo_url} alt={`Logo ${item.name}`} loading="lazy"/>:<Store size={36}/>}{item.is_featured&&<span className="business-featured-tag">Pilihan</span>}</div>
             <div className="business-card-content"><span className="business-card-category">{categoryMap.get(item.category_id)??'Perniagaan'}</span><h3>{item.name}</h3><p>{item.description}</p><span className="business-card-location"><MapPin size={14}/>{[item.locality,item.district].filter(Boolean).join(', ')}</span><span className="business-card-type">{BUSINESS_TYPE_LABELS[item.business_type]}</span></div>
           </Link>
           <a className="business-card-contact" href={`https://wa.me/${item.whatsapp.replace(/[^0-9]/g,'')}`} target="_blank" rel="noreferrer">WhatsApp peniaga <ArrowRight size={15}/></a>
