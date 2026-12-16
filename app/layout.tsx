@@ -5,22 +5,23 @@ import { AnalyticsTracker } from '@/components/analytics-tracker';
 import './globals.css';
 import './font-masthead.css';
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://bbk.krtbukitkepayang.workers.dev';
 const siteShareImage = '/brand/bbk-official-masthead.jpg';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: { default: 'Buletin Bukit Kepayang', template: '%s | Buletin Bukit Kepayang' },
-  description: 'Buletin digital komuniti Taman Bukit Kepayang, diterbitkan oleh BBK — Media Rasmi KRT Taman Bukit Kepayang. Aspirasi Kita, Cerita Kita, Komuniti Kita.',
+  title: { default: 'Buletin Bukit Kepayang | Portal Berita & Info Komuniti KRT', template: '%s | Buletin Bukit Kepayang' },
+  description: 'Portal rasmi berita, aktiviti kejiranan, dan laporan komuniti Kawasan Rukun Tetangga (KRT) Taman Bukit Kepayang, Seremban 2.',
+  alternates: { canonical: '/' },
   applicationName: 'Buletin Bukit Kepayang',
   keywords: ['Bukit Kepayang', 'Seremban', 'KRT', 'berita komuniti', 'Negeri Sembilan'],
   openGraph: {
     type: 'website', locale: 'ms_MY', siteName: 'Buletin Bukit Kepayang',
-    title: 'Buletin Bukit Kepayang', description: 'Buletin digital komuniti Taman Bukit Kepayang.',
-    images: [{ url: siteShareImage, alt: 'Masthead rasmi Berita Bukit Kepayang' }],
+    title: 'Buletin Bukit Kepayang - Info & Aktiviti Komuniti', description: 'Ikuti perkembangan terkini, program gotong-royong, sukan, dan pengumuman rasmi KRT Taman Bukit Kepayang.',
+    url: '/', images: [{ url: siteShareImage, alt: 'Buletin Bukit Kepayang — Info dan aktiviti komuniti KRT Taman Bukit Kepayang' }],
   },
-  twitter: { card: 'summary_large_image', title: 'Buletin Bukit Kepayang', description: 'Buletin digital komuniti Taman Bukit Kepayang.', images: [siteShareImage] },
-  robots: { index: false, follow: false },
+  twitter: { card: 'summary_large_image', title: 'Buletin Bukit Kepayang - Info & Aktiviti Komuniti', description: 'Ikuti perkembangan terkini, program gotong-royong, sukan, dan pengumuman rasmi KRT Taman Bukit Kepayang.', images: [siteShareImage] },
+  robots: { index: true, follow: true },
   // Favicon & ikon peranti daripada ikon ringkas BBK (tiga kotak huruf).
   // Fail berada dalam app/ (favicon.ico, icon.png, apple-icon.png) supaya
   // Next.js menjana pautan <link rel="icon"> secara automatik.
