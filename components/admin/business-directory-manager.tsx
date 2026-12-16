@@ -6,7 +6,7 @@ import { BadgeCheck, RefreshCw, Store } from 'lucide-react';
 type BusinessRow = {
   id:string; slug:string; name:string; description:string; category_id:string; business_type:string;
   district:string; locality:string; whatsapp:string; contact_name:string; contact_phone:string;
-  contact_email:string; verification_status:'pending'|'verified'|'rejected'|'suspended';
+  contact_email:string; claims_bukit_kepayang_resident:boolean; is_bukit_kepayang_resident:boolean; verification_status:'pending'|'verified'|'rejected'|'suspended';
   created_at:string; verified_at:string|null;
 };
 
@@ -34,10 +34,10 @@ export function BusinessDirectoryManager(){
       .finally(()=>{if(active)setLoading(false);});
     return()=>{active=false;};
   },[]);
-  async function decide(id:string,status:BusinessRow['verification_status']){
+  async function decide(id:string,status:BusinessRow['verification_status'],localBadge=false){
     setBusy(id);setError('');setNotice('');
     try{
-      await request('/api/editorial/businesses',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,verification_status:status})});
+      await request('/api/editorial/businesses',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,verification_status:status,is_bukit_kepayang_resident:localBadge})});
       await refresh();
       setNotice(status==='verified'?'Perniagaan disahkan dan boleh dipaparkan kepada umum.':status==='rejected'?'Permohonan ditolak.':'Penyenaraian digantung.');
     }catch(cause){setError(cause instanceof Error?cause.message:'Keputusan tidak dapat disimpan.');}
@@ -53,12 +53,12 @@ export function BusinessDirectoryManager(){
       {notice&&<p className="form-inline-success" role="status">{notice}</p>}
       {loading?<p>Memuatkan permohonan…</p>:pending.length===0?<div className="admin-empty-small"><Store size={26}/><p>Tiada permohonan baharu menunggu semakan.</p></div>:
       <div className="admin-panel-list">{pending.map(row=><article className="business-admin-row" key={row.id}>
-        <div className="business-admin-row-main"><span className="business-admin-status">MENUNGGU SEMAKAN</span><h3>{row.name}</h3><p>{row.description}</p><div className="business-admin-meta"><span>{row.category_id}</span><span>{[row.locality,row.district].filter(Boolean).join(', ')}</span><span>Hantar: {new Date(row.created_at).toLocaleDateString('ms-MY')}</span></div><div className="business-admin-contact"><strong>Wakil:</strong> {row.contact_name} · {row.contact_phone}{row.contact_email ? ' · ' + row.contact_email : ''}<br/><strong>WhatsApp awam:</strong> {row.whatsapp}</div></div>
-        <div className="business-admin-actions"><button type="button" className="button admin-primary-button" disabled={Boolean(busy)} onClick={()=>void decide(row.id,'verified')}>{busy===row.id?'Menyimpan…':<><BadgeCheck size={15}/> Sahkan</>}</button><button type="button" className="button admin-secondary-button" disabled={Boolean(busy)} onClick={()=>void decide(row.id,'rejected')}>Tolak</button></div>
+        <div className="business-admin-row-main"><span className="business-admin-status">MENUNGGU SEMAKAN</span><h3>{row.name}</h3><p>{row.description}</p><div className="business-admin-meta"><span>{row.category_id}</span><span>{[row.locality,row.district].filter(Boolean).join(', ')}</span><span>Hantar: {new Date(row.created_at).toLocaleDateString('ms-MY')}</span></div><div className="business-admin-contact">{row.claims_bukit_kepayang_resident&&<strong className="business-admin-local-claim">Memohon label penduduk Bukit Kepayang</strong>}<br/><strong>Wakil:</strong> {row.contact_name} · {row.contact_phone}{row.contact_email ? ' · ' + row.contact_email : ''}<br/><strong>WhatsApp awam:</strong> {row.whatsapp}</div></div>
+        <div className="business-admin-actions"><button type="button" className="button admin-primary-button" disabled={Boolean(busy)} onClick={()=>void decide(row.id,'verified',false)}>{busy===row.id?'Menyimpan…':<><BadgeCheck size={15}/> Sahkan</>}</button>{row.claims_bukit_kepayang_resident&&<button type="button" className="button admin-secondary-button" disabled={Boolean(busy)} onClick={()=>void decide(row.id,'verified',true)}>Sahkan + label TBK</button>}<button type="button" className="button admin-secondary-button" disabled={Boolean(busy)} onClick={()=>void decide(row.id,'rejected',false)}>Tolak</button></div>
       </article>)}</div>}
     </section>
     <section className="admin-panel"><div className="admin-panel-head"><div><h2>Senarai diterbitkan</h2><p>Penjual yang telah disahkan dan boleh dilihat oleh pengguna awam.</p></div></div>
-      {published.length===0?<p className="admin-empty-small">Belum ada perniagaan disahkan.</p>:<div className="admin-panel-list">{published.map(row=><article className="business-admin-row compact" key={row.id}><div><strong>{row.name}</strong><p>{[row.locality,row.district].filter(Boolean).join(', ')} · {row.whatsapp}</p><small>Disahkan {row.verified_at?new Date(row.verified_at).toLocaleDateString('ms-MY'):'—'}</small></div><button type="button" className="button admin-secondary-button" disabled={Boolean(busy)} onClick={()=>void decide(row.id,'suspended')}>Gantung</button></article>)}</div>}
+      {published.length===0?<p className="admin-empty-small">Belum ada perniagaan disahkan.</p>:<div className="admin-panel-list">{published.map(row=><article className="business-admin-row compact" key={row.id}><div><strong>{row.name}</strong>{row.is_bukit_kepayang_resident&&<span className="business-admin-status">LABEL KOMUNITI TBK</span>}<p>{[row.locality,row.district].filter(Boolean).join(', ')} · {row.whatsapp}</p><small>Disahkan {row.verified_at?new Date(row.verified_at).toLocaleDateString('ms-MY'):'—'}</small></div><button type="button" className="button admin-secondary-button" disabled={Boolean(busy)} onClick={()=>void decide(row.id,'suspended')}>Gantung</button></article>)}</div>}
     </section>
   </div>;
 }
