@@ -2,3 +2,5 @@ User-agent: *
 Allow: /
 
 # BBK public portal: allow search engine crawling.
+
+# Social preview metadata is maintained in app/layout.tsx.
