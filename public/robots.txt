@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+# BBK public portal: allow search engine crawling.
