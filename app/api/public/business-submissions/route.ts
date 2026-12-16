@@ -55,7 +55,7 @@ export async function POST(request: Request) {
   const urls = Object.fromEntries(URL_FIELDS.map((key) => [key, clean(body[key], 500)])) as Record<(typeof URL_FIELDS)[number], string>;
 
   if (name.length < 2 || description.length < 20 || !categoryId || !TYPES.has(businessType)
-      || !DISTRICTS.has(district) || contactName.length < 2 || !/^\\+[1-9][0-9]{7,14}$/.test(contactPhone)
+      || !DISTRICTS.has(district) || contactName.length < 2 || !/^\+[1-9][0-9]{7,14}$/.test(contactPhone)
       || !/^\+[1-9][0-9]{7,14}$/.test(whatsapp)
       || (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail))
       || URL_FIELDS.some((key) => !validOptionalUrl(urls[key]))) {
