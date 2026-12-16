@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { AlertCircle, CheckCircle2, Send } from 'lucide-react';
 import type { BusinessCategory } from '@/lib/business-directory';
 
-const DISTRICTS = ['Seremban','Port Dickson','Jempol','Jelebu','Kuala Pilah','Rembau','Tampin','Kecil Linggi','Lain-lain'];
+const DISTRICTS = ['Seremban','Port Dickson','Jempol','Jelebu','Kuala Pilah','Rembau','Tampin','Lain-lain'];
 
 export function BusinessSubmissionForm({ categories }: { categories: BusinessCategory[] }) {
   const [form,setForm] = useState({
@@ -31,7 +31,7 @@ export function BusinessSubmissionForm({ categories }: { categories: BusinessCat
     try {
       const response=await fetch('/api/public/business-submissions',{
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({...form,website_trap:trap}),
+        body:JSON.stringify({...form,consent,website_trap:trap}),
       });
       const data=await response.json().catch(()=>({}));
       if(!response.ok||data.code!=='SUBMITTED')throw new Error(data.error||'Permohonan tidak dapat dihantar.');
