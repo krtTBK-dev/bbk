@@ -74,6 +74,7 @@ as $function$
 declare
   v_old_status text;
   v_old_local_resident boolean;
+  v_claims_local_resident boolean;
 begin
   if p_status not in ('verified','rejected','suspended') then
     raise exception 'Invalid business verification status';
@@ -87,11 +88,14 @@ begin
     raise exception 'Active chief editor permission required';
   end if;
 
-  select verification_status, is_bukit_kepayang_resident into v_old_status, v_old_local_resident
+  select verification_status, is_bukit_kepayang_resident, claims_bukit_kepayang_resident into v_old_status, v_old_local_resident, v_claims_local_resident
   from public.businesses
   where id = p_business_id
   for update;
   if not found then return false; end if;
+  if p_status = 'verified' and coalesce(p_is_bukit_kepayang_resident, false) and not v_claims_local_resident then
+    raise exception 'Bukit Kepayang resident claim must be submitted before assigning the community badge';
+  end if;
 
   update public.businesses
   set verification_status = p_status,
