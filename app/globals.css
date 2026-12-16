@@ -4285,3 +4285,13 @@ input, select, textarea { font: inherit; color: inherit; }
   .business-admin-row { flex-direction:column; } .business-admin-actions { flex-direction:row; flex-basis:auto; } .business-admin-actions .button { flex:1; }
   .kedai-directory-callout { align-items:flex-start; flex-direction:column; } .kedai-roadmap-grid { grid-template-columns:1fr; } .kedai-roadmap-grid p { min-height:0; }
 }
+
+
+.business-local-tag { position:absolute; right:10px; bottom:10px; padding:4px 7px; border-radius:3px; background:#174D38; color:#fff; font-size:9px; font-weight:850; letter-spacing:.05em; }
+.business-local-badge { display:inline-flex; width:max-content; margin-top:8px; padding:5px 9px; border:1px solid #C8DCCB; border-radius:3px; background:#EFF6F0; color:#174D38; font-size:11px; font-weight:800; }
+.business-community-filter { display:flex; align-items:center; gap:7px; color:var(--forest); font-size:11px; font-weight:750; }
+.business-community-filter input { width:16px; height:16px; accent-color:var(--forest); }
+.business-local-claim { display:flex !important; align-items:flex-start; gap:9px !important; padding:11px 12px; border:1px solid #D7E5D9; border-radius:4px; background:#F2F7F3; color:#365642 !important; font-size:11px !important; line-height:1.5; }
+.business-local-claim input { flex:0 0 auto; width:16px; height:16px; margin-top:2px; accent-color:var(--forest); }
+.business-admin-local-claim { display:inline-block; margin-bottom:5px; color:#87651E; font-size:10px; letter-spacing:.04em; }
+.business-admin-actions { flex-basis:170px; }
