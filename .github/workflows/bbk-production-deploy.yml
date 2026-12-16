@@ -17,6 +17,8 @@ on:
       - context/newsroom.tsx
       - app/globals.css
       - public/**
+      - app/sitemap.ts
+      - e2e/production-live.spec.ts
       - supabase/production/**
   workflow_dispatch:
     inputs:
