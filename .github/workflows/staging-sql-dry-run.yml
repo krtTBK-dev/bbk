@@ -87,6 +87,8 @@ jobs:
           cp supabase/staging/20261211035000_bbk_identity_upsert_select.sql "$workdir/supabase/migrations/20261211035000_bbk_identity_upsert_select.sql"
           cp supabase/staging/20261211035500_bbk_identity_upsert_update.sql "$workdir/supabase/migrations/20261211035500_bbk_identity_upsert_update.sql"
           cp supabase/staging/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql "$workdir/supabase/migrations/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql"
+          cp supabase/staging/20261213062814_bbk_internal_tables_deny_api_policy.sql "$workdir/supabase/migrations/20261213062814_bbk_internal_tables_deny_api_policy.sql"
+          cp supabase/staging/20261213063043_bbk_security_definer_private_wrappers.sql "$workdir/supabase/migrations/20261213063043_bbk_security_definer_private_wrappers.sql"
           cp supabase/staging/20261217010000_bbk_business_directory.sql "$workdir/supabase/migrations/20261217010000_bbk_business_directory.sql"
           # Deliberately no db push --yes: this workflow must remain read-only.
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
