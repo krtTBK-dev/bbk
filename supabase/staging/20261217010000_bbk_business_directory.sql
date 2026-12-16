@@ -34,6 +34,8 @@ create table if not exists public.businesses (
   logo_url text not null default '' check (length(logo_url) <= 1000),
   cover_image_url text not null default '' check (length(cover_image_url) <= 1000),
   is_featured boolean not null default false,
+  claims_bukit_kepayang_resident boolean not null default false,
+  is_bukit_kepayang_resident boolean not null default false,
   verification_status text not null default 'pending'
     check (verification_status in ('pending','verified','rejected','suspended')),
   verified_at timestamptz,
@@ -51,6 +53,8 @@ create table if not exists public.business_verification_audit (
   actor_user_id uuid not null references auth.users(id),
   old_status text not null check (old_status in ('pending','verified','rejected','suspended')),
   new_status text not null check (new_status in ('pending','verified','rejected','suspended')),
+  old_bukit_kepayang_resident boolean not null default false,
+  new_bukit_kepayang_resident boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -60,7 +64,8 @@ revoke all on table public.business_verification_audit from public, anon, authen
 create or replace function public.set_business_verification_status(
   p_business_id uuid,
   p_status text,
-  p_actor_user_id uuid
+  p_actor_user_id uuid,
+  p_is_bukit_kepayang_resident boolean
 ) returns boolean
 language plpgsql
 security definer
@@ -68,6 +73,7 @@ set search_path = pg_catalog, public, auth
 as $function$
 declare
   v_old_status text;
+  v_old_local_resident boolean;
 begin
   if p_status not in ('verified','rejected','suspended') then
     raise exception 'Invalid business verification status';
@@ -81,7 +87,7 @@ begin
     raise exception 'Active chief editor permission required';
   end if;
 
-  select verification_status into v_old_status
+  select verification_status, is_bukit_kepayang_resident into v_old_status, v_old_local_resident
   from public.businesses
   where id = p_business_id
   for update;
@@ -90,16 +96,18 @@ begin
   update public.businesses
   set verification_status = p_status,
       verified_at = case when p_status = 'verified' then now() else null end,
+      is_bukit_kepayang_resident = case when p_status = 'verified' then coalesce(p_is_bukit_kepayang_resident, false) else is_bukit_kepayang_resident end,
       updated_at = now()
   where id = p_business_id;
 
-  insert into public.business_verification_audit (business_id, actor_user_id, old_status, new_status)
-  values (p_business_id, p_actor_user_id, v_old_status, p_status);
+  insert into public.business_verification_audit (business_id, actor_user_id, old_status, new_status, old_bukit_kepayang_resident, new_bukit_kepayang_resident)
+  values (p_business_id, p_actor_user_id, v_old_status, p_status, v_old_local_resident,
+    case when p_status = 'verified' then coalesce(p_is_bukit_kepayang_resident, false) else v_old_local_resident end);
   return true;
 end;
 $function$;
 
-revoke all on function public.set_business_verification_status(uuid,text,uuid) from public, anon, authenticated;
+revoke all on function public.set_business_verification_status(uuid,text,uuid,boolean) from public, anon, authenticated;
 grant execute on function public.set_business_verification_status(uuid,text,uuid) to service_role;
 
 create index if not exists businesses_public_status_idx
@@ -122,7 +130,7 @@ grant select (id, slug, name, description, sort_order)
 grant select (
   id, slug, name, description, category_id, business_type, state, district, locality,
   address, whatsapp, website_url, facebook_url, instagram_url, tiktok_url,
-  logo_url, cover_image_url, is_featured, verified_at, created_at, updated_at
+  logo_url, cover_image_url, is_featured, is_bukit_kepayang_resident, verified_at, created_at, updated_at
 ) on table public.businesses to anon, authenticated;
 
 drop policy if exists business_categories_active_public_read on public.business_categories;
