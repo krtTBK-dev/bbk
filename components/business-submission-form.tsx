@@ -10,7 +10,7 @@ export function BusinessSubmissionForm({ categories }: { categories: BusinessCat
   const [form,setForm] = useState({
     name:'', description:'', category_id:categories[0]?.id ?? '', business_type:'physical',
     district:'Seremban', locality:'', address:'', contact_name:'', contact_phone:'',
-    contact_email:'', whatsapp:'', website_url:'', facebook_url:'', instagram_url:'', tiktok_url:'',
+    contact_email:'', whatsapp:'', website_url:'', facebook_url:'', instagram_url:'', tiktok_url:'', claims_bukit_kepayang_resident:false,
   });
   const [consent,setConsent] = useState(false);
   const [trap,setTrap] = useState('');
@@ -56,6 +56,7 @@ export function BusinessSubmissionForm({ categories }: { categories: BusinessCat
       <label>Nombor telefon untuk dihubungi *<input required minLength={8} maxLength={40} value={form.contact_phone} onChange={e=>update('contact_phone',e.target.value)} placeholder="Contoh: 0123456789"/></label>
       <label>WhatsApp perniagaan *<input required minLength={8} maxLength={40} value={form.whatsapp} onChange={e=>update('whatsapp',e.target.value)} placeholder="Contoh: 0123456789"/></label>
       <label>E-mel (pilihan)<input type="email" maxLength={254} value={form.contact_email} onChange={e=>update('contact_email',e.target.value)}/></label>
+      <label className="business-local-claim"><input type="checkbox" checked={form.claims_bukit_kepayang_resident} onChange={e=>update('claims_bukit_kepayang_resident',String(e.target.checked))}/><span>Pengusaha / pemilik ialah penduduk Taman Bukit Kepayang. (Label komuniti hanya diberi selepas pengesahan BBK.)</span></label>
       <label className="business-form-wide">Penerangan perniagaan *<textarea required minLength={20} maxLength={2500} rows={4} value={form.description} onChange={e=>update('description',e.target.value)} placeholder="Terangkan produk atau perkhidmatan, pelanggan sasaran dan kawasan operasi."/></label>
       <label>Laman web (pilihan)<input type="url" maxLength={500} value={form.website_url} onChange={e=>update('website_url',e.target.value)} placeholder="https://"/></label>
       <label>Facebook (pilihan)<input type="url" maxLength={500} value={form.facebook_url} onChange={e=>update('facebook_url',e.target.value)} placeholder="https://"/></label>
