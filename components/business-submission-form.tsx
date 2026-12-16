@@ -18,7 +18,7 @@ export function BusinessSubmissionForm({ categories }: { categories: BusinessCat
   const [error,setError] = useState('');
   const [submitted,setSubmitted] = useState(false);
 
-  function update(key:keyof typeof form,value:string) {
+  function update<K extends keyof typeof form>(key:K,value:(typeof form)[K]) {
     setForm(current=>({...current,[key]:value}));
     setError('');
   }
@@ -41,7 +41,7 @@ export function BusinessSubmissionForm({ categories }: { categories: BusinessCat
     } finally {setBusy(false);}
   }
 
-  if(submitted)return <div className="business-form-success" role="status"><CheckCircle2 size={34}/><h3>Permohonan diterima</h3><p>Maklumat perniagaan sudah dihantar kepada BBK untuk semakan. Ia belum dipaparkan kepada umum. Kami akan menghubungi wakil perniagaan melalui maklumat yang diberikan.</p><button className="button button-primary" type="button" onClick={()=>{setSubmitted(false);setConsent(false);setForm({...form,name:'',description:'',locality:'',address:'',contact_name:'',contact_phone:'',contact_email:'',whatsapp:'',website_url:'',facebook_url:'',instagram_url:'',tiktok_url:''});}}>Hantar perniagaan lain</button></div>;
+  if(submitted)return <div className="business-form-success" role="status"><CheckCircle2 size={34}/><h3>Permohonan diterima</h3><p>Maklumat perniagaan sudah dihantar kepada BBK untuk semakan. Ia belum dipaparkan kepada umum. Kami akan menghubungi wakil perniagaan melalui maklumat yang diberikan.</p><button className="button button-primary" type="button" onClick={()=>{setSubmitted(false);setConsent(false);setForm({...form,name:'',description:'',locality:'',address:'',contact_name:'',contact_phone:'',contact_email:'',whatsapp:'',website_url:'',facebook_url:'',instagram_url:'',tiktok_url:'',claims_bukit_kepayang_resident:false});}}>Hantar perniagaan lain</button></div>;
 
   return <form className="business-submission-form" onSubmit={submit}>
     <div className="business-form-notice"><AlertCircle size={19}/><p>Permohonan akan disemak oleh BBK. Penghantaran borang tidak bermaksud perniagaan terus diterbitkan atau disahkan.</p></div>
@@ -56,7 +56,7 @@ export function BusinessSubmissionForm({ categories }: { categories: BusinessCat
       <label>Nombor telefon untuk dihubungi *<input required minLength={8} maxLength={40} value={form.contact_phone} onChange={e=>update('contact_phone',e.target.value)} placeholder="Contoh: 0123456789"/></label>
       <label>WhatsApp perniagaan *<input required minLength={8} maxLength={40} value={form.whatsapp} onChange={e=>update('whatsapp',e.target.value)} placeholder="Contoh: 0123456789"/></label>
       <label>E-mel (pilihan)<input type="email" maxLength={254} value={form.contact_email} onChange={e=>update('contact_email',e.target.value)}/></label>
-      <label className="business-local-claim"><input type="checkbox" checked={form.claims_bukit_kepayang_resident} onChange={e=>update('claims_bukit_kepayang_resident',String(e.target.checked))}/><span>Pengusaha / pemilik ialah penduduk Taman Bukit Kepayang. (Label komuniti hanya diberi selepas pengesahan BBK.)</span></label>
+      <label className="business-local-claim"><input type="checkbox" checked={form.claims_bukit_kepayang_resident} onChange={e=>update('claims_bukit_kepayang_resident',e.target.checked)}/><span>Pengusaha / pemilik ialah penduduk Taman Bukit Kepayang. (Label komuniti hanya diberi selepas pengesahan BBK.)</span></label>
       <label className="business-form-wide">Penerangan perniagaan *<textarea required minLength={20} maxLength={2500} rows={4} value={form.description} onChange={e=>update('description',e.target.value)} placeholder="Terangkan produk atau perkhidmatan, pelanggan sasaran dan kawasan operasi."/></label>
       <label>Laman web (pilihan)<input type="url" maxLength={500} value={form.website_url} onChange={e=>update('website_url',e.target.value)} placeholder="https://"/></label>
       <label>Facebook (pilihan)<input type="url" maxLength={500} value={form.facebook_url} onChange={e=>update('facebook_url',e.target.value)} placeholder="https://"/></label>
