@@ -33,7 +33,16 @@ test('production masthead displays the approved publication name and slogan', as
   const response = await page.goto('/');
   expect(response?.status()).toBe(200);
 
-  await expect(page).toHaveTitle('Buletin Bukit Kepayang');
+  await expect(page).toHaveTitle('Buletin Bukit Kepayang | Portal Berita & Info Komuniti KRT');
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    'content',
+    'Portal rasmi berita, aktiviti kejiranan, dan laporan komuniti Kawasan Rukun Tetangga (KRT) Taman Bukit Kepayang, Seremban 2.',
+  );
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /index, follow/);
+  await expect(page.locator('meta[property="og:title"]')).toHaveAttribute(
+    'content',
+    'Buletin Bukit Kepayang - Info & Aktiviti Komuniti',
+  );
   const wordmark = page.locator('.masthead .wordmark-title');
   await expect(wordmark).toHaveText('BULETIN BUKIT KEPAYANG');
   await expect(wordmark.locator('.wordmark-initial')).toHaveCount(0);
