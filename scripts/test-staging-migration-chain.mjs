@@ -27,12 +27,14 @@ const migrations = [
   ['20261211035000_bbk_identity_upsert_select.sql', '20261211035000_bbk_identity_upsert_select.sql'],
   ['20261211035500_bbk_identity_upsert_update.sql', '20261211035500_bbk_identity_upsert_update.sql'],
   ['20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql', '20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql'],
+  ['20261213062814_bbk_internal_tables_deny_api_policy.sql', '20261213062814_bbk_internal_tables_deny_api_policy.sql'],
+  ['20261213063043_bbk_security_definer_private_wrappers.sql', '20261213063043_bbk_security_definer_private_wrappers.sql'],
   ['20261217010000_bbk_business_directory.sql', '20261217010000_bbk_business_directory.sql'],
 ];
 
-assert.equal(migrations.length, 26, 'the staging source chain must include all existing migrations plus the BBK business directory migration');
-assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 26,
-  'all 26 migration timestamps must be unique and ordered');
+assert.equal(migrations.length, 28, 'the staging source chain must include all existing migrations plus the BBK business directory migration');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 28,
+  'all 28 migration timestamps must be unique and ordered');
 
 const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
 const rbacStart = workflow.indexOf('  apply-rbac-schema:');
