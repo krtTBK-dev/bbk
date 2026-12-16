@@ -5,7 +5,7 @@ import { useCallback, useState } from 'react';
 import {
   AlertTriangle, BellRing, CalendarDays, CircleUserRound, ClipboardCheck,
   Files, Home, Image, LayoutDashboard, LogOut, Menu, MessageSquare,
-  Settings, ShieldCheck, UsersRound, ChartNoAxesCombined, X,
+  Settings, ShieldCheck, UsersRound, ChartNoAxesCombined, X, Store,
 } from 'lucide-react';
 import { useNewsroom } from '@/context/newsroom';
 import { cx } from '@/lib/utils';
@@ -18,8 +18,9 @@ import { MediaLibrary } from './media-library';
 import { EditorialProfileManager } from './editorial-profile';
 import { EditorialTeamManager } from './editorial-team';
 import { AssignmentDesk, HomepageVisualManager, HeaderIdentityManager, CommunityCalendar, AnalyticsDashboard, InboxManager } from './product-modules';
+import { BusinessDirectoryManager } from './business-directory-manager';
 
-export type AdminModule = 'overview'|'assignments'|'review'|'homepage'|'identity'|'calendar'|'publications'|'media'|'announcements'|'analytics'|'inbox'|'team'|'settings';
+export type AdminModule = 'overview'|'assignments'|'review'|'homepage'|'identity'|'calendar'|'publications'|'media'|'announcements'|'analytics'|'inbox'|'team'|'businesses'|'settings';
 type EditorialProfile = { displayName: string; email: string; role: 'chief_editor' | 'assistant_chief_editor' };
 
 const nav: Array<{ id: AdminModule; label: string; icon: React.ElementType }> = [
@@ -34,6 +35,7 @@ const nav: Array<{ id: AdminModule; label: string; icon: React.ElementType }> = 
   { id:'announcements', label:'Pengumuman Penting', icon:BellRing },
   { id:'analytics', label:'Analytics', icon:ChartNoAxesCombined },
   { id:'inbox', label:'Peti Mesej', icon:MessageSquare },
+  { id:'businesses', label:'Direktori Perniagaan', icon:Store },
   { id:'team', label:'Pengurusan Pengguna', icon:UsersRound },
   { id:'settings', label:'Tetapan & Organisasi', icon:Settings },
 ];
@@ -49,6 +51,7 @@ const titles: Record<AdminModule,{title:string;subtitle:string}> = {
  announcements:{title:'Pengumuman Penting',subtitle:'Kawal pengumuman yang dipaparkan kepada pembaca.'},
  analytics:{title:'Analytics',subtitle:'Pantau bacaan portal dan artikel popular.'},
  inbox:{title:'Peti Mesej',subtitle:'Urus aduan, pembetulan dan maklum balas komuniti.'},
+ businesses:{title:'Direktori Perniagaan',subtitle:'Semak permohonan, sahkan dan urus penyenaraian perniagaan.'},
  team:{title:'Pengurusan Pengguna',subtitle:'Urus wartawan, jemputan dan akses newsroom.'},
  settings:{title:'Tetapan & Organisasi',subtitle:'Tetapan penerbitan, kategori dan profil Ketua Editor.'},
 };
@@ -88,6 +91,7 @@ export function AdminShell({ initialProfile }: { initialProfile: EditorialProfil
         {module==='announcements'&&<SiteContentManager view="announcements"/>}
         {module==='analytics'&&<AnalyticsDashboard/>}
         {module==='inbox'&&<InboxManager/>}
+        {module==='businesses'&&<BusinessDirectoryManager/>}
         {module==='team'&&<EditorialTeamManager role={profile.role}/>}
         {module==='settings'&&<><SiteContentManager view="settings"/><EditorialProfileManager initialProfile={profile} onProfileChange={updateProfile}/></>}
       </div>
