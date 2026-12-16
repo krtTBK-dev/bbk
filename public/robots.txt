@@ -4,3 +4,5 @@ Allow: /
 # BBK public portal: allow search engine crawling.
 
 # Social preview metadata is maintained in app/layout.tsx.
+
+Sitemap: https://bbk.krtbukitkepayang.workers.dev/sitemap.xml
