@@ -179,8 +179,8 @@ assert.match(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\.bus
 assert.match(businessDirectoryMigration, /claims_bukit_kepayang_resident boolean not null default false/i);
 assert.match(businessDirectoryMigration, /is_bukit_kepayang_resident boolean not null default false/i);
 assert.match(businessDirectoryMigration, /CREATE OR REPLACE FUNCTION public\.set_business_verification_status/i);
-assert.match(businessDirectoryMigration, /GRANT EXECUTE ON FUNCTION public\.set_business_verification_status\(uuid,text,uuid\) TO service_role/i);
-assert.match(businessDirectoryMigration, /REVOKE ALL ON FUNCTION public\.set_business_verification_status\(uuid,text,uuid\) FROM public, anon, authenticated/i);
+assert.match(businessDirectoryMigration, /GRANT EXECUTE ON FUNCTION public\.set_business_verification_status\(uuid,text,uuid,boolean\) TO service_role/i);
+assert.match(businessDirectoryMigration, /REVOKE ALL ON FUNCTION public\.set_business_verification_status\(uuid,text,uuid,boolean\) FROM public, anon, authenticated/i);
 const identityUpdateGrant = await readFile(
   'supabase/staging/20261211035500_bbk_identity_upsert_update.sql', 'utf8',
 );
