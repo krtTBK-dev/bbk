@@ -17,6 +17,7 @@ on:
     paths:
       - 'app/**'
       - 'components/**'
+      - 'e2e/**'
       - 'lib/**'
       - 'supabase/staging/**'
       - 'scripts/test-staging-migration-chain.mjs'
