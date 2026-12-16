@@ -25,6 +25,7 @@ export type PublicBusiness = {
   logo_url: string;
   cover_image_url: string;
   is_featured: boolean;
+  is_bukit_kepayang_resident: boolean;
   verified_at: string | null;
   created_at: string;
   updated_at: string;
