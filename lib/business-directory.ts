@@ -39,7 +39,7 @@ export const BUSINESS_TYPE_LABELS: Record<PublicBusiness['business_type'], strin
 
 export const BUSINESS_DISTRICTS = [
   'Seremban', 'Port Dickson', 'Jempol', 'Jelebu', 'Kuala Pilah',
-  'Rembau', 'Tampin', 'Kecil Linggi', 'Lain-lain',
+  'Rembau', 'Tampin', 'Lain-lain',
 ] as const;
 
 export function normaliseWhatsApp(value: string) {
