@@ -34,7 +34,7 @@ export function BusinessDirectory({ businesses, categories }: { businesses: Publ
       <h1>Direktori Perniagaan<br/><em>Seremban & Negeri Sembilan</em></h1>
       <p>Temui perniagaan, produk dan perkhidmatan tempatan. Cari mengikut kategori dan daerah, kemudian hubungi peniaga secara terus.</p>
       <div className="business-directory-search"><Search size={20}/><input value={query} onChange={e=>resetPage(()=>setQuery(e.target.value))} placeholder="Cari nama perniagaan, produk atau perkhidmatan…" aria-label="Cari perniagaan"/></div>
-      <div className="business-directory-hero-meta"><span><BadgeCheck size={16}/> Senarai disemak sebelum diterbitkan</span><span><MapPin size={16}/> 8 daerah Negeri Sembilan</span></div>
+      <div className="business-directory-hero-meta"><span><BadgeCheck size={16}/> Senarai disemak sebelum diterbitkan</span><span><MapPin size={16}/> 7 daerah Negeri Sembilan</span></div>
     </div></section>
 
     <section className="container business-directory-main">
