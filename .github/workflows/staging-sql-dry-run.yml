@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - bbk-mvp-staging
-      - feature/bbk-marketplace-directory-main
     paths:
       - '.github/workflows/staging-sql-dry-run.yml'
       - '.github/workflows/editorial-staging.yml'
@@ -25,7 +24,7 @@ concurrency:
 
 jobs:
   verify-staging-migration-dry-run:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' || github.ref == 'refs/heads/feature/bbk-marketplace-directory-main'
+    if: github.ref == 'refs/heads/bbk-mvp-staging'
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 35
