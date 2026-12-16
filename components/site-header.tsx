@@ -40,6 +40,7 @@ export function SiteHeader() {
   const navigationCategories = backendAvailability === 'ready' || categories.length > 0 ? categories : fallbackCategories;
   const navItems: TickerItem[] = [
     ...navigationCategories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
+    { href: '/direktori-perniagaan', label: 'Direktori Perniagaan' },
     { href: '/laporan-khas', label: 'Laporan Khas' },
     { href: '/arkib', label: 'Arkib' },
   ];
