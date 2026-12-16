@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X, Store } from 'lucide-react';
 import { CategoryTicker, type TickerItem } from '@/components/category-ticker';
 import { cx, formatDate, todayLongDate, truncate } from '@/lib/utils';
 import { categories as fallbackCategories } from '@/lib/data';
@@ -195,6 +195,9 @@ export function SiteHeader() {
             disentuh.
           */}
           <div className="nav-endlinks">
+            <Link href="/direktori-perniagaan" className="nav-endlink nav-directory">
+              <Store size={15} aria-hidden="true" /> Direktori
+            </Link>
             <Link href="/kalendar" className="nav-endlink nav-calendar">
               <CalendarDays size={15} aria-hidden="true" /> Kalendar
             </Link>
@@ -239,6 +242,7 @@ export function SiteHeader() {
               <Link href="/galeri" onClick={() => setMenuOpen(false)}>Galeri Foto & Video</Link>
               <Link href="/laporan-khas" onClick={() => setMenuOpen(false)}>Laporan Khas</Link>
               <Link href="/dunia-perniagaan-digital" onClick={() => setMenuOpen(false)}>Dunia Perniagaan &amp; Digital</Link>
+              <Link href="/direktori-perniagaan" onClick={() => setMenuOpen(false)}>Direktori Perniagaan</Link>
               <Link href="/arkib" onClick={() => setMenuOpen(false)}>Arkib Berita</Link>
             </nav>
             <div className="drawer-footer"><Link href="/tentang-kami" onClick={() => setMenuOpen(false)}>Tentang kami</Link><Link href="/polisi-editorial" onClick={() => setMenuOpen(false)}>Polisi editorial</Link><Link href="/admin" onClick={() => setMenuOpen(false)}>Masuk newsroom</Link></div>
