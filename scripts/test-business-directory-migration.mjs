@@ -10,6 +10,7 @@ const db = new PGlite();
 const actor = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const residentBusiness = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const nonResidentBusiness = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const pendingBusiness = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
 try {
   await db.exec(`
@@ -40,8 +41,9 @@ try {
       whatsapp, contact_name, contact_phone, claims_bukit_kepayang_resident
     ) VALUES
       ($1, 'resident-shop', 'Resident Shop', 'A verified local business with products and services for residents.', 'food-drink', 'physical', 'Seremban', 'Bukit Kepayang', '+60123456789', 'Owner One', '+60123456789', true),
-      ($2, 'other-shop', 'Other Shop', 'A pending business that has not been reviewed by the directory editor.', 'retail', 'online', 'Seremban', 'Senawang', '+60198765432', 'Owner Two', '+60198765432', false)
-  `, [residentBusiness, nonResidentBusiness]);
+      ($2, 'other-shop', 'Other Shop', 'A business with no verified Bukit Kepayang residency claim.', 'retail', 'online', 'Seremban', 'Senawang', '+60198765432', 'Owner Two', '+60198765432', false),
+      ($3, 'pending-shop', 'Pending Shop', 'A pending business which must remain hidden from public directory visitors.', 'retail', 'physical', 'Seremban', 'Rasah', '+60111222333', 'Owner Three', '+60111222333', false)
+  `, [residentBusiness, nonResidentBusiness, pendingBusiness]);
 
   // Only an active editorial chief can call the RPC, and a community badge
   // can only be assigned when the applicant actually submitted the claim.
@@ -71,6 +73,7 @@ try {
     'SELECT slug, is_bukit_kepayang_resident FROM public.businesses ORDER BY slug',
   );
   assert.equal(publicRows.rows.length, 2, 'only verified business profiles are visible to anon');
+  assert.ok(!publicRows.rows.some((row) => row.slug === 'pending-shop'), 'pending applications must stay hidden from public visitors');
   assert.equal(
     publicRows.rows.find((row) => row.slug === 'resident-shop').is_bukit_kepayang_resident,
     true,
@@ -105,7 +108,7 @@ try {
   // are idempotent and existing business rows are retained.
   await db.exec(migration);
   const replay = await db.query('SELECT count(*)::int AS count FROM public.businesses');
-  assert.equal(replay.rows[0].count, 2, 'migration replay must preserve submitted businesses');
+  assert.equal(replay.rows[0].count, 3, 'migration replay must preserve submitted businesses');
 
   console.log('PASS: business directory migration executes on PostgreSQL fixture');
   console.log('PASS: public RLS reveals only verified profiles and no private applicant fields');
