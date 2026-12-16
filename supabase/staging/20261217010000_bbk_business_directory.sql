@@ -112,7 +112,7 @@ end;
 $function$;
 
 revoke all on function public.set_business_verification_status(uuid,text,uuid,boolean) from public, anon, authenticated;
-grant execute on function public.set_business_verification_status(uuid,text,uuid) to service_role;
+grant execute on function public.set_business_verification_status(uuid,text,uuid,boolean) to service_role;
 
 create index if not exists businesses_public_status_idx
   on public.businesses (verification_status, is_featured desc, name);
