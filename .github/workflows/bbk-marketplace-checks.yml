@@ -1,0 +1,68 @@
+name: BBK marketplace directory checks
+
+on:
+  push:
+    branches:
+      - feature/bbk-marketplace-directory-main
+    paths:
+      - 'app/**'
+      - 'components/business-directory.tsx'
+      - 'components/**'
+      - 'lib/**'
+      - 'supabase/staging/**'
+      - 'scripts/**'
+      - 'scripts/**'
+      - 'scripts/test-staging-migration-chain.mjs'
+      - '.github/workflows/bbk-marketplace-checks.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'e2e/**'
+      - 'lib/**'
+      - 'supabase/staging/**'
+      - 'scripts/test-staging-migration-chain.mjs'
+      - '.github/workflows/bbk-marketplace-checks.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbk-marketplace-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NEXT_PUBLIC_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: bbk-ci-anon-placeholder
+      SUPABASE_SERVICE_ROLE_KEY: bbk-ci-service-placeholder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: TypeScript validation
+        run: npm run typecheck
+      - name: Playwright E2E TypeScript validation
+        run: npm run typecheck:e2e
+      - name: Staging migration-chain integrity
+        run: npm run test:staging:migration-chain
+      - name: Editorial schema regression tests
+        run: npm run test:migration
+      - name: RBAC migration regression tests
+        run: npm run test:editorial:rbac:migration
+      - name: FK index migration regression tests
+        run: npm run test:staging:fk-index-migration
+      - name: Business directory migration, RLS and verification audit tests
+        run: npm run test:business-directory:migration
+      - name: Next.js production build
+        run: npm run build
+      - name: Cloudflare OpenNext Worker preview bundle
+        run: npm run build:cloudflare

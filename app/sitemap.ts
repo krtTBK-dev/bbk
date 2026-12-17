@@ -10,6 +10,7 @@ const publicPages = [
   '/laporan-khas',
   '/kalendar',
   '/dunia-perniagaan-digital',
+  '/direktori-perniagaan',
   '/kedai-kepayang',
   '/tentang-kami',
   '/hubungi-editor',
@@ -69,5 +70,31 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
-  return [...pages, ...articleUrls];
+  let businessUrls: MetadataRoute.Sitemap = [];
+  if (url && key) {
+    try {
+      const supabase = createClient(url, key, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      const { data, error } = await supabase
+        .from('businesses')
+        .select('slug,updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(50000);
+      if (!error && data) {
+        businessUrls = data.filter((row) => Boolean(row.slug)).map((row) => ({
+          url: new URL(`/direktori-perniagaan/${encodeURIComponent(row.slug)}`, siteUrl).toString(),
+          ...(row.updated_at && Number.isFinite(Date.parse(row.updated_at))
+            ? { lastModified: new Date(row.updated_at) }
+            : {}),
+          changeFrequency: 'monthly',
+          priority: 0.55,
+        }));
+      }
+    } catch {
+      // Directory profile URLs are supplemental; keep the core sitemap available.
+    }
+  }
+
+  return [...pages, ...articleUrls, ...businessUrls];
 }

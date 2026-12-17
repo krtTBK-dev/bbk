@@ -5,7 +5,7 @@ import { KedaiView } from '@/components/kedai-view';
 export const metadata: Metadata = {
   title: 'Dunia Perniagaan & Digital (e-dagang)',
   description:
-    'Direktori perniagaan, e-dagang dan kehadiran digital perniagaan tempatan Bukit Kepayang yang disahkan.',
+    'Hab direktori perniagaan, kehadiran digital dan e-dagang untuk Seremban serta seluruh Negeri Sembilan.',
 };
 export default function DuniaPerniagaanPage() {
   return (

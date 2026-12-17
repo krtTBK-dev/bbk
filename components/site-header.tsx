@@ -40,6 +40,7 @@ export function SiteHeader() {
   const navigationCategories = backendAvailability === 'ready' || categories.length > 0 ? categories : fallbackCategories;
   const navItems: TickerItem[] = [
     ...navigationCategories.filter((category) => category.active !== false).map((category) => ({ href: `/kategori/${category.slug}`, label: category.name })),
+    { href: '/direktori-perniagaan', label: 'Direktori Perniagaan' },
     { href: '/laporan-khas', label: 'Laporan Khas' },
     { href: '/arkib', label: 'Arkib' },
   ];
@@ -236,6 +237,7 @@ export function SiteHeader() {
               <Link href="/galeri" onClick={() => setMenuOpen(false)}>Galeri Foto & Video</Link>
               <Link href="/laporan-khas" onClick={() => setMenuOpen(false)}>Laporan Khas</Link>
               <Link href="/dunia-perniagaan-digital" onClick={() => setMenuOpen(false)}>Dunia Perniagaan &amp; Digital</Link>
+              <Link href="/direktori-perniagaan" onClick={() => setMenuOpen(false)}>Direktori Perniagaan</Link>
               <Link href="/arkib" onClick={() => setMenuOpen(false)}>Arkib Berita</Link>
             </nav>
             <div className="drawer-footer"><Link href="/tentang-kami" onClick={() => setMenuOpen(false)}>Tentang kami</Link><Link href="/polisi-editorial" onClick={() => setMenuOpen(false)}>Polisi editorial</Link><Link href="/admin" onClick={() => setMenuOpen(false)}>Masuk newsroom</Link></div>

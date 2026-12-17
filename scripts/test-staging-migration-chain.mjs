@@ -27,11 +27,15 @@ const migrations = [
   ['20261211035000_bbk_identity_upsert_select.sql', '20261211035000_bbk_identity_upsert_select.sql'],
   ['20261211035500_bbk_identity_upsert_update.sql', '20261211035500_bbk_identity_upsert_update.sql'],
   ['20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql', '20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql'],
+  ['20261213062814_bbk_internal_tables_deny_api_policy.sql', '20261213062814_bbk_internal_tables_deny_api_policy.sql'],
+  ['20261213063043_bbk_security_definer_private_wrappers.sql', '20261213063043_bbk_security_definer_private_wrappers.sql'],
+  ['20261217010000_bbk_business_directory.sql', '20261217010000_bbk_business_directory.sql'],
+  ['20261217020000_bbk_audience_analytics_dimensions.sql', '20261217020000_bbk_audience_analytics_dimensions.sql'],
 ];
 
-assert.equal(migrations.length, 25, 'the staging source chain must include all existing migrations plus the Inbox E2E cleanup privilege migration');
-assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 25,
-  'all 24 migration timestamps must be unique and ordered');
+assert.equal(migrations.length, 29, 'the staging source chain must include the directory and Analytics dimensions migrations');
+assert.equal(new Set(migrations.map(([, target]) => target.slice(0, 14))).size, 29,
+  'all 29 migration timestamps must be unique and ordered');
 
 const workflow = await readFile('.github/workflows/editorial-staging.yml', 'utf8');
 const rbacStart = workflow.indexOf('  apply-rbac-schema:');
@@ -86,6 +90,12 @@ for (const [sourceName, targetName] of migrations) {
 assert.doesNotMatch(workflow, /cp supabase\/staging\/[^\n]*DRAFT/i,
   'the unused RBAC draft must never enter a migration workdir');
 
+const dryRunWorkflow = await readFile('.github/workflows/staging-sql-dry-run.yml', 'utf8');
+for (const [sourceName, targetName] of migrations) {
+  const copy = `cp supabase/staging/${sourceName} "$workdir/supabase/migrations/${targetName}"`;
+  assert.ok(dryRunWorkflow.includes(copy), `read-only SQL dry-run must include ${targetName}`);
+}
+
 for (const [sourceName] of migrations) {
   const source = await readFile(`supabase/staging/${sourceName}`, 'utf8');
   assert.ok(source.trim().length > 0, `migration source is present: ${sourceName}`);
@@ -120,7 +130,7 @@ assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_insert/
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_update/i);
 assert.match(dashboardPolicies, /CREATE POLICY bbk_newsroom_media_editor_delete/i);
 
-console.log('PASS: all 25 staging migration sources have unique timestamps and ordered workflow mappings');
+console.log('PASS: all 29 staging migration sources have unique timestamps and ordered workflow mappings');
 console.log('PASS: new staging prefix and full follow-up chain are separate, manually gated operations');
 console.log('PASS: Storage policies remain Dashboard-owned and the migration only verifies the four exact policies');
 const fkIndexMigration = await readFile('supabase/staging/20261211034500_bbk_fk_supporting_indexes.sql', 'utf8');
@@ -164,10 +174,42 @@ assert.match(inboxCleanupGrant, /REVOKE DELETE ON TABLE public\.editorial_compla
 assert.doesNotMatch(inboxCleanupGrant, /GRANT DELETE[^;]+TO (PUBLIC|anon|authenticated)/i,
   'only the staging service_role may delete E2E notification outbox rows');
 
+const businessDirectoryMigration = await readFile('supabase/staging/20261217010000_bbk_business_directory.sql', 'utf8');
+assert.match(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\.businesses/i);
+assert.match(businessDirectoryMigration, /verification_status = 'verified'/i);
+assert.match(businessDirectoryMigration, /REVOKE ALL ON TABLE public\.businesses FROM PUBLIC, anon, authenticated/i);
+assert.match(businessDirectoryMigration, /GRANT SELECT \([\s\S]*?is_featured[\s\S]*?\) ON TABLE public\.businesses TO anon, authenticated/i);
+assert.doesNotMatch(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\.(orders|payments|carts)/i,
+  'directory-first migration must not activate checkout, orders or payments');
+
+assert.match(businessDirectoryMigration, /CREATE TABLE IF NOT EXISTS public\.business_verification_audit/i);
+assert.match(businessDirectoryMigration, /claims_bukit_kepayang_resident boolean not null default false/i);
+assert.match(businessDirectoryMigration, /is_bukit_kepayang_resident boolean not null default false/i);
+assert.match(businessDirectoryMigration, /CREATE OR REPLACE FUNCTION public\.set_business_verification_status/i);
+assert.match(businessDirectoryMigration, /GRANT EXECUTE ON FUNCTION public\.set_business_verification_status\(uuid,text,uuid,boolean\) TO service_role/i);
+assert.match(businessDirectoryMigration, /REVOKE ALL ON FUNCTION public\.set_business_verification_status\(uuid,text,uuid,boolean\) FROM public, anon, authenticated/i);
 const identityUpdateGrant = await readFile(
   'supabase/staging/20261211035500_bbk_identity_upsert_update.sql', 'utf8',
 );
 assert.ok(identityUpdateGrant.includes('GRANT UPDATE ON TABLE public.editorial_brand_settings TO authenticated;'),
   'PostgREST upsert conflict handling requires table-level UPDATE for authenticated editors');
 
+const analyticsDimensionsMigration = await readFile(
+  'supabase/staging/20261217020000_bbk_audience_analytics_dimensions.sql', 'utf8',
+);
+for (const column of ['referrer_host', 'traffic_source', 'country_code', 'device_type']) {
+  assert.ok(analyticsDimensionsMigration.includes('ADD COLUMN IF NOT EXISTS ' + column),
+    'Analytics dimension migration adds the required column: ' + column);
+}
+for (const indexName of [
+  'editorial_analytics_events_source_created_idx',
+  'editorial_analytics_events_country_created_idx',
+  'editorial_analytics_events_device_created_idx',
+]) {
+  assert.ok(analyticsDimensionsMigration.includes('CREATE INDEX IF NOT EXISTS ' + indexName),
+    'Analytics dimension index is present: ' + indexName);
+}
+assert.ok(analyticsDimensionsMigration.includes("traffic_source IN ('direct','facebook','instagram','whatsapp','google','bing','youtube','x','other','unknown')"));
+assert.ok(analyticsDimensionsMigration.includes("device_type IN ('mobile','tablet','desktop','unknown')"));
+assert.ok(analyticsDimensionsMigration.includes("country_code ~ '^[A-Z]{2}$'"));
 

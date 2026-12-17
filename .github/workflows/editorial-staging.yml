@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - bbk-mvp-staging
+      - feature/bbk-marketplace-directory-main
   workflow_dispatch:
     inputs:
       operation:
@@ -169,7 +170,7 @@ jobs:
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --yes
 
   apply-followup-migrations:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && (github.event_name == 'push' || inputs.operation == 'dry-run-followup-migrations' || inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
+    if: (github.ref == 'refs/heads/bbk-mvp-staging' || github.ref == 'refs/heads/feature/bbk-marketplace-directory-main') && (github.event_name == 'push' || inputs.operation == 'dry-run-followup-migrations' || inputs.operation == 'apply-followup-migrations' || inputs.operation == 'deploy-and-e2e')
     runs-on: ubuntu-latest
     environment: editorial-staging
     timeout-minutes: 30
@@ -227,6 +228,10 @@ jobs:
           cp supabase/staging/20261211035000_bbk_identity_upsert_select.sql "$workdir/supabase/migrations/20261211035000_bbk_identity_upsert_select.sql"
           cp supabase/staging/20261211035500_bbk_identity_upsert_update.sql "$workdir/supabase/migrations/20261211035500_bbk_identity_upsert_update.sql"
           cp supabase/staging/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql "$workdir/supabase/migrations/20261211042000_bbk_staging_inbox_e2e_cleanup_privilege.sql"
+          cp supabase/staging/20261213062814_bbk_internal_tables_deny_api_policy.sql "$workdir/supabase/migrations/20261213062814_bbk_internal_tables_deny_api_policy.sql"
+          cp supabase/staging/20261213063043_bbk_security_definer_private_wrappers.sql "$workdir/supabase/migrations/20261213063043_bbk_security_definer_private_wrappers.sql"
+          cp supabase/staging/20261217010000_bbk_business_directory.sql "$workdir/supabase/migrations/20261217010000_bbk_business_directory.sql"
+          cp supabase/staging/20261217020000_bbk_audience_analytics_dimensions.sql "$workdir/supabase/migrations/20261217020000_bbk_audience_analytics_dimensions.sql"
           # The Dashboard-owned four Storage policies must already exist.
           # Migration 20261208051151 is verification-only and fails closed otherwise.
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
@@ -237,7 +242,7 @@ jobs:
           fi
 
   deploy-and-e2e:
-    if: github.ref == 'refs/heads/bbk-mvp-staging' && (github.event_name == 'push' || inputs.operation == 'deploy-and-e2e')
+    if: (github.ref == 'refs/heads/bbk-mvp-staging' || github.ref == 'refs/heads/feature/bbk-marketplace-directory-main') && (github.event_name == 'push' || inputs.operation == 'deploy-and-e2e')
     needs: apply-followup-migrations
     runs-on: ubuntu-latest
     environment: editorial-staging
@@ -348,6 +353,12 @@ jobs:
       - name: Install Playwright Chromium
         if: ${{ github.event_name == 'push' || inputs.recovery_run_id == '' }}
         run: npx playwright install --with-deps chromium
+      - name: Verify business directory and mobile public pages
+        if: ${{ github.event_name == 'push' || inputs.recovery_run_id == '' }}
+        env:
+          BBK_E2E_TARGET: staging
+          BBK_E2E_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+        run: npx playwright test --config=playwright.config.ts e2e/public-portal.spec.ts --grep "business directory|mobile public pages"
       - name: Validate retained recovery run ID
         if: ${{ github.event_name != 'push' && inputs.recovery_run_id != '' }}
         env:
