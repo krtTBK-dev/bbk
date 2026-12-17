@@ -117,7 +117,7 @@ try {
     assert.equal((await db.query(`SELECT pg_catalog.has_table_privilege('service_role','public.${table}','SELECT')`)).rows[0].has_table_privilege, true, `service_role can verify the ${table} schema`);
   }
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_analytics_events','INSERT')")).rows[0].has_table_privilege, true);
-  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.businesses','SELECT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.businesses','name','SELECT')")).rows[0].has_column_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.businesses','contact_phone','SELECT')")).rows[0].has_column_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.set_business_verification_status(uuid,text,uuid,boolean)','EXECUTE')")).rows[0].has_function_privilege, true);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.set_business_verification_status(uuid,text,uuid,boolean)','EXECUTE')")).rows[0].has_function_privilege, false);
