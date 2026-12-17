@@ -43,7 +43,7 @@ export async function POST(request: Request) {
       if (done) break;
       totalBytes += value.byteLength;
       if (totalBytes > 12_000) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         return NextResponse.json({ error: 'Borang terlalu besar.' }, { status: 413 });
       }
       chunks.push(value);
