@@ -180,6 +180,18 @@ reader_login_before="$(psql "$DB_URL" -X -A -t -q -v ON_ERROR_STOP=1 -c "SELECT 
   exit 37
 }
 
+stage="install production Auth identity manifest in disposable local fixture"
+# The capability assertion expects the same Auth inventory function installed
+# by production migration 0004. Apply it only to this loopback-only Supabase
+# Local Stack after the backup role and schema fixtures have been created.
+if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 \
+    --file "$ROOT/supabase/production/0004_bbk_auth_identity_backup_manifest.sql" \
+    >"$LOG_ROOT/auth-identity-manifest-local-only.log" 2>&1; then
+  printf 'Local Auth identity manifest migration failed; safe PostgreSQL diagnostics follow.\n' >&2
+  show_sql_diagnostic "$LOG_ROOT/auth-identity-manifest-local-only.log" >&2
+  exit 40
+fi
+
 stage="verify future default privileges"
 if ! psql "$DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL' >"$LOG_ROOT/future-default-privileges.log" 2>&1
 CREATE TABLE public.backup_future_probe (
