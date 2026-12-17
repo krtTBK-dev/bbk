@@ -10,6 +10,8 @@ on:
       - 'components/**'
       - 'lib/**'
       - 'supabase/staging/**'
+      - 'scripts/**'
+      - 'scripts/**'
       - 'scripts/test-staging-migration-chain.mjs'
       - '.github/workflows/bbk-marketplace-checks.yml'
   pull_request:
@@ -48,6 +50,8 @@ jobs:
       - run: npm ci
       - name: TypeScript validation
         run: npm run typecheck
+      - name: Playwright E2E TypeScript validation
+        run: npm run typecheck:e2e
       - name: Staging migration-chain integrity
         run: npm run test:staging:migration-chain
       - name: Editorial schema regression tests
