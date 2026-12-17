@@ -529,12 +529,24 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     console.info('[bbk-e2e] Article draft passed.');
 
     const draftRow = page.locator('.publication-row').filter({ hasText: title });
-    await draftRow.getByRole('button', { name: 'Sunting' }).click();
-    await page.getByLabel('Imej utama dari pustaka').selectOption({
+    await expect(draftRow).toBeVisible({ timeout: 15_000 });
+    const editDraftButton = draftRow.getByRole('button', { name: 'Sunting' });
+    await expect(editDraftButton).toBeVisible({ timeout: 15_000 });
+    await editDraftButton.click({ timeout: 15_000 });
+    console.info('[bbk-e2e] Saved draft reopened for hero image selection.');
+    // The media-library select is inside a collapsed <details> element and has no label.
+    const imageLibrary = page.locator('.article-image-library');
+    await expect(imageLibrary).toBeVisible({ timeout: 15_000 });
+    await imageLibrary.locator('summary').click();
+    const imageLibrarySelect = imageLibrary.locator('select');
+    await expect(imageLibrarySelect).toBeVisible({ timeout: 15_000 });
+    await imageLibrarySelect.selectOption({
       label: `${mediaName} · Kredit ujian dalaman`,
-    });
+    }, { timeout: 15_000 });
+    console.info('[bbk-e2e] Uploaded media selected as the article hero image.');
     const submitForReview = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
+      response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT',
+      { timeout: 20_000 });
     await page.getByRole('button', { name: 'Hantar untuk semakan' }).click();
     const submitted = await submitForReview;
     const submittedBody = await submitted.json().catch(() => ({})) as {
