@@ -205,6 +205,5 @@ for (const indexName of [
 }
 assert.ok(analyticsDimensionsMigration.includes("traffic_source IN ('direct','facebook','instagram','whatsapp','google','bing','youtube','x','other','unknown')"));
 assert.ok(analyticsDimensionsMigration.includes("device_type IN ('mobile','tablet','desktop','unknown')"));
-assert.ok(analyticsDimensionsMigration.includes("country_code IS NULL OR country_code ~ '^[A-Z]{2}
-"));
+assert.ok(analyticsDimensionsMigration.includes("country_code ~ '^[A-Z]{2}$'"));
 
