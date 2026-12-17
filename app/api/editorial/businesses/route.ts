@@ -6,16 +6,30 @@ import { isSameOriginMutation } from '@/lib/security/request-origin';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATUSES = new Set(['verified','rejected','suspended']);
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireEditorialApiEditor('direktori perniagaan');
   if (auth.response) return auth.response;
+  const url = new URL(request.url);
+  const requestedPage = Number(url.searchParams.get('page') ?? '1');
+  const requestedPageSize = Number(url.searchParams.get('page_size') ?? '50');
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const pageSize = Number.isSafeInteger(requestedPageSize)
+    ? Math.min(100, Math.max(1, requestedPageSize)) : 50;
+  const from = (page - 1) * pageSize;
+  if (!Number.isSafeInteger(from)) {
+    return NextResponse.json({ error: 'Nombor halaman tidak sah.' }, { status: 400 });
+  }
   try {
     const admin = createSupabaseAdminClient();
-    const { data, error } = await admin.from('businesses')
-      .select('id,slug,name,description,category_id,business_type,state,district,locality,address,whatsapp,website_url,facebook_url,instagram_url,tiktok_url,contact_name,contact_phone,contact_email,claims_bukit_kepayang_resident,is_bukit_kepayang_resident,verification_status,is_featured,verified_at,created_at,updated_at')
-      .order('created_at', { ascending: false }).limit(500);
+    const { data, count, error } = await admin.from('businesses')
+      .select('id,slug,name,description,category_id,business_type,state,district,locality,address,whatsapp,website_url,facebook_url,instagram_url,tiktok_url,contact_name,contact_phone,contact_email,claims_bukit_kepayang_resident,is_bukit_kepayang_resident,verification_status,is_featured,verified_at,created_at,updated_at', { count: 'exact' })
+      .order('created_at', { ascending: false }).range(from, from + pageSize - 1);
     if (error) return NextResponse.json({ error: 'Rekod direktori tidak dapat dimuat.' }, { status: 503 });
-    return NextResponse.json({ businesses: data ?? [] }, { headers: { 'Cache-Control': 'no-store' } });
+    const total = count ?? 0;
+    return NextResponse.json({
+      businesses: data ?? [],
+      pagination: { page, page_size: pageSize, total, total_pages: Math.max(1, Math.ceil(total / pageSize)) },
+    }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return NextResponse.json({ error: 'Pangkalan data direktori tidak tersedia.' }, { status: 503 });
   }
