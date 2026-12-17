@@ -509,7 +509,7 @@ async function main() {
       throw new Error('The recovery snapshot belongs to a different staging identity; no recovery request was sent.');
     }
     originalUserMetadata = recoveryOnly ? pendingRecovery.userMetadata : authResult.body.user.user_metadata ?? {};
-    const headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
+    let headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
 
     const roleResult = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=role&user_id=eq.${encodeURIComponent(authResult.body.user.id)}`, { headers });
     if (!roleResult.response.ok || !Array.isArray(roleResult.body) || !roleResult.body.some((row) => row.role === 'chief_editor')) {
@@ -518,6 +518,21 @@ async function main() {
 
     if (!recoveryOnly) {
       await resetDedicatedStagingE2eMfa(supabaseUrl, recoveryServiceKey, authenticatedUserId);
+      // Removing a verified factor invalidates its prior sessions. Obtain a fresh AAL1
+      // test session after the guarded reset; never reuse the pre-reset access token.
+      const refreshedAuth = await requestJson(`${supabaseUrl.origin}/auth/v1/token?grant_type=password`, {
+        method: 'POST',
+        headers: { apikey: anonKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!refreshedAuth.response.ok || !refreshedAuth.body?.access_token
+          || refreshedAuth.body.user?.id !== authenticatedUserId
+          || refreshedAuth.body.user?.email?.toLowerCase() !== email.toLowerCase()
+          || !refreshedAuth.body.user?.email_confirmed_at) {
+        throw new Error('Could not refresh the dedicated staging Chief session after resetting its prior test MFA factor.');
+      }
+      accessToken = refreshedAuth.body.access_token;
+      headers = { apikey: anonKey, Authorization: `Bearer ${accessToken}` };
     }
     // Verify the recovery credential against the exact service_role-only cleanup RPC.
     // Its invalid-run-id guard raises SQLSTATE 22023 before any DELETE can execute.
