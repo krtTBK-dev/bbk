@@ -6,6 +6,25 @@ const migration = await readFile(
   new URL('../supabase/staging/20261217010000_bbk_business_directory.sql', import.meta.url),
   'utf8',
 );
+const submissionRoute = await readFile(
+  new URL('../app/api/public/business-submissions/route.ts', import.meta.url),
+  'utf8',
+);
+const moderationRoute = await readFile(
+  new URL('../app/api/editorial/businesses/route.ts', import.meta.url),
+  'utf8',
+);
+const moderationUi = await readFile(
+  new URL('../components/admin/business-directory-manager.tsx', import.meta.url),
+  'utf8',
+);
+
+assert.match(submissionRoute, /request\.body\.getReader\(\)/, 'public submissions must stream request bodies');
+assert.match(submissionRoute, /totalBytes > 12_000/, 'public submissions must enforce the byte limit while reading');
+assert.match(moderationRoute, /count: 'exact'/, 'moderation API must return the total record count');
+assert.match(moderationRoute, /\.range\(from, from \+ pageSize - 1\)/, 'moderation API must paginate records');
+assert.match(moderationUi, /Penyenaraian digantung/, 'moderation UI must show suspended listings');
+assert.match(moderationUi, /Aktifkan semula/, 'moderation UI must allow reinstatement of suspended listings');
 const db = new PGlite();
 const actor = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const residentBusiness = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -63,10 +82,23 @@ try {
     'SELECT public.set_business_verification_status($1, $2, $3, $4)',
     [nonResidentBusiness, 'verified', actor, false],
   );
+  await db.query(
+    'SELECT public.set_business_verification_status($1, $2, $3, $4)',
+    [residentBusiness, 'suspended', actor, true],
+  );
+  const suspendedRows = await db.query(
+    "SELECT verification_status FROM public.businesses WHERE id = $1",
+    [residentBusiness],
+  );
+  assert.equal(suspendedRows.rows[0].verification_status, 'suspended');
+  await db.query(
+    'SELECT public.set_business_verification_status($1, $2, $3, $4)',
+    [residentBusiness, 'verified', actor, true],
+  );
   await db.exec('RESET ROLE');
 
   const audit = await db.query('SELECT count(*)::int AS count FROM public.business_verification_audit');
-  assert.equal(audit.rows[0].count, 2, 'every verification decision must be recorded atomically');
+  assert.equal(audit.rows[0].count, 4, 'every verification, suspension and reinstatement decision must be recorded atomically');
 
   await db.exec('SET ROLE anon');
   const publicRows = await db.query(
@@ -113,6 +145,8 @@ try {
   console.log('PASS: business directory migration executes on PostgreSQL fixture');
   console.log('PASS: public RLS reveals only verified profiles and no private applicant fields');
   console.log('PASS: active editor RPC verifies claims and writes an audit record');
+  console.log('PASS: suspended listings can be reinstated with an audit trail');
+  console.log('PASS: submission body limit, moderation pagination and suspended UI contracts');
   console.log('PASS: migration replay is idempotent');
 } finally {
   await db.close();
