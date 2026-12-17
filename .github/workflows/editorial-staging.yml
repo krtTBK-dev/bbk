@@ -352,6 +352,12 @@ jobs:
       - name: Install Playwright Chromium
         if: ${{ github.event_name == 'push' || inputs.recovery_run_id == '' }}
         run: npx playwright install --with-deps chromium
+      - name: Verify business directory and mobile public pages
+        if: ${{ github.event_name == 'push' || inputs.recovery_run_id == '' }}
+        env:
+          BBK_E2E_TARGET: staging
+          BBK_E2E_APP_URL: ${{ vars.BBK_STAGING_APP_URL }}
+        run: npx playwright test --config=playwright.config.ts e2e/public-portal.spec.ts --grep "business directory|mobile public pages"
       - name: Validate retained recovery run ID
         if: ${{ github.event_name != 'push' && inputs.recovery_run_id != '' }}
         env:
