@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { DEFAULT_IDENTITY, type IdentityConfig } from '../lib/site-identity';
@@ -18,6 +19,15 @@ const stagingApproval = process.env.BBK_E2E_STAGING_MUTATION_APPROVAL ?? '';
 const officialEmail = 'krtbukitkepayang@gmail.com';
 
 let stagingE2eTotpSecret = '';
+
+function loadStagingE2eTotpSecret(): string {
+  if (stagingE2eTotpSecret) return stagingE2eTotpSecret;
+  const secretFile = process.env.BBK_E2E_TOTP_SECRET_FILE;
+  if (secretFile && existsSync(secretFile)) {
+    stagingE2eTotpSecret = readFileSync(secretFile, 'utf8').trim();
+  }
+  return stagingE2eTotpSecret;
+}
 
 function totpCode(secret: string): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -63,7 +73,9 @@ async function signInWithMfa(page: Page, userEmail: string, userPassword: string
     await expect(page.locator('.mfa-secret code')).toBeVisible({ timeout: 15_000 });
     stagingE2eTotpSecret = (await page.locator('.mfa-secret code').innerText()).trim();
     if (!stagingE2eTotpSecret) throw new Error('BBK MFA setup did not provide a TOTP secret to the staging test.');
-  } else if (pathname === '/mfa/verify' && !stagingE2eTotpSecret) {
+    const secretFile = process.env.BBK_E2E_TOTP_SECRET_FILE;
+    if (secretFile) writeFileSync(secretFile, stagingE2eTotpSecret + '\n', { encoding: 'utf8', mode: 0o600 });
+  } else if (pathname === '/mfa/verify' && !loadStagingE2eTotpSecret()) {
     throw new Error('A pre-existing MFA factor was found without this run\'s TOTP secret; refusing to bypass MFA.');
   }
 
