@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 const migration = await readFile(new URL('../supabase/production/0001_bbk_editorial_production_baseline.sql', import.meta.url), 'utf8');
 const followUpMigration = await readFile(new URL('../supabase/production/0002_bbk_current_portal_modules.sql', import.meta.url), 'utf8');
 const indexMigration = await readFile(new URL('../supabase/production/0003_bbk_fk_supporting_indexes.sql', import.meta.url), 'utf8');
+const businessDirectoryMigration = await readFile(new URL('../supabase/production/0008_bbk_business_directory.sql', import.meta.url), 'utf8');
 assert.match(migration, /md5\(v_function\.prosrc\)<>'23eb07c247315e6487a266866af55de5'/);
 assert.match(migration, /v_trigger\.evtenabled<>'O'/);
 assert.match(migration, /has_function_privilege\('service_role',v_function\.oid,'EXECUTE'\)/);
@@ -76,6 +77,7 @@ try {
   await db.exec(executableMigration);
   await db.exec(followUpMigration);
   await db.exec(indexMigration);
+  await db.exec(businessDirectoryMigration);
 
   for (const [table, index, column] of [
     ['editorial_assignments', 'editorial_assignments_created_by_idx', 'created_by'],
@@ -93,6 +95,7 @@ try {
     'editorial_categories','editorial_site_content','editorial_media','editorial_complaints',
     'editorial_complaint_communications','editorial_complaint_notification_outbox','editorial_homepage_layout',
     'editorial_assignments','editorial_analytics_events','editorial_brand_settings','editorial_calendar_events',
+    'business_categories','businesses','business_verification_audit',
   ];
   const tableRows = (await db.query(`
     SELECT c.relname, c.relrowsecurity
@@ -114,6 +117,12 @@ try {
     assert.equal((await db.query(`SELECT pg_catalog.has_table_privilege('service_role','public.${table}','SELECT')`)).rows[0].has_table_privilege, true, `service_role can verify the ${table} schema`);
   }
   assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('service_role','public.editorial_analytics_events','INSERT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_table_privilege('anon','public.businesses','SELECT')")).rows[0].has_table_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_column_privilege('anon','public.businesses','contact_phone','SELECT')")).rows[0].has_column_privilege, false);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('service_role','public.set_business_verification_status(uuid,text,uuid,boolean)','EXECUTE')")).rows[0].has_function_privilege, true);
+  assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.set_business_verification_status(uuid,text,uuid,boolean)','EXECUTE')")).rows[0].has_function_privilege, false);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.business_categories")).rows[0].n, 12);
+
 
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('anon','public.bbk_update_assigned_assignment(text,text)','EXECUTE')")).rows[0].has_function_privilege, false);
   assert.equal((await db.query("SELECT pg_catalog.has_function_privilege('authenticated','public.bbk_update_assigned_assignment(text,text)','EXECUTE')")).rows[0].has_function_privilege, true);
