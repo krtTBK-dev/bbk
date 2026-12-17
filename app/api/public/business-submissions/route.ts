@@ -27,12 +27,37 @@ export async function POST(request: Request) {
   if (!isSameOriginMutation(request)) {
     return NextResponse.json({ error: 'Permintaan silang-origin ditolak.' }, { status: 403 });
   }
-  const length = Number(request.headers.get('content-length') ?? 0);
-  if (length > 12_000) return NextResponse.json({ error: 'Borang terlalu besar.' }, { status: 413 });
+  const declaredLength = Number(request.headers.get('content-length') ?? 0);
+  if (declaredLength > 12_000) {
+    return NextResponse.json({ error: 'Borang terlalu besar.' }, { status: 413 });
+  }
 
   let body: Record<string, unknown>;
-  try { body = await request.json() as Record<string, unknown>; }
-  catch { return NextResponse.json({ error: 'Data borang tidak sah.' }, { status: 400 }); }
+  try {
+    if (!request.body) throw new Error('Missing request body');
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > 12_000) {
+        await reader.cancel();
+        return NextResponse.json({ error: 'Borang terlalu besar.' }, { status: 413 });
+      }
+      chunks.push(value);
+    }
+    const payload = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      payload.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    body = JSON.parse(new TextDecoder().decode(payload)) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: 'Data borang tidak sah.' }, { status: 400 });
+  }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return NextResponse.json({ error: 'Data borang tidak sah.' }, { status: 400 });
   }
