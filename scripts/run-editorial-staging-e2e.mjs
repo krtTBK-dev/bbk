@@ -489,6 +489,7 @@ async function main() {
   let categorySnapshot;
   const runId = recoveryOnly ? pendingRecovery.runId : `bbk-e2e-${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   const runStartedAt = recoveryOnly ? pendingRecovery.startedAt : new Date().toISOString();
+  const totpSecretFile = path.join(process.env.RUNNER_TEMP || path.dirname(recoveryFile), `bbk-staging-totp-${runId}.secret`);
   let testExitCode = 1;
   let cleanupFailed = false;
 
@@ -608,6 +609,7 @@ async function main() {
         BBK_E2E_EDITOR_PASSWORD: password,
         BBK_E2E_RUN_ID: runId,
         BBK_E2E_CATEGORY_SNAPSHOT: JSON.stringify(categorySnapshot),
+        BBK_E2E_TOTP_SECRET_FILE: totpSecretFile,
       };
       delete childEnv.BBK_E2E_STAGING_RECOVERY_SERVICE_ROLE_KEY;
       console.log(`Running editorial UI acceptance for ${runId} against attested staging app and project.`);
@@ -627,6 +629,13 @@ async function main() {
         }
       }
       if (cleanupFailed) console.error(`Recovery snapshot retained at ${recoveryFile}; run the recovery-only mode after restoring access to this staging project.`);
+    }
+
+    try {
+      if (existsSync(totpSecretFile)) unlinkSync(totpSecretFile);
+    } catch {
+      console.error('SECURITY CLEANUP FAILURE: the temporary staging TOTP file could not be removed.');
+      cleanupFailed = true;
     }
   }
 
