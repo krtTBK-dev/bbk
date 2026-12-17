@@ -496,8 +496,20 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     console.info('[bbk-e2e] Media upload passed.');
 
     // Create a news draft and attach the uploaded image before submitting it.
-    await page.getByRole('button', { name: 'Publication Manager', exact: true }).click();
-    await page.getByRole('button', { name: /Artikel baharu/ }).click();
+    await expect(page.locator('.admin-modal-layer')).toHaveCount(0, { timeout: 15_000 });
+    const publicationsNavigation = page.locator('.admin-nav').getByRole('button', { name: 'Publication Manager', exact: true });
+    await expect(publicationsNavigation).toBeVisible({ timeout: 15_000 });
+    await expect(publicationsNavigation).toBeEnabled();
+    await publicationsNavigation.click({ timeout: 15_000 });
+    await expect(page.locator('.publications-page')).toBeVisible({ timeout: 15_000 });
+    console.info('[bbk-e2e] Publication Manager opened after Media Library.');
+
+    const newArticleButton = page.locator('.publications-page').getByRole('button', { name: /Artikel baharu/ });
+    await expect(newArticleButton).toBeVisible({ timeout: 15_000 });
+    await newArticleButton.click({ timeout: 15_000 });
+    await expect(page.locator('.article-editor-form')).toBeVisible({ timeout: 15_000 });
+    console.info('[bbk-e2e] New article editor opened.');
+
     await page.getByLabel('Tajuk', { exact: true }).fill(title);
     await page.getByLabel('Ringkasan', { exact: true }).fill('Berita ujian penerbitan komuniti Berita Bukit Kepayang.');
     await page.getByLabel('Kandungan', { exact: true }).fill('Ini ialah kandungan ujian aliran penerbitan berita komuniti. Rekod ini akan dibersihkan secara automatik selepas penerimaan.');
