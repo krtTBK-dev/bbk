@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
 import { decryptRecoverySnapshot, encryptRecoverySnapshot } from '../lib/editorial/staging-recovery-snapshot.mjs';
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -411,6 +412,28 @@ async function recoverRun({ supabaseUrl, anonKey, recoveryServiceKey, accessToke
   return !failed;
 }
 
+async function resetDedicatedStagingE2eMfa(supabaseUrl, serviceRoleKey, userId) {
+  const admin = createClient(supabaseUrl.origin, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  const listed = await admin.auth.admin.mfa.listFactors({ userId });
+  if (listed.error) throw new Error('Could not inspect the staging E2E identity MFA factors; no factor was changed.');
+
+  const factors = listed.data?.factors ?? [];
+  const unexpectedVerified = factors.filter((factor) =>
+    factor.status === 'verified' && factor.friendly_name !== 'BBK Newsroom',
+  );
+  if (unexpectedVerified.length > 0) {
+    throw new Error('The staging E2E identity has a verified MFA factor outside the BBK Newsroom test factor; refusing to remove or bypass it.');
+  }
+
+  for (const factor of factors.filter((item) => item.friendly_name === 'BBK Newsroom')) {
+    const removed = await admin.auth.admin.mfa.deleteFactor({ id: factor.id, userId });
+    if (removed.error) throw new Error('Could not reset the previous BBK Newsroom staging test factor; refusing to continue.');
+  }
+  console.log('PASS: previous BBK Newsroom test MFA factor reset for the dedicated staging identity.');
+}
+
 async function main() {
   if (process.env.BBK_E2E_STAGING_MUTATION_APPROVAL !== approvalText) {
     throw new Error('Explicit non-production test-data approval is required; no request was sent.');
@@ -491,6 +514,10 @@ async function main() {
     const roleResult = await requestJson(`${supabaseUrl.origin}/rest/v1/editorial_roles?select=role&user_id=eq.${encodeURIComponent(authResult.body.user.id)}`, { headers });
     if (!roleResult.response.ok || !Array.isArray(roleResult.body) || !roleResult.body.some((row) => row.role === 'chief_editor')) {
       throw new Error('The authenticated E2E identity is not a Chief Editor in the selected non-production project.');
+    }
+
+    if (!recoveryOnly) {
+      await resetDedicatedStagingE2eMfa(supabaseUrl, recoveryServiceKey, authenticatedUserId);
     }
     // Verify the recovery credential against the exact service_role-only cleanup RPC.
     // Its invalid-run-id guard raises SQLSTATE 22023 before any DELETE can execute.
