@@ -90,6 +90,12 @@ for (const [sourceName, targetName] of migrations) {
 assert.doesNotMatch(workflow, /cp supabase\/staging\/[^\n]*DRAFT/i,
   'the unused RBAC draft must never enter a migration workdir');
 
+const dryRunWorkflow = await readFile('.github/workflows/staging-sql-dry-run.yml', 'utf8');
+for (const [sourceName, targetName] of migrations) {
+  const copy = `cp supabase/staging/${sourceName} "$workdir/supabase/migrations/${targetName}"`;
+  assert.ok(dryRunWorkflow.includes(copy), `read-only SQL dry-run must include ${targetName}`);
+}
+
 for (const [sourceName] of migrations) {
   const source = await readFile(`supabase/staging/${sourceName}`, 'utf8');
   assert.ok(source.trim().length > 0, `migration source is present: ${sourceName}`);
