@@ -64,3 +64,5 @@ jobs:
         run: npm run test:business-directory:migration
       - name: Next.js production build
         run: npm run build
+      - name: Cloudflare OpenNext Worker preview bundle
+        run: npm run build:cloudflare
