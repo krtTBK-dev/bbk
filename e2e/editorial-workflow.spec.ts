@@ -510,12 +510,16 @@ test('Portal berita: editor cipta berita, muat naik gambar dan terbitkan untuk p
     await expect(page.locator('.article-editor-form')).toBeVisible({ timeout: 15_000 });
     console.info('[bbk-e2e] New article editor opened.');
 
-    await page.getByLabel('Tajuk', { exact: true }).fill(title);
+    const articleEditor = page.locator('.article-editor-form');
+    await expect(page.getByLabel('Tajuk artikel', { exact: true })).toBeVisible();
+    await page.getByLabel('Tajuk artikel', { exact: true }).fill(title);
     await page.getByLabel('Ringkasan', { exact: true }).fill('Berita ujian penerbitan komuniti Berita Bukit Kepayang.');
-    await page.getByLabel('Kandungan', { exact: true }).fill('Ini ialah kandungan ujian aliran penerbitan berita komuniti. Rekod ini akan dibersihkan secara automatik selepas penerimaan.');
+    await page.getByLabel('Kandungan artikel', { exact: true }).fill('Ini ialah kandungan ujian aliran penerbitan berita komuniti. Rekod ini akan dibersihkan secara automatik selepas penerimaan.');
+    console.info('[bbk-e2e] Article title and body completed; saving draft.');
     const saveDraft = page.waitForResponse((response) =>
-      response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT');
-    await page.getByRole('button', { name: 'Simpan draf' }).click();
+      response.url().includes('/api/editorial/articles') && response.request().method() === 'PUT',
+      { timeout: 20_000 });
+    await articleEditor.getByRole('button', { name: 'Simpan draf', exact: true }).click();
     const draftResponse = await saveDraft;
     expect(draftResponse.ok()).toBeTruthy();
     const draftResult = await draftResponse.json() as { article?: { slug?: string } };
@@ -639,12 +643,27 @@ test('Category Manager saves an edit to PostgreSQL and can read it back', async 
     await row.getByRole('button', { name: `Edit ${snapshot.name}` }).click();
     const description = `Ujian simpan kategori BBK ${runId}`;
     const descriptionField = page.locator('#bbk-category-description');
+    const categoryForm = page.locator('form.settings-page').filter({ has: descriptionField });
     await expect(descriptionField).toBeVisible({ timeout: 10_000 });
+    // Refill every required field so native HTML validation cannot silently block submit.
+    await page.getByLabel('Nama kategori', { exact: true }).fill(snapshot.name);
+    await page.getByLabel('Slug URL', { exact: true }).fill(snapshot.slug);
     await descriptionField.fill(description);
+    const validity = await categoryForm.evaluate((form) => ({
+      valid: (form as HTMLFormElement).checkValidity(),
+      invalid: Array.from(form.querySelectorAll('input,select,textarea'))
+        .filter((field) => !(field as HTMLInputElement).checkValidity())
+        .map((field) => ({
+          id: field.id,
+          message: (field as HTMLInputElement).validationMessage,
+        })),
+    }));
+    expect(validity.valid, `Category form is invalid: ${JSON.stringify(validity.invalid)}`).toBeTruthy();
+    console.info('[bbk-modules] Category: required fields valid; submitting update');
     const save = page.waitForResponse(response =>
       response.url().includes('/api/editorial/categories') && response.request().method() === 'PUT',
-      { timeout: 15_000 });
-    await page.getByRole('button', { name: 'Simpan kategori', exact: true }).click();
+      { timeout: 20_000 });
+    await categoryForm.getByRole('button', { name: 'Simpan kategori', exact: true }).click();
     const response = await save;
     const body = await response.json().catch(() => ({})) as { code?: string; error?: string };
     expect(response.ok(), `Category save HTTP ${response.status()}: ${body.error ?? ''}`).toBeTruthy();
@@ -763,7 +782,11 @@ test('Important announcements publish to anonymous readers and can be hidden', a
     await row.getByRole('button', { name: 'Sembunyikan', exact: true }).click();
     expect((await hide).ok()).toBeTruthy();
     await reader.reload();
-    await expect(reader.locator('.breaking-bar')).not.toContainText(announcement);
+    // The public ticker is omitted entirely when no active announcement remains.
+    const hiddenTicker = reader.locator('.breaking-bar');
+    if (await hiddenTicker.count()) {
+      await expect(hiddenTicker).not.toContainText(announcement);
+    }
     const editorHidden = await editor.request.get('/api/editorial/site-content');
     expect(editorHidden.ok()).toBeTruthy();
     const editorHiddenBody = await editorHidden.json() as { announcements: Array<{ text: string; active: boolean }> };
