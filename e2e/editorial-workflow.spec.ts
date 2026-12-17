@@ -513,7 +513,7 @@ test('Public portal presents Buletin Bukit Kepayang and preserves BBK media iden
   const response = await page.goto('/');
   expect(response?.status()).toBe(200);
 
-  await expect(page).toHaveTitle(/^Buletin Bukit Kepayang(?:\\s*\\|.*)?$/);
+  await expect(page).toHaveTitle(/^Buletin Bukit Kepayang(?:\s*\|.*)?$/);
   await expect(page.locator('.masthead .wordmark-title')).toHaveText('BULETIN BUKIT KEPAYANG');
   await expect(page.locator('.footer-wordmark')).toContainText('BULETIN');
   await expect(page.locator('.footer-bottom')).toContainText('© ' + new Date().getFullYear() + ' Buletin Bukit Kepayang');
