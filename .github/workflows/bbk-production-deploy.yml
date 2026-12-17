@@ -48,7 +48,7 @@ jobs:
       BBK_PRODUCTION_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
       BBK_PRODUCTION_APP_HOST: bbk.krtbukitkepayang.workers.dev
       BBK_PRODUCTION_SUPABASE_URL: https://mplzoqudbzrevhehghbc.supabase.co
-      BBK_RELEASE_CHANGE_REFERENCE: ${{ github.event_name == 'workflow_dispatch' && inputs.change_reference || 'BBK-PORTAL-PRODUCTION-20261212' }}
+      BBK_RELEASE_CHANGE_REFERENCE: ${{ github.event_name == 'workflow_dispatch' && inputs.change_reference || 'BBK-RELEASE-20261217-001' }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BBK_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
       NEXT_PUBLIC_SITE_URL: https://bbk.krtbukitkepayang.workers.dev
