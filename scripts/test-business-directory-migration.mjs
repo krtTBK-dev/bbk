@@ -86,11 +86,13 @@ try {
     'SELECT public.set_business_verification_status($1, $2, $3, $4)',
     [residentBusiness, 'suspended', actor, true],
   );
+  await db.exec('RESET ROLE');
   const suspendedRows = await db.query(
     "SELECT verification_status FROM public.businesses WHERE id = $1",
     [residentBusiness],
   );
   assert.equal(suspendedRows.rows[0].verification_status, 'suspended');
+  await db.exec('SET ROLE service_role');
   await db.query(
     'SELECT public.set_business_verification_status($1, $2, $3, $4)',
     [residentBusiness, 'verified', actor, true],
