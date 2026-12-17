@@ -90,6 +90,7 @@ jobs:
           cp supabase/staging/20261213062814_bbk_internal_tables_deny_api_policy.sql "$workdir/supabase/migrations/20261213062814_bbk_internal_tables_deny_api_policy.sql"
           cp supabase/staging/20261213063043_bbk_security_definer_private_wrappers.sql "$workdir/supabase/migrations/20261213063043_bbk_security_definer_private_wrappers.sql"
           cp supabase/staging/20261217010000_bbk_business_directory.sql "$workdir/supabase/migrations/20261217010000_bbk_business_directory.sql"
+          cp supabase/staging/20261217020000_bbk_audience_analytics_dimensions.sql "$workdir/supabase/migrations/20261217020000_bbk_audience_analytics_dimensions.sql"
           # Deliberately no db push --yes: this workflow must remain read-only.
           npx supabase db push --workdir "$workdir" --remote="$STAGING_PROJECT_REF" --password "$STAGING_DB_PASSWORD" --dry-run
           echo 'PASS: remote migration dry-run completed; no database writes were requested.'
