@@ -19,6 +19,7 @@ on:
       - public/**
       - app/sitemap.ts
       - app/(portal)/berita/[slug]/page.tsx
+      - app/api/og-image/[slug]/route.ts
       - e2e/production-live.spec.ts
       - supabase/production/**
   workflow_dispatch:
