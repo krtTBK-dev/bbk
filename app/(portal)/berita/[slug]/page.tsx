@@ -7,7 +7,7 @@ import { publicFallbackArticles } from '@/lib/public-fallback';
 interface PageProps { params: Promise<{ slug: string }> }
 export const dynamic = 'force-dynamic';
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://bbk.krtbukitkepayang.workers.dev';
 
 async function getPublicArticle(slug: string): Promise<Article | null> {
   if (!supabaseConfigured()) return null;
