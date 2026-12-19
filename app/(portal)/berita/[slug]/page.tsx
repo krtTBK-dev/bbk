@@ -44,7 +44,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     description: 'Laporan komuniti Buletin Bukit Kepayang.',
     robots: { index: false, follow: false },
   };
-  const articleImageUrl = new URL(article.heroImage, siteUrl).toString();
+  const imageVersion = encodeURIComponent(article.updatedAt || article.publishedAt || '1');
+  const articleImageUrl = new URL(`/api/og-image/${encodeURIComponent(article.slug)}?v=${imageVersion}`, siteUrl).toString();
   return {
     title: article.title,
     description: article.summary,
