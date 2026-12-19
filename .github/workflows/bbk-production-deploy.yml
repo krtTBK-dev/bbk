@@ -18,6 +18,7 @@ on:
       - app/globals.css
       - public/**
       - app/sitemap.ts
+      - app/(portal)/berita/[slug]/page.tsx
       - e2e/production-live.spec.ts
       - supabase/production/**
   workflow_dispatch:
