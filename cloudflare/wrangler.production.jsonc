@@ -4,6 +4,23 @@
   "main": "../cloudflare-worker.mjs",
   "compatibility_date": "2026-12-05",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1,
+      "persist": true
+    },
+    "issues": { "enabled": true }
+  },
   "assets": {
     "directory": "../.open-next/assets",
     "binding": "ASSETS"
