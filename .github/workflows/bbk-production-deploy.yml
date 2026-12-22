@@ -20,6 +20,12 @@ on:
       - app/sitemap.ts
       - app/(portal)/berita/[slug]/page.tsx
       - app/api/og-image/[slug]/route.ts
+      - app/api/public/portal-content/route.ts
+      - app/(portal)/layout.tsx
+      - app/admin/layout.tsx
+      - app/layout.tsx
+      - proxy.ts
+      - cloudflare/wrangler.production.jsonc
       - e2e/production-live.spec.ts
       - supabase/production/**
   workflow_dispatch:
