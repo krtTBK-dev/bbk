@@ -1,5 +1,5 @@
 name: BBK editorial production deploy
-# BBK-PRODUCTION-DEPLOY: BBK editorial portal resource and authentication hardening release.
+# BBK-PRODUCTION-DEPLOY: isolate Next.js response renders and raise Worker CPU allowance.
 
 on:
   push:
