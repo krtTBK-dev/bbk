@@ -115,7 +115,6 @@ export function MfaFlow({ mode, nextPath }: Props) {
         throw new Error('Kod diterima tetapi sesi belum mencapai tahap keselamatan AAL2. Cuba sahkan semula.');
       }
       router.replace(nextPath);
-      router.refresh();
     } catch (cause) {
       setError(safeMessage(cause));
     } finally {
