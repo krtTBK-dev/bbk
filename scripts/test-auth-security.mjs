@@ -71,8 +71,8 @@ console.log('PASS: compromised passwords are rejected; HIBP failures fail closed
 console.log('PASS: Chief Editor admin access and editorial APIs require verified TOTP and AAL2.');
 console.log('PASS: login routes users through enrollment or challenge; password changes are screened before update.');
 
-assert.doesNotMatch(proxySource, /'\\/admin\\/:path\\*'/, 'admin page performs its own AAL2 authorization');
-assert.doesNotMatch(proxySource, /'\\/api\\/editorial\\/:path\\*'/, 'editorial APIs perform their own authorization without duplicate proxy getUser calls');
+assert.doesNotMatch(proxySource, /\\/admin\\/:path\\*/, 'admin page performs its own AAL2 authorization');
+assert.doesNotMatch(proxySource, /\\/api\\/editorial\\/:path\\*/, 'editorial APIs perform their own authorization without duplicate proxy getUser calls');
 assert.match(publicPortalSource, /createSupabasePublicClient/);
 assert.match(publicPortalSource, /public_editorial_articles/);
 assert.match(publicPortalSource, /public_editorial_categories/);
