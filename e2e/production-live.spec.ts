@@ -41,6 +41,25 @@ test('production sitemap is publicly readable XML and includes published article
   expect((xml.match(/<url>/g) ?? []).length).toBeGreaterThanOrEqual(14);
 });
 
+test('top utility bar links to the official Facebook and YouTube channels side by side', async ({ page }) => {
+  const response = await page.goto('/');
+  expect(response?.status()).toBe(200);
+
+  const facebook = page.locator('.utility-links a.social-fb');
+  const youtube = page.locator('.utility-links a.social-youtube');
+  await expect(facebook).toHaveAttribute('href', 'https://www.facebook.com/krttbk');
+  await expect(youtube).toHaveAttribute('href', 'https://www.youtube.com/@KRTBukitKepayang/featured');
+  await expect(youtube).toHaveAttribute('target', '_blank');
+  await expect(youtube).toHaveAttribute('rel', 'noopener noreferrer');
+  const orderIsAdjacent = await facebook.evaluate((element, next) => {
+    if (!(next instanceof Element)) return false;
+    return element.parentElement === next.parentElement
+      && element.nextElementSibling === next;
+  }, await youtube.elementHandle());
+  expect(orderIsAdjacent).toBeTruthy();
+  await expect(youtube).toHaveAttribute('aria-label', 'Saluran YouTube rasmi KRT Bukit Kepayang');
+});
+
 test('production masthead displays the approved publication name and slogan', async ({ page }) => {
   const response = await page.goto('/');
   expect(response?.status()).toBe(200);
