@@ -22,5 +22,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/admin/:path*', '/api/editorial/:path*', '/auth/callback', '/reset-password'],
+  // /admin and /api/editorial enforce identity, role and AAL2 in their own handlers.
+  // Avoid a second Supabase getUser() call on every protected page/API request.
+  matcher: ['/auth/callback', '/reset-password'],
 };
