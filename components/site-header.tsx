@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X, Youtube } from 'lucide-react';
 import { CategoryTicker, type TickerItem } from '@/components/category-ticker';
 import { cx, formatDate, todayLongDate, truncate } from '@/lib/utils';
 import { categories as fallbackCategories } from '@/lib/data';
@@ -21,6 +21,9 @@ import { identityStyle, useSiteIdentity } from '@/lib/use-site-identity';
 // Item bar navigasi: semua kategori sedia ada + Laporan Khas dan Arkib.
 /** URL Facebook rasmi KRT Taman Bukit Kepayang (ditetapkan oleh editor). */
 export const OFFICIAL_FACEBOOK = 'https://www.facebook.com/krttbk';
+
+/** Saluran YouTube rasmi KRT Taman Bukit Kepayang. */
+export const OFFICIAL_YOUTUBE = 'https://www.youtube.com/@KRTBukitKepayang/featured';
 
 /** E-mel rasmi KRT Taman Bukit Kepayang. */
 export const OFFICIAL_EMAIL = 'krtbukitkepayang@gmail.com';
@@ -83,7 +86,7 @@ export function SiteHeader() {
           <span className="utility-edition">Edisi Komuniti · Seremban</span>
           <div className="utility-links">
             {/*
-              Arahan editor (Pusingan 38): kawalan Cari / Facebook / E-mel
+              Arahan editor (Pusingan 38): kawalan Cari / Facebook / YouTube / E-mel
               dipindahkan dari masthead ke bar atas, di sebelah kiri
               "Tentang Kami". Tujuannya supaya banner/artwork masthead tidak
               tertutup. Kedudukan pautan teks sedia ada tidak diubah.
@@ -102,6 +105,16 @@ export function SiteHeader() {
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
                 <path fill="currentColor" d="M24 12.07C24 5.4 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.09 10.13 24v-8.44H7.08v-3.49h3.05V9.41c0-3.02 1.79-4.69 4.53-4.69 1.31 0 2.68.24 2.68.24v2.96h-1.51c-1.49 0-1.96.93-1.96 1.89v2.26h3.33l-.53 3.49h-2.8V24C19.61 23.09 24 18.1 24 12.07Z" />
               </svg>
+            </a>
+            <a
+              className="utility-icon-btn social-youtube"
+              href={OFFICIAL_YOUTUBE}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Saluran YouTube rasmi KRT Bukit Kepayang"
+              title="YouTube rasmi KRT Bukit Kepayang"
+            >
+              <Youtube size={17} strokeWidth={2.2} aria-hidden="true" />
             </a>
             <a
               className="utility-icon-btn social-mail"
