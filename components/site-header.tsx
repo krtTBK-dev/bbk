@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X, Youtube } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Camera, ChevronLeft, ChevronRight, Mail, Menu, Search, X } from 'lucide-react';
 import { CategoryTicker, type TickerItem } from '@/components/category-ticker';
 import { cx, formatDate, todayLongDate, truncate } from '@/lib/utils';
 import { categories as fallbackCategories } from '@/lib/data';
@@ -114,7 +114,10 @@ export function SiteHeader() {
               aria-label="Saluran YouTube rasmi KRT Bukit Kepayang"
               title="YouTube rasmi KRT Bukit Kepayang"
             >
-              <Youtube size={17} strokeWidth={2.2} aria-hidden="true" />
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" focusable="false">
+                <path fill="currentColor" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8Z" />
+                <path fill="#FFFFFF" d="m9.6 15.5 6.2-3.5-6.2-3.5v7Z" />
+              </svg>
             </a>
             <a
               className="utility-icon-btn social-mail"
