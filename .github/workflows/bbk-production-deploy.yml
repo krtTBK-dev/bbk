@@ -1,5 +1,5 @@
 name: BBK editorial production deploy
-# BBK-PRODUCTION-DEPLOY: isolate Next.js response renders and raise Worker CPU allowance.
+# BBK-PRODUCTION-DEPLOY: isolate Next.js response renders; remain within Free Worker limits.
 
 on:
   push:
