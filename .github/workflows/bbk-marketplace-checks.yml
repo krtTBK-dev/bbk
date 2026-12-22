@@ -4,11 +4,15 @@ on:
   push:
     branches:
       - feature/bbk-marketplace-directory-main
+      - fix/bbk-worker-1102-load
     paths:
       - 'app/**'
       - 'components/business-directory.tsx'
       - 'components/**'
       - 'lib/**'
+      - 'context/**'
+      - 'proxy.ts'
+      - 'cloudflare/**'
       - 'supabase/staging/**'
       - 'scripts/**'
       - 'scripts/**'
