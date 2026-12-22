@@ -12,6 +12,7 @@ on:
       - app/(portal)/layout.tsx
       - app/admin/layout.tsx
       - app/journalist/layout.tsx
+      - cloudflare/wrangler.production.jsonc
       - components/auth/mfa-flow.tsx
       - package.json
       - package-lock.json
