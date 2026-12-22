@@ -1,5 +1,5 @@
 name: BBK editorial production deploy
-# BBK-PRODUCTION-DEPLOY: BBK editorial article gallery release.
+# BBK-PRODUCTION-DEPLOY: BBK editorial portal resource and authentication hardening release.
 
 on:
   push:
