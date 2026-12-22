@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/bbk-production-deploy.yml
       - app/api/internal/editorial-bootstrap/route.ts
+      - app/api/editorial/bootstrap/route.ts
       - app/api/editorial/media/route.ts
       - app/layout.tsx
       - app/(portal)/layout.tsx
