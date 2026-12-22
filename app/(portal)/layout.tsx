@@ -3,5 +3,5 @@ import { NewsroomProvider } from '@/context/newsroom';
 import { SiteHeader } from '@/components/site-header';
 
 export default function PortalLayout({ children }: { children: React.ReactNode }) {
-  return <NewsroomProvider><SiteHeader /><div className="site-content">{children}</div><SiteFooter /></NewsroomProvider>;
+  return <NewsroomProvider mode="public"><><SiteHeader /><div className="site-content">{children}</div><SiteFooter /></></NewsroomProvider>;
 }
