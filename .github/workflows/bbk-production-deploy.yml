@@ -101,6 +101,8 @@ jobs:
           test "${#BBK_GMAIL_APPS_SCRIPT_SECRET}" -ge 32
           node -e "const u=new URL(process.env.BBK_GMAIL_APPS_SCRIPT_URL);if(u.protocol!=='https:'||u.hostname!=='script.google.com'||!/^\\/macros\\/s\\/[A-Za-z0-9_-]+\\/exec$/.test(u.pathname)||u.search||u.hash)process.exit(1)"
       - run: npm ci
+      - name: Patch Next.js ResponseCache for isolated Worker requests
+        run: node scripts/ci/patch-next-response-cache-batcher.mjs
       - name: Enforce dependency advisory gate
         run: npm audit --audit-level=moderate
       # Includes the tracked production FK-supporting-index migration rehearsal.
