@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { isPwnedPassword } from '../lib/security/pwned-password.ts';
 
-const [editorSource, apiAuthSource, loginSource, mfaSource, passwordActions] = await Promise.all([
+const [editorSource, apiAuthSource, loginSource, mfaSource, passwordActions, proxySource, publicPortalSource, newsroomSource] = await Promise.all([
   readFile(new URL('../lib/supabase/editor.ts', import.meta.url), 'utf8'),
   readFile(new URL('../lib/supabase/editorial-api-auth.ts', import.meta.url), 'utf8'),
   readFile(new URL('../app/auth/actions.ts', import.meta.url), 'utf8'),
   readFile(new URL('../components/auth/mfa-flow.tsx', import.meta.url), 'utf8'),
   readFile(new URL('../app/admin/page.tsx', import.meta.url), 'utf8'),
+  readFile(new URL('../proxy.ts', import.meta.url), 'utf8'),
+  readFile(new URL('../app/api/public/portal-content/route.ts', import.meta.url), 'utf8'),
+  readFile(new URL('../context/newsroom.tsx', import.meta.url), 'utf8'),
 ]);
 
 // Known SHA-1 test vector: "password" -> 5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8.
@@ -67,3 +70,14 @@ console.log('PASS: HIBP k-anonymity sends only a five-character SHA-1 prefix and
 console.log('PASS: compromised passwords are rejected; HIBP failures fail closed.');
 console.log('PASS: Chief Editor admin access and editorial APIs require verified TOTP and AAL2.');
 console.log('PASS: login routes users through enrollment or challenge; password changes are screened before update.');
+
+assert.doesNotMatch(proxySource, /'\\/admin\\/:path\\*'/, 'admin page performs its own AAL2 authorization');
+assert.doesNotMatch(proxySource, /'\\/api\\/editorial\\/:path\\*'/, 'editorial APIs perform their own authorization without duplicate proxy getUser calls');
+assert.match(publicPortalSource, /createSupabasePublicClient/);
+assert.match(publicPortalSource, /public_editorial_articles/);
+assert.match(publicPortalSource, /public_editorial_categories/);
+assert.match(publicPortalSource, /public_site_content/);
+assert.doesNotMatch(publicPortalSource, /createSupabaseServerClient|createSupabaseAdminClient/);
+assert.match(newsroomSource, /mode === 'public'/, 'public portal reads only the public projection endpoint');
+assert.match(newsroomSource, /mode === 'editorial'/, 'private editorial workspace uses authenticated APIs');
+console.log('PASS: public readers use only the sanitized public projection; protected editorial routes avoid duplicate proxy authentication.');
