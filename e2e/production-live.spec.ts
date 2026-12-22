@@ -1,5 +1,4 @@
 import { test, expect } from '@playwright/test';
-import { publicFallbackArticles } from '../lib/public-fallback';
 
 const publicRoutes = [
   '/',
@@ -70,10 +69,15 @@ test('production masthead displays the approved publication name and slogan', as
   );
 });
 
-test('all 14 published articles render their title and load a real hero image', async ({ page }) => {
-  expect(publicFallbackArticles).toHaveLength(14);
+test('all currently published articles render their title and load a real hero image', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const contentResponse = await request.get('/api/public/portal-content');
+  expect(contentResponse.status()).toBe(200);
+  const content = await contentResponse.json();
+  expect(Array.isArray(content.articles)).toBeTruthy();
+  expect(content.articles.length).toBeGreaterThanOrEqual(14);
 
-  for (const article of publicFallbackArticles) {
+  for (const article of content.articles as Array<{ slug: string; title: string }>) {
     const response = await page.goto(`/berita/${article.slug}`);
     expect(response?.status(), `Article ${article.slug} should return HTTP 200`).toBe(200);
     await expect(page.getByRole('heading', { level: 1, name: article.title })).toBeVisible();
