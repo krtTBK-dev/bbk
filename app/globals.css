@@ -2981,6 +2981,9 @@ input, select, textarea { font: inherit; color: inherit; }
 .utility-icon-btn:focus-visible { color: var(--gold); }
 .utility-icon-btn.social-fb { color: #8FB4E8; }
 .utility-icon-btn.social-fb:hover { color: #BBD2F5; }
+.utility-icon-btn.social-youtube { color: #FF7777; }
+.utility-icon-btn.social-youtube:hover,
+.utility-icon-btn.social-youtube:focus-visible { color: #FFB0B0; }
 .utility-icon-btn.social-mail { color: #B9D6C6; }
 .utility-icon-btn.social-mail:hover { color: var(--gold); }
 .utility-divider {
