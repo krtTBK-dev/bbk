@@ -47,8 +47,5 @@
     "BBK_EDITORIAL_RBAC_V2": "true",
     "BBK_PRODUCTION_APP_HOST": "bbk.krtbukitkepayang.workers.dev",
     "SUPABASE_MEDIA_BUCKET": "newsroom-media"
-  },
-  "limits": {
-    "cpu_ms": 30000
   }
 }
