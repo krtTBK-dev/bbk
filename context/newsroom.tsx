@@ -136,7 +136,7 @@ function now() {
   return new Date().toISOString();
 }
 
-export function NewsroomProvider({ children }: { children: ReactNode }) {
+export function NewsroomProvider({ children, mode }: { children: ReactNode; mode: 'public' | 'editorial' | 'disabled' }) {
   // A checked-in public snapshot is a compatibility mode only while Supabase
   // is deliberately unconfigured. Once configured, do not render it during
   // loading or when the backend is unavailable; persisted Supabase data is the
@@ -169,7 +169,11 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
   useEffect(() => { reviewsRef.current = state.reviews; }, [state.reviews]);
 
   useEffect(() => {
-    if (!backendEnabled) return;
+    if (!backendEnabled || mode === 'disabled') {
+      setHydrated(true);
+      if (mode === 'disabled') setBackendAvailability('disabled');
+      return;
+    }
     let cancelled = false;
     let activeController: AbortController | null = null;
     const syncFromBackend = async () => {
@@ -181,6 +185,22 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       try {
         const { articlePayload, content, categoryPayload } = await withEditorialFetchTimeout(
           async (signal) => {
+            if (mode === 'public') {
+              const response = await fetch('/api/public/portal-content', { cache: 'no-store', signal });
+              if (!response.ok) throw new Error('Kandungan awam portal tidak dapat dimuat.');
+              const payload = await response.json() as {
+                articles?: Article[];
+                categories?: NewsCategory[];
+                settings?: PublicationSettings;
+                announcements?: Announcement[];
+              };
+              return {
+                articlePayload: { articles: payload.articles },
+                content: { settings: payload.settings, announcements: payload.announcements },
+                categoryPayload: { categories: payload.categories },
+              };
+            }
+
             const [articleResponse, contentResponse, categoryResponse] = await Promise.all([
               fetch('/api/editorial/articles', { cache: 'no-store', signal }),
               fetch('/api/editorial/site-content', { cache: 'no-store', signal }),
@@ -218,7 +238,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         setPublicContentSource('supabase');
         setBackendAvailability('ready');
         setStorageError('');
-        if (window.location.pathname.startsWith('/admin')) {
+        if (mode === 'editorial') {
           try {
             const { mediaResponse, reviewResponse, mediaPayload, reviewPayload } = await withEditorialFetchTimeout(
               async (signal) => {
@@ -270,7 +290,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
         if (!cancelled) {
           // Keep the last successful in-memory state on any failed sync.
           setBackendAvailability('unavailable');
-          if (window.location.pathname.startsWith('/admin')) setStorageConfigured(false);
+          if (mode === 'editorial') setStorageConfigured(false);
           setStorageError(error instanceof Error ? error.message : 'Supabase tidak dapat dicapai.');
         }
       } finally {
@@ -280,7 +300,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       }
     };
     void syncFromBackend();
-    const timer = window.setInterval(() => { void syncFromBackend(); }, 30_000);
+    const timer = window.setInterval(() => { void syncFromBackend(); }, mode === 'public' ? 60_000 : 30_000);
     return () => {
       cancelled = true;
       syncRunRef.current += 1;
@@ -288,7 +308,7 @@ export function NewsroomProvider({ children }: { children: ReactNode }) {
       window.clearInterval(timer);
       activeController?.abort();
     };
-  }, [retryCount]);
+  }, [retryCount, mode]);
 
   const setActiveRole = useCallback((role: 'editor' | 'reporter') => {
     setActiveRoleState(role);
