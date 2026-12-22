@@ -3,7 +3,10 @@
   "name": "bbk",
   "main": "../cloudflare-worker.mjs",
   "compatibility_date": "2026-12-05",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
   "upload_source_maps": true,
   "observability": {
     "enabled": true,
@@ -19,7 +22,9 @@
       "head_sampling_rate": 0.1,
       "persist": true
     },
-    "issues": { "enabled": true }
+    "issues": {
+      "enabled": true
+    }
   },
   "assets": {
     "directory": "../.open-next/assets",
@@ -32,7 +37,9 @@
     }
   ],
   "triggers": {
-    "crons": ["*/5 * * * *"]
+    "crons": [
+      "*/5 * * * *"
+    ]
   },
   "vars": {
     "BBK_DEPLOYMENT_ENVIRONMENT": "production",
@@ -40,5 +47,8 @@
     "BBK_EDITORIAL_RBAC_V2": "true",
     "BBK_PRODUCTION_APP_HOST": "bbk.krtbukitkepayang.workers.dev",
     "SUPABASE_MEDIA_BUCKET": "newsroom-media"
+  },
+  "limits": {
+    "cpu_ms": 30000
   }
 }
