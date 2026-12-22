@@ -179,7 +179,7 @@ export function NewsroomProvider({ children, mode }: { children: ReactNode; mode
       const controller = new AbortController();
       activeController = controller;
       try {
-        const { articlePayload, content, categoryPayload } = await withEditorialFetchTimeout(
+        const { articlePayload, content, categoryPayload, editorialPayload } = await withEditorialFetchTimeout(
           async (signal) => {
             if (mode === 'public') {
               const response = await fetch('/api/public/portal-content', { cache: 'no-store', signal });
@@ -194,24 +194,29 @@ export function NewsroomProvider({ children, mode }: { children: ReactNode; mode
                 articlePayload: { articles: payload.articles },
                 content: { settings: payload.settings, announcements: payload.announcements },
                 categoryPayload: { categories: payload.categories },
+                editorialPayload: null,
               };
             }
 
-            const [articleResponse, contentResponse, categoryResponse] = await Promise.all([
-              fetch('/api/editorial/articles', { cache: 'no-store', signal }),
-              fetch('/api/editorial/site-content', { cache: 'no-store', signal }),
-              fetch('/api/editorial/categories', { cache: 'no-store', signal }),
-            ]);
-            if (!articleResponse.ok) throw new Error('Kandungan editorial Supabase tidak dapat dimuat.');
-            if (!contentResponse.ok) throw new Error('Tetapan/pengumuman Supabase tidak dapat dimuat.');
-            if (!categoryResponse.ok) throw new Error('Kategori editorial Supabase tidak dapat dimuat.');
-            const [articles, siteContent, categories] = await Promise.all([
-              articleResponse.json(), contentResponse.json(), categoryResponse.json(),
-            ]);
+            const response = await fetch('/api/editorial/bootstrap', { cache: 'no-store', signal });
+            if (!response.ok) {
+              const payload = await response.json().catch(() => ({}));
+              throw new Error(payload.error || 'Kandungan Newsroom tidak dapat dimuat.');
+            }
+            const payload = await response.json() as {
+              articles?: Article[];
+              categories?: NewsCategory[];
+              settings?: PublicationSettings;
+              announcements?: Announcement[];
+              media?: MediaAsset[];
+              reviews?: EditorialReview[];
+              storageConfigured?: boolean;
+            };
             return {
-              articlePayload: articles as { articles?: Article[] },
-              content: siteContent as { settings?: PublicationSettings; announcements?: Announcement[] },
-              categoryPayload: categories as { categories?: NewsCategory[] },
+              articlePayload: { articles: payload.articles },
+              content: { settings: payload.settings, announcements: payload.announcements },
+              categoryPayload: { categories: payload.categories },
+              editorialPayload: payload,
             };
           },
           EDITORIAL_INITIAL_FETCH_TIMEOUT_MS,
@@ -234,51 +239,20 @@ export function NewsroomProvider({ children, mode }: { children: ReactNode; mode
         setPublicContentSource('supabase');
         setBackendAvailability('ready');
         setStorageError('');
-        if (mode === 'editorial') {
-          try {
-            const { mediaResponse, reviewResponse, mediaPayload, reviewPayload } = await withEditorialFetchTimeout(
-              async (signal) => {
-                const [mediaResponse, reviewResponse] = await Promise.all([
-                  fetch('/api/editorial/media', { cache: 'no-store', signal }),
-                  fetch('/api/editorial/reviews', { cache: 'no-store', signal }),
-                ]);
-                const [mediaPayload, reviewPayload] = await Promise.all([
-                  mediaResponse.ok ? mediaResponse.json() : Promise.resolve(null),
-                  reviewResponse.ok ? reviewResponse.json() : Promise.resolve(null),
-                ]);
-                return { mediaResponse, reviewResponse, mediaPayload, reviewPayload };
-              },
-              EDITORIAL_INITIAL_FETCH_TIMEOUT_MS,
-              controller.signal,
-            );
-            if (mediaResponse.ok) {
-              const payload = mediaPayload as { media?: MediaAsset[]; storageConfigured?: boolean };
-              if (!Array.isArray(payload.media)) throw new Error('Backend memulangkan struktur pustaka media yang tidak sah.');
-              const preserveLastMedia = payload.media.length === 0 && mediaRef.current.length > 0;
-              if (!cancelled) {
-                if (!preserveLastMedia) setState((current) => ({ ...current, media: payload.media! }));
-                setStorageConfigured(payload.storageConfigured === true);
-                if (preserveLastMedia) setStorageError('Backend memulangkan pustaka media kosong sedangkan media telah dimuatkan. Paparan terakhir dikekalkan.');
-              }
-            } else if (!cancelled) {
-              setStorageConfigured(false);
-              setStorageError('Perpustakaan media tidak tersedia; kandungan awam masih dimuatkan.');
-            }
-            if (reviewResponse.ok) {
-              const payload = reviewPayload as { reviews?: EditorialReview[] };
-              if (!Array.isArray(payload.reviews)) throw new Error('Backend memulangkan struktur sejarah editorial yang tidak sah.');
-              const preserveLastReviews = payload.reviews.length === 0 && reviewsRef.current.length > 0;
-              if (!cancelled && !preserveLastReviews) setState((current) => ({ ...current, reviews: payload.reviews! }));
-              if (!cancelled && preserveLastReviews) setStorageError('Backend memulangkan sejarah editorial kosong sedangkan rekod telah dimuatkan. Paparan terakhir dikekalkan.');
-            } else if (!cancelled) {
-              setStorageError('Sejarah editorial tidak tersedia buat sementara.');
-            }
-          } catch (error) {
-            if (!cancelled) {
-              setStorageConfigured(false);
-              setStorageError(error instanceof Error
-                ? error.message
-                : 'Perkhidmatan media/sejarah editor tidak tersedia; kandungan awam masih dimuatkan.');
+        if (mode === 'editorial' && editorialPayload) {
+          const media = editorialPayload.media;
+          const reviews = editorialPayload.reviews;
+          if (!Array.isArray(media) || !Array.isArray(reviews)) {
+            throw new Error('Backend memulangkan struktur media/sejarah editorial yang tidak sah.');
+          }
+          const preserveLastMedia = media.length === 0 && mediaRef.current.length > 0;
+          const preserveLastReviews = reviews.length === 0 && reviewsRef.current.length > 0;
+          if (!cancelled) {
+            if (!preserveLastMedia) setState((current) => ({ ...current, media }));
+            if (!preserveLastReviews) setState((current) => ({ ...current, reviews }));
+            setStorageConfigured(editorialPayload.storageConfigured === true);
+            if (preserveLastMedia || preserveLastReviews) {
+              setStorageError('Backend memulangkan senarai media/sejarah kosong sedangkan rekod telah dimuatkan. Paparan terakhir dikekalkan.');
             }
           }
         }
@@ -296,7 +270,7 @@ export function NewsroomProvider({ children, mode }: { children: ReactNode; mode
       }
     };
     void syncFromBackend();
-    const timer = window.setInterval(() => { void syncFromBackend(); }, mode === 'public' ? 60_000 : 30_000);
+    const timer = window.setInterval(() => { void syncFromBackend(); }, 60_000);
     return () => {
       cancelled = true;
       syncRunRef.current += 1;
