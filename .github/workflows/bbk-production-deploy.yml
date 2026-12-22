@@ -8,6 +8,11 @@ on:
       - .github/workflows/bbk-production-deploy.yml
       - app/api/internal/editorial-bootstrap/route.ts
       - app/api/editorial/media/route.ts
+      - app/layout.tsx
+      - app/(portal)/layout.tsx
+      - app/admin/layout.tsx
+      - app/journalist/layout.tsx
+      - components/auth/mfa-flow.tsx
       - package.json
       - package-lock.json
       - scripts/test-auth-security.mjs
