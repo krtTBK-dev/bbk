@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from 'next';
-import { NewsroomProvider } from '@/context/newsroom';
 import { VersionGuard } from '@/components/version-guard';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
 import './globals.css';
@@ -111,7 +110,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         */}
         <meta name="bbk-build" content={process.env.NEXT_PUBLIC_BUILD_ID ?? ''} />
       </head>
-      <body suppressHydrationWarning><VersionGuard /><AnalyticsTracker /><NewsroomProvider>{children}</NewsroomProvider></body>
+      <body suppressHydrationWarning><VersionGuard /><AnalyticsTracker />{children}</body>
     </html>
   );
 }
