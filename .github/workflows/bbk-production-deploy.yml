@@ -23,6 +23,7 @@ on:
       - scripts/test-internal-security-policies.mjs
       - scripts/ci/**
       - components/admin/publications.tsx
+      - components/site-header.tsx
       - context/newsroom.tsx
       - app/globals.css
       - public/**
