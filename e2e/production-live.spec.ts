@@ -51,11 +51,9 @@ test('top utility bar links to the official Facebook and YouTube channels side b
   await expect(youtube).toHaveAttribute('href', 'https://www.youtube.com/@KRTBukitKepayang/featured');
   await expect(youtube).toHaveAttribute('target', '_blank');
   await expect(youtube).toHaveAttribute('rel', 'noopener noreferrer');
-  const orderIsAdjacent = await facebook.evaluate((element, next) => {
-    if (!(next instanceof Element)) return false;
-    return element.parentElement === next.parentElement
-      && element.nextElementSibling === next;
-  }, await youtube.elementHandle());
+  const orderIsAdjacent = await facebook.evaluate((element) =>
+    element.nextElementSibling?.matches('a.social-youtube') ?? false
+  );
   expect(orderIsAdjacent).toBeTruthy();
   await expect(youtube).toHaveAttribute('aria-label', 'Saluran YouTube rasmi KRT Bukit Kepayang');
 });
