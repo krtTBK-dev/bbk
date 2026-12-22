@@ -69,6 +69,7 @@ test('production masthead displays the approved publication name and slogan', as
   );
 });
 
+// Drive acceptance from Supabase's current published projection, not a stale local fixture.
 test('all currently published articles render their title and load a real hero image', async ({ page, request }) => {
   test.setTimeout(120_000);
   const contentResponse = await request.get('/api/public/portal-content');
