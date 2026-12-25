@@ -191,6 +191,33 @@ test('portal auto-links plain URLs in summaries, image captions, credits and dyn
   await expect(page.locator('.article-body')).toContainText('.');
 });
 
+test('image credits in the homepage and gallery remain independently clickable', async ({ page }) => {
+  const photoArticle = {
+    ...publicFallbackArticles[0],
+    id: 'e2e-image-credit-links',
+    slug: 'e2e-image-credit-links',
+    title: 'Ujian pautan kredit foto',
+    status: 'published' as const,
+    publishedAt: new Date(Date.now() - 60_000).toISOString(),
+    photoStory: true,
+    imageCredit: 'Kredit foto: https://example.com/kredit-foto',
+  };
+
+  await page.route('**/api/editorial/articles', (route) =>
+    route.fulfill({ json: { articles: [photoArticle] } }),
+  );
+
+  await page.goto('/galeri');
+  const galleryCredit = page.locator('.gallery-tile-overlay a.bbk-auto-link[href="https://example.com/kredit-foto"]');
+  await expect(galleryCredit).toBeVisible();
+  await expect(galleryCredit).toHaveAttribute('target', '_blank');
+
+  await page.goto('/');
+  const homepageCredit = page.locator('.photo-caption a.bbk-auto-link[href="https://example.com/kredit-foto"]');
+  await expect(homepageCredit).toBeVisible();
+  await expect(homepageCredit).toHaveAttribute('target', '_blank');
+});
+
 test('all 14 snapshot articles open with full text and a loaded original image', async ({ page }) => {
   test.skip(process.env.BBK_E2E_MOCK_BACKEND === '1', 'Snapshot articles are not authoritative in configured backend mode.');
   expect(publicFallbackArticles).toHaveLength(14);
