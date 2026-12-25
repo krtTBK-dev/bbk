@@ -229,7 +229,7 @@ export function SiteHeader() {
             </span>
             <div className="breaking-copy">
               {currentAnnouncement.articleSlug
-                ? (currentAnnouncement.text.includes('http://') || currentAnnouncement.text.includes('https://'))
+                ? (currentAnnouncement.text.toLowerCase().includes('http://') || currentAnnouncement.text.toLowerCase().includes('https://'))
                   ? <><span>{currentAnnouncement.text}</span><Link className="breaking-article-link" href={`/berita/${currentAnnouncement.articleSlug}`}>Baca laporan</Link></>
                   : <Link href={`/berita/${currentAnnouncement.articleSlug}`}>{currentAnnouncement.text}</Link>
                 : <span>{currentAnnouncement.text}</span>}
