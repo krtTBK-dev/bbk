@@ -228,7 +228,11 @@ export function SiteHeader() {
               {currentAnnouncement.priority === 'urgent' ? 'PENTING' : 'PENGUMUMAN'}
             </span>
             <div className="breaking-copy">
-              {currentAnnouncement.articleSlug ? <Link href={`/berita/${currentAnnouncement.articleSlug}`}>{currentAnnouncement.text}</Link> : <span>{currentAnnouncement.text}</span>}
+              {currentAnnouncement.articleSlug
+                ? (currentAnnouncement.text.toLowerCase().includes('http://') || currentAnnouncement.text.toLowerCase().includes('https://'))
+                  ? <><span>{currentAnnouncement.text}</span><Link className="breaking-article-link" href={`/berita/${currentAnnouncement.articleSlug}`}>Baca laporan</Link></>
+                  : <Link href={`/berita/${currentAnnouncement.articleSlug}`}>{currentAnnouncement.text}</Link>
+                : <span>{currentAnnouncement.text}</span>}
             </div>
             {activeAnnouncements.length > 1 && (
               <div className="breaking-controls">

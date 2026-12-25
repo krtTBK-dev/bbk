@@ -361,11 +361,17 @@ export function HomePage() {
         />
         <div className="editorial-photo-grid">
           {photoShown.map((article, index) => (
-            <Link href={`/berita/${article.slug}`} key={article.id} className={`editorial-photo photo-${index + 1}`}>
-              <img src={article.heroImage} alt="" />
+            <div key={article.id} className={`editorial-photo photo-${index + 1}`}>
+              <Link href={`/berita/${article.slug}`} className="editorial-photo-image" aria-label={`Baca laporan: ${article.title}`}>
+                <img src={article.heroImage} alt="" />
+              </Link>
               <div className="photo-shade" />
-              <div className="photo-caption"><span><Camera size={14} /> {index === 0 ? 'CERITA FOTO' : 'GALERI'}</span><h3>{article.title}</h3><small>{article.imageCredit}</small></div>
-            </Link>
+              <div className="photo-caption">
+                <span><Camera size={14} /> {index === 0 ? 'CERITA FOTO' : 'GALERI'}</span>
+                <h3><Link href={`/berita/${article.slug}`}>{article.title}</Link></h3>
+                <small>{article.imageCredit}</small>
+              </div>
+            </div>
           ))}
           {photoShown.length === 0 && <div className="empty-gallery"><Camera size={32} /><p>Galeri akan muncul selepas cerita foto diterbitkan.</p></div>}
         </div>

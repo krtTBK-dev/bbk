@@ -144,6 +144,80 @@ test('plain URLs in article bodies become safe clickable external links', async 
   await expect(page.locator('.article-body')).toContainText('. Terima kasih.');
 });
 
+test('portal auto-links plain URLs in summaries, image captions, credits and dynamic reader text', async ({ page }) => {
+  const linkedArticle = {
+    ...publicFallbackArticles[0],
+    id: 'e2e-global-auto-links',
+    slug: 'e2e-global-auto-links',
+    title: 'Ujian pemaut automatik seluruh portal',
+    status: 'published' as const,
+    publishedAt: new Date(Date.now() - 60_000).toISOString(),
+    summary: 'Sorotan kejohanan: https://www.youtube.com/watch?v=MvJKo5uDo6g',
+    imageCaptions: ['Kapsyen foto: https://example.com/kapsyen.'],
+    imageCredit: 'Kredit gambar: https://example.com/kredit',
+    publicSources: 'Rujukan tambahan: https://example.com/rujukan',
+    body: 'Isi laporan: https://example.com/isi',
+  };
+
+  await page.route('**/api/editorial/articles', (route) =>
+    route.fulfill({ json: { articles: [linkedArticle] } }),
+  );
+  await page.goto(`/berita/${linkedArticle.slug}`);
+
+  await expect(page.getByRole('heading', { level: 1, name: linkedArticle.title })).toBeVisible();
+
+  const expectedUrls = [
+    'https://www.youtube.com/watch?v=MvJKo5uDo6g',
+    'https://example.com/kapsyen',
+    'https://example.com/kredit',
+    'https://example.com/rujukan',
+    'https://example.com/isi',
+  ];
+
+  for (const url of expectedUrls) {
+    const link = page.locator(`a.bbk-auto-link[href="${url}"]`).first();
+    await expect(link, `URL ${url} should become clickable`).toBeVisible();
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+
+  // A later content update must be observed as well, not only the first render.
+  await page.locator('.article-body').evaluate((element) => {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = 'Pautan kandungan dinamik: https://example.com/dinamik.';
+    element.append(paragraph);
+  });
+  await expect(page.locator('a.bbk-auto-link[href="https://example.com/dinamik"]')).toBeVisible();
+  await expect(page.locator('.article-body')).toContainText('.');
+});
+
+test('image credits in the homepage and gallery remain independently clickable', async ({ page }) => {
+  const photoArticle = {
+    ...publicFallbackArticles[0],
+    id: 'e2e-image-credit-links',
+    slug: 'e2e-image-credit-links',
+    title: 'Ujian pautan kredit foto',
+    status: 'published' as const,
+    publishedAt: new Date(Date.now() - 60_000).toISOString(),
+    photoStory: true,
+    imageCredit: 'Kredit foto: https://example.com/kredit-foto',
+  };
+
+  await page.route('**/api/editorial/articles', (route) =>
+    route.fulfill({ json: { articles: [photoArticle] } }),
+  );
+
+  await page.goto('/galeri');
+  const galleryCredit = page.locator('.gallery-tile-overlay a.bbk-auto-link[href="https://example.com/kredit-foto"]');
+  await expect(galleryCredit).toBeVisible();
+  await expect(galleryCredit).toHaveAttribute('target', '_blank');
+
+  await page.goto('/');
+  const homepageCredit = page.locator('.photo-caption a.bbk-auto-link[href="https://example.com/kredit-foto"]');
+  await expect(homepageCredit).toBeVisible();
+  await expect(homepageCredit).toHaveAttribute('target', '_blank');
+});
+
 test('all 14 snapshot articles open with full text and a loaded original image', async ({ page }) => {
   test.skip(process.env.BBK_E2E_MOCK_BACKEND === '1', 'Snapshot articles are not authoritative in configured backend mode.');
   expect(publicFallbackArticles).toHaveLength(14);

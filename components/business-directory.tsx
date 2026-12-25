@@ -47,10 +47,12 @@ export function BusinessDirectory({ businesses, categories }: { businesses: Publ
       <div className="business-results-head"><div><h2>{category==='all'?'Semua perniagaan':categoryMap.get(category)}</h2><p>{filtered.length} hasil carian</p></div><label className="business-community-filter"><input type="checkbox" checked={communityOnly} onChange={e=>resetPage(()=>setCommunityOnly(e.target.checked))}/> Peniaga komuniti Bukit Kepayang</label><label>Daerah<select value={district} onChange={e=>resetPage(()=>setDistrict(e.target.value))}><option value="all">Semua daerah</option>{districts.map(item=><option key={item}>{item}</option>)}</select></label></div>
       {visible.length?<>
         <div className="business-card-grid">{visible.map(item=><article className="business-card" key={item.id}>
-          <Link href={`/direktori-perniagaan/${item.slug}`} className="business-card-link">
-            <div className="business-card-image">{item.logo_url?<img src={item.logo_url} alt={`Logo ${item.name}`} loading="lazy"/>:<Store size={36}/>}{item.is_featured&&<span className="business-featured-tag">Pilihan</span>}{item.is_bukit_kepayang_resident&&<span className="business-local-tag">Komuniti TBK</span>}</div>
-            <div className="business-card-content"><span className="business-card-category">{categoryMap.get(item.category_id)??'Perniagaan'}</span><h3>{item.name}</h3><p>{item.description}</p><span className="business-card-location"><MapPin size={14}/>{[item.locality,item.district].filter(Boolean).join(', ')}</span><span className="business-card-type">{BUSINESS_TYPE_LABELS[item.business_type]}</span></div>
-          </Link>
+          <div className="business-card-link">
+            <Link href={`/direktori-perniagaan/${item.slug}`} className="business-card-image-link" aria-label={`Lihat profil ${item.name}`}>
+              <div className="business-card-image">{item.logo_url?<img src={item.logo_url} alt={`Logo ${item.name}`} loading="lazy"/>:<Store size={36}/>}{item.is_featured&&<span className="business-featured-tag">Pilihan</span>}{item.is_bukit_kepayang_resident&&<span className="business-local-tag">Komuniti TBK</span>}</div>
+            </Link>
+            <div className="business-card-content"><span className="business-card-category">{categoryMap.get(item.category_id)??'Perniagaan'}</span><h3><Link href={`/direktori-perniagaan/${item.slug}`}>{item.name}</Link></h3><p>{item.description}</p><span className="business-card-location"><MapPin size={14}/>{[item.locality,item.district].filter(Boolean).join(', ')}</span><span className="business-card-type">{BUSINESS_TYPE_LABELS[item.business_type]}</span></div>
+          </div>
           <a className="business-card-contact" href={`https://wa.me/${item.whatsapp.replace(/[^0-9]/g,'')}`} target="_blank" rel="noreferrer">WhatsApp peniaga <ArrowRight size={15}/></a>
         </article>)}</div>
         {pages>1&&<nav className="business-pagination" aria-label="Halaman direktori"><button type="button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>Sebelumnya</button><span>Halaman {page} daripada {pages}</span><button type="button" disabled={page===pages} onClick={()=>setPage(p=>p+1)}>Seterusnya</button></nav>}
