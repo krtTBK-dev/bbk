@@ -132,6 +132,21 @@ test('public APIs return valid published content and do not expose the editorial
   expect([401, 403]).toContain(inboxResponse.status());
 });
 
+test('the Bowling 1.0 article summary YouTube URL is clickable on production', async ({ page }) => {
+  const slug = 'gelak-tawa-ukhuwah-semangat-kesukanan-warnai-pertandingan-bowling-1-0-krt-taman-bukit-kepa-a877b6';
+  const response = await page.goto(`/berita/${slug}`);
+  expect(response?.status()).toBe(200);
+
+  const summaryLink = page.locator('.article-deck a.bbk-auto-link[href="https://www.youtube.com/watch?v=MvJKo5uDo6g"]');
+  await expect(summaryLink).toBeVisible();
+  await expect(summaryLink).toHaveAttribute('target', '_blank');
+  await expect(summaryLink).toHaveAttribute('rel', 'noopener noreferrer');
+
+  const bodyLink = page.locator('.article-body a.bbk-auto-link[href="https://youtu.be/MvJKo5uDo6g"]');
+  await expect(bodyLink).toBeVisible();
+  await expect(bodyLink).toHaveAttribute('target', '_blank');
+});
+
 test('production mobile pages fit a 375px viewport and the navigation drawer works', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
 
