@@ -897,6 +897,9 @@ input, select, textarea { font: inherit; color: inherit; }
 .article-share-rail { display: flex; gap: 8px; order: -1; }
 .article-body { max-width: 720px; font-size: 1.0625rem; line-height: 1.72; color: #2A312C; }
 .article-body > div > p { margin-bottom: 1.05em; }
+.bbk-auto-link { color: inherit; font-weight: 650; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.bbk-auto-link:hover { text-decoration-thickness: 2px; }
+.bbk-auto-link:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 3px; border-radius: 2px; }
 .article-body a { color: var(--forest); font-weight: 650; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .article-body a:hover { color: var(--forest-deep); text-decoration-thickness: 2px; }
 .article-body a:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 3px; border-radius: 2px; }
