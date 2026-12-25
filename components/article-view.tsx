@@ -10,17 +10,45 @@ import { ArticleByline, CategoryLabel, CompactHeadline, ContentLabelTag, RecordD
 import { ShareButtons } from './share-buttons';
 
 /**
- * Render penanda tebal `**...**` yang digunakan dalam badan artikel.
- * Tanpa ini, penanda muncul secara literal pada halaman artikel.
- * Hanya `**` disokong — tiada HTML mentah dibenarkan.
+ * Convert explicit HTTP(S) URLs in article text into safe external links.
+ * The renderer still treats all other content as text; raw HTML is never parsed.
+ */
+function renderLinkedText(value: string, keyPrefix: string) {
+  const chunks = value.split(/(https?:\/\/[^\s<>"']+)/gi);
+
+  return chunks.map((chunk, index) => {
+    if (!/^https?:\/\//i.test(chunk)) return chunk;
+
+    // Keep sentence punctuation outside the clickable URL.
+    const trailingPunctuation = chunk.match(/[.,!?;:)\]]+$/)?.[0] ?? '';
+    const href = chunk.slice(0, chunk.length - trailingPunctuation.length);
+
+    try {
+      const parsedUrl = new URL(href);
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') return chunk;
+    } catch {
+      return chunk;
+    }
+
+    return (
+      <span key={`${keyPrefix}-${index}`}>
+        <a href={href} target="_blank" rel="noopener noreferrer">{href}</a>
+        {trailingPunctuation}
+      </span>
+    );
+  });
+}
+
+/**
+ * Render bold markers and linkify plain HTTP(S) URLs without allowing raw HTML.
  */
 function RichText({ text }: { text: string }) {
   const parts = text.split(/(\*\*[^*]+\*\*)/g).filter(Boolean);
   return (
     <>
       {parts.map((part, index) => part.startsWith('**') && part.endsWith('**')
-        ? <strong key={index}>{part.slice(2, -2)}</strong>
-        : <span key={index}>{part}</span>)}
+        ? <strong key={index}>{renderLinkedText(part.slice(2, -2), `bold-${index}`)}</strong>
+        : <span key={index}>{renderLinkedText(part, `text-${index}`)}</span>)}
     </>
   );
 }
