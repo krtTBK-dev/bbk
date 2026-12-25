@@ -115,6 +115,35 @@ test('original full article, category, archive and gallery content is available'
   await expect(page.locator('.gallery-tile').first()).toBeVisible();
 });
 
+test('plain URLs in article bodies become safe clickable external links', async ({ page }) => {
+  const linkedArticle = {
+    ...publicFallbackArticles[0],
+    id: 'e2e-plain-url-links',
+    slug: 'e2e-plain-url-links',
+    title: 'Ujian pautan dalam badan artikel',
+    status: 'published' as const,
+    publishedAt: new Date(Date.now() - 60_000).toISOString(),
+    body: 'Scorecard: https://bowling-krt.vercel.app/\n\nTonton sorotan: https://youtu.be/MvJKo5uDo6g. Terima kasih.',
+  };
+
+  await page.route('**/api/editorial/articles', (route) =>
+    route.fulfill({ json: { articles: [linkedArticle] } }),
+  );
+  await page.goto(`/berita/${linkedArticle.slug}`);
+
+  await expect(page.getByRole('heading', { level: 1, name: linkedArticle.title })).toBeVisible();
+
+  const scorecardLink = page.getByRole('link', { name: 'https://bowling-krt.vercel.app/', exact: true });
+  await expect(scorecardLink).toHaveAttribute('href', 'https://bowling-krt.vercel.app/');
+  await expect(scorecardLink).toHaveAttribute('target', '_blank');
+  await expect(scorecardLink).toHaveAttribute('rel', 'noopener noreferrer');
+
+  const youtubeLink = page.getByRole('link', { name: 'https://youtu.be/MvJKo5uDo6g', exact: true });
+  await expect(youtubeLink).toHaveAttribute('href', 'https://youtu.be/MvJKo5uDo6g');
+  await expect(youtubeLink).toHaveAttribute('target', '_blank');
+  await expect(page.locator('.article-body')).toContainText('. Terima kasih.');
+});
+
 test('all 14 snapshot articles open with full text and a loaded original image', async ({ page }) => {
   test.skip(process.env.BBK_E2E_MOCK_BACKEND === '1', 'Snapshot articles are not authoritative in configured backend mode.');
   expect(publicFallbackArticles).toHaveLength(14);
